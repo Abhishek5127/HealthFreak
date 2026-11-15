@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, TextInput } from 'react-native';
+import { View, Text, StyleSheet, Pressable, TextInput, BackHandler } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X, Mic, MicOff, Sparkles, Volume2, Send, Utensils, RotateCcw } from 'lucide-react-native';
+import * as Speech from 'expo-speech';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -15,6 +16,7 @@ import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { GlassButton } from '../../components/common/GlassButton';
 import { voiceClient, VoiceSessionState } from '../../services/voiceClient';
+import { livekitVoiceClient } from '../../services/livekitVoiceClient';
 import { useApp } from '../../state/AppContext';
 
 const CALLING_LOGO = require('../../../assets/callLogo/callingLogo.png');
@@ -44,8 +46,26 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({ onClose }) => {
     return () => {
       unsubscribe();
       voiceClient.endSession();
+      livekitVoiceClient.disconnect();
+      try {
+        Speech.stop().catch(() => {});
+      } catch {}
     };
   }, [userProfile?.id, userProfile?.name]);
+
+  // Intercept Android hardware back button to cleanly close overlay
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      voiceClient.endSession();
+      livekitVoiceClient.disconnect();
+      try {
+        Speech.stop().catch(() => {});
+      } catch {}
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onClose]);
 
   // Drive animation based on real conversational states and mic volume
   useEffect(() => {

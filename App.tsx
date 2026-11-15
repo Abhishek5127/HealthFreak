@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, BackHandler } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -68,7 +68,16 @@ const MainAppContent: React.FC = () => {
     declineIncomingCall,
     endActiveLiveKitCall,
     globalLoading,
+    goBack,
   } = useApp();
+
+  // Global Android hardware back button handler
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      return goBack();
+    });
+    return () => sub.remove();
+  }, [goBack]);
 
   const renderActiveScreen = () => {
     switch (activeTab) {

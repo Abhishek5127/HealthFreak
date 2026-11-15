@@ -41,6 +41,15 @@ import { WaterTargetModal } from './components/WaterTargetModal';
 import { NutritionDetailModal } from './components/NutritionDetailModal';
 import { AppAvatar } from '../../components/common/AppAvatar';
 import { GlassButton } from '../../components/common/GlassButton';
+import { CheckInMood } from '../../types';
+
+const MOOD_AVATAR_THEMES: Record<CheckInMood, { bg: string; border: string }> = {
+  energized: { bg: 'rgba(86, 32, 98, 0.45)', border: 'rgba(245, 197, 66, 0.35)' },
+  lowEnergy: { bg: 'rgba(36, 52, 44, 0.55)', border: 'rgba(234, 162, 58, 0.35)' },
+  balanced: { bg: 'rgba(28, 48, 74, 0.55)', border: 'rgba(242, 204, 142, 0.35)' },
+  calm: { bg: 'rgba(42, 78, 70, 0.55)', border: 'rgba(218, 175, 84, 0.35)' },
+  tense: { bg: 'rgba(68, 28, 44, 0.55)', border: 'rgba(255, 138, 76, 0.35)' },
+};
 
 export const DashboardScreen: React.FC = () => {
   const {
@@ -331,8 +340,16 @@ export const DashboardScreen: React.FC = () => {
         onPress={() => setActiveModal('checkin')}
       >
         <View style={styles.checkInLeft}>
-          <View style={styles.checkInMiniAvatar}>
-            <CheckInCharacterView mood={userProfile.currentMood} size={44} animate={false} />
+          <View
+            style={[
+              styles.checkInMiniAvatar,
+              {
+                backgroundColor: (MOOD_AVATAR_THEMES[userProfile.currentMood] || MOOD_AVATAR_THEMES.energized).bg,
+                borderColor: (MOOD_AVATAR_THEMES[userProfile.currentMood] || MOOD_AVATAR_THEMES.energized).border,
+              },
+            ]}
+          >
+            <CheckInCharacterView mood={userProfile.currentMood} size={38} animate={false} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
@@ -340,7 +357,7 @@ export const DashboardScreen: React.FC = () => {
               <Text style={styles.checkInPromptLabel}>ENERGY & READINESS</Text>
             </View>
             <Text style={styles.checkInQuestion} numberOfLines={1}>
-              Feeling {userProfile.currentMood.charAt(0).toUpperCase() + userProfile.currentMood.slice(1)} Today
+              Feeling {userProfile.currentMood === 'lowEnergy' ? 'Low Energy' : userProfile.currentMood.charAt(0).toUpperCase() + userProfile.currentMood.slice(1)} Today
             </Text>
             <Text style={styles.checkInStatus} numberOfLines={1}>
               {userProfile.lastCheckInTime ? `Calibrated ${userProfile.lastCheckInTime}` : 'Tap to sync workout intensity to your mood'}
@@ -1006,10 +1023,12 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   checkInMiniAvatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#262F28',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',

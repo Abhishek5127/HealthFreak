@@ -148,6 +148,22 @@ export class MemoryPurgeService {
           await client.query('ROLLBACK TO SAVEPOINT sp_notes').catch(() => {});
         }
 
+        // 5b. Delete structured user_commitments tied to this issue
+        try {
+          await client.query('SAVEPOINT sp_commitments');
+          await client.query(
+            `DELETE FROM user_commitments
+             WHERE user_id = $1 AND (
+               issue_id::text = $2 OR
+               commitment ILIKE $3
+             )`,
+            [userId, issueId, searchPattern]
+          );
+          await client.query('RELEASE SAVEPOINT sp_commitments');
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT sp_commitments').catch(() => {});
+        }
+
         // 6. Delete auto-created health_conditions (NEVER delete chronic conditions stated by user)
         try {
           await client.query('SAVEPOINT sp_cond');

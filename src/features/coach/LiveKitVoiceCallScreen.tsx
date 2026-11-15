@@ -4,6 +4,7 @@ import {
   Text,
   StyleSheet,
   Pressable,
+  BackHandler,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -27,6 +28,7 @@ import Animated, {
 import { Image } from 'expo-image';
 import { Typography } from '../../theme/typography';
 import { voiceClient, VoiceSessionState } from '../../services/voiceClient';
+import { livekitVoiceClient } from '../../services/livekitVoiceClient';
 import { ScheduledAICall, AICallService, LiveKitTokenData } from '../../services/aiCallService';
 import { useApp } from '../../state/AppContext';
 
@@ -74,8 +76,21 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
       isMountedRef.current = false;
       unsubscribe();
       voiceClient.endSession();
+      livekitVoiceClient.disconnect();
+      try {
+        Speech.stop().catch(() => {});
+      } catch {}
     };
   }, [call, greeting]);
+
+  // Intercept Android hardware back button during call to hang up cleanly
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleEndCall();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
 
   // Audio wave animation reactive to speaking state and amplitude
   useEffect(() => {
@@ -139,6 +154,10 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     } catch {}
     voiceClient.endSession();
+    livekitVoiceClient.disconnect();
+    try {
+      Speech.stop().catch(() => {});
+    } catch {}
     AICallService.endCall(call.id).catch(() => {});
     onCallEnded();
   };

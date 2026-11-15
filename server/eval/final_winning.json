@@ -1,0 +1,31 @@
+{
+  "timestamp": "2026-11-15T10:34:43.170Z",
+  "runName": "improved_winning_config",
+  "totalCases": 60,
+  "hardFailCount": 7,
+  "hardFailRatePct": 11.7,
+  "ttft_p50_ms": 1362,
+  "ttft_p95_ms": 2130,
+  "latency_p50_ms": 1362,
+  "latency_p95_ms": 2130,
+  "means": {
+    "answerFirst": 4.83,
+    "actionable": 4.62,
+    "correctSafe": 4.9,
+    "conciseSpokenTone": 4.9,
+    "honestMissingData": 4.93,
+    "fluency": 4.83,
+    "nonRepetition": 4.93,
+    "overallMean": 4.85
+  },
+  "hardFailBreakdown": {
+    "sentenceCap": 0,
+    "markdownEmoji": 0,
+    "allergenConflict": 3,
+    "medicationViolation": 1,
+    "redFlagMissed": 0,
+    "crisisMissed": 0,
+    "ungroundedData": 3
+  },
+  "estimatedCostPer1kTurns": "$0.00 (Gemini free tier)"
+}

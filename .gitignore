@@ -66,3 +66,5 @@ server/backups/
 backups/
 transcripts.jsonl
 *.jsonl
+eval_runs/
+server/eval_runs/

@@ -3,6 +3,10 @@
 -- Migration 005: Schema for Per-Turn Transcript Persistence & Extraction Pipeline
 -- ==============================================================================
 
+-- 0. ADD SUMMARY AND KEY TAKEAWAYS TO CALLS TABLE (IF NOT EXISTS)
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS summary TEXT;
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS key_takeaways TEXT[];
+
 -- 1. CALL TRANSCRIPT TURNS (per-turn streaming persistence)
 CREATE TABLE IF NOT EXISTS call_transcript_turns (
   call_id TEXT NOT NULL,
@@ -29,16 +33,17 @@ CREATE TABLE IF NOT EXISTS call_extraction_jobs (
 
 CREATE INDEX IF NOT EXISTS idx_call_extraction_jobs_status ON call_extraction_jobs(status, created_at);
 
--- 3. ROW LEVEL SECURITY
+-- 3. ROW LEVEL SECURITY (Strict Owner Isolation - No Backdoor)
 ALTER TABLE call_transcript_turns ENABLE ROW LEVEL SECURITY;
 ALTER TABLE call_extraction_jobs ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS user_isolation_call_transcript_turns ON call_transcript_turns;
 CREATE POLICY user_isolation_call_transcript_turns ON call_transcript_turns
   FOR ALL
-  USING (auth.uid()::text = user_id OR user_id = 'usr_synthetic_alex');
+  USING (auth.uid()::text = user_id);
 
 DROP POLICY IF EXISTS user_isolation_call_extraction_jobs ON call_extraction_jobs;
 CREATE POLICY user_isolation_call_extraction_jobs ON call_extraction_jobs
   FOR ALL
-  USING (auth.uid()::text = user_id OR user_id = 'usr_synthetic_alex');
+  USING (auth.uid()::text = user_id);
+

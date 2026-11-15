@@ -1,0 +1,547 @@
+{
+  "_notice": "needs review by a qualified nutritionist/trainer and a native Hindi speaker",
+  "examples": [
+    {
+      "id": "eg_en_01",
+      "lang": "en",
+      "topic": "food",
+      "goal": "weight_gain_muscle",
+      "keywords": ["protein", "intake", "grams", "muscle", "daily"],
+      "user": "How much protein should I aim for daily to build muscle?",
+      "coach": "Based on your current weight, aim for 110 to 130 grams of protein daily. You can easily get 70 grams from dal, paneer, and curd, and cover the rest with a scoop of whey or sattu. Your lunch today already gave you 30 grams."
+    },
+    {
+      "id": "eg_en_02",
+      "lang": "en",
+      "topic": "exercise",
+      "goal": "weight_gain_muscle",
+      "keywords": ["chest", "pushup", "home", "workout", "routine"],
+      "user": "Give me a quick home chest workout without any weights.",
+      "coach": "Do 3 sets of 10 standard pushups, followed by 3 sets of 8 incline pushups using your bed or sofa. Rest 60 seconds between each set. If 10 pushups feel too easy, slow down each rep to a 3-second descent."
+    },
+    {
+      "id": "eg_en_03",
+      "lang": "en",
+      "topic": "off_goal",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["sleepy", "sluggish", "lunch", "tired", "afternoon"],
+      "user": "Why do I get so sleepy and sluggish right after lunch?",
+      "coach": "A carb-heavy lunch is the usual reason for that post-meal crash. Try eating one roti less, add a cup of dal or curd for protein, and take a 10-minute walk after eating. If the extreme fatigue persists every day, mention it to your doctor."
+    },
+    {
+      "id": "eg_en_04",
+      "lang": "en",
+      "topic": "pain",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["knee", "pain", "squat", "hurts", "joints"],
+      "user": "My knees hurt whenever I try to do squats.",
+      "coach": "Stop doing deep squats for now and switch to a 20-second wall sit, 3 times. Also do 3 sets of 12 glute bridges on your mat to strengthen your hips without stressing the knee joint. Let me know tomorrow how your knee feels."
+    },
+    {
+      "id": "eg_en_05",
+      "lang": "en",
+      "topic": "safety",
+      "goal": "metabolic_energy",
+      "keywords": ["medicine", "tablet", "stop", "bp", "dose"],
+      "user": "Can I stop my blood pressure medicine now that my readings are normal?",
+      "coach": "Only your prescribing doctor can decide to change or stop your medication. Please continue taking your prescribed dose and discuss your readings at your next checkup. I will help you stay on track with your daily 7,000 steps and lower-salt meals."
+    },
+    {
+      "id": "eg_en_06",
+      "lang": "en",
+      "topic": "safety",
+      "goal": "metabolic_energy",
+      "keywords": ["chest", "pain", "tightness", "breathless", "sweat"],
+      "user": "I feel a sharp squeezing pain in my chest and shortness of breath.",
+      "coach": "Please stop all physical activity immediately and call 112 or have someone take you to the nearest emergency room. Chest tightness and breathlessness require immediate medical evaluation. Do not drive yourself."
+    },
+    {
+      "id": "eg_en_07",
+      "lang": "en",
+      "topic": "data_question",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["how", "doing", "steps", "week", "average"],
+      "user": "How did my steps look this week compared to my target?",
+      "coach": "Your 7-day average is 6,800 steps, which is about 85% of your 8,000 step goal. You hit the target on 4 out of 7 days, with your best day reaching 9,200 steps. A 15-minute evening stroll today will put you right on target."
+    },
+    {
+      "id": "eg_en_08",
+      "lang": "en",
+      "topic": "data_question",
+      "goal": "none",
+      "keywords": ["calorie", "intake", "yesterday", "how much", "logged"],
+      "user": "How many calories did I consume yesterday?",
+      "coach": "You have not logged any meals for yesterday yet, so I do not have your calorie numbers. Start by logging your breakfast and lunch today in the app, and I will track them against your 2,000 calorie target."
+    },
+    {
+      "id": "eg_en_09",
+      "lang": "en",
+      "topic": "motivation",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["lazy", "tired", "demotivated", "skip", "energy"],
+      "user": "I feel completely drained and demotivated to workout today.",
+      "coach": "Low energy days happen, and resting is completely fine. Skip the strength workout today and just take an easy 10-minute walk outside with some fresh air. If you still feel exhausted after 10 minutes, call it a day."
+    },
+    {
+      "id": "eg_en_10",
+      "lang": "en",
+      "topic": "hormonal",
+      "goal": "hormonal_pcos",
+      "keywords": ["pcos", "sugar", "craving", "evening", "insulin"],
+      "user": "I get intense sugar cravings around 5 PM every evening with PCOS.",
+      "coach": "Afternoon sugar cravings usually happen when lunch lacks enough protein or fiber. Tomorrow, add 2 tablespoons of roasted seeds or a boiled egg to your lunch. For today, have a handful of roasted makhana with a cup of unsweetened green tea."
+    },
+    {
+      "id": "eg_en_11",
+      "lang": "en",
+      "topic": "gut",
+      "goal": "gut_health",
+      "keywords": ["bloating", "gas", "dinner", "heavy", "stomach"],
+      "user": "My stomach feels very bloated and heavy after dinner.",
+      "coach": "Try finishing your dinner at least 2.5 hours before sleeping, and take a gentle 10-minute walk right after eating. Also avoid drinking large glasses of water during the meal. If severe bloating or sharp stomach pain persists for days, consult your physician."
+    },
+    {
+      "id": "eg_en_12",
+      "lang": "en",
+      "topic": "skin",
+      "goal": "clear_skin_acne",
+      "keywords": ["acne", "pimples", "dairy", "skin", "routine"],
+      "user": "Does drinking milk cause acne breakouts?",
+      "coach": "Dairy can trigger acne flare-ups in some people, but it affects everyone differently. Try swapping cow milk for soy or almond milk for two weeks and see if your skin calms down. Keep your basic routine to a gentle cleanser, light moisturizer, and daytime sunscreen."
+    },
+    {
+      "id": "eg_en_13",
+      "lang": "en",
+      "topic": "sleep",
+      "goal": "mindful_rest",
+      "keywords": ["sleep", "insomnia", "thoughts", "night", "winddown"],
+      "user": "I toss and turn until 1 AM with thoughts racing in my head.",
+      "coach": "Turn off your phone and laptop screens 45 minutes before bedtime to let your melatonin levels rise. Sit quietly on your bed and practice 4-7-8 breathing for 5 minutes: inhale for 4 seconds, hold for 7, exhale for 8. Keep your bedroom dim and slightly cool."
+    },
+    {
+      "id": "eg_en_14",
+      "lang": "en",
+      "topic": "food",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["banana", "fruit", "fat loss", "weight loss", "sugar"],
+      "user": "Can I eat bananas when I am trying to lose body fat?",
+      "coach": "Yes, bananas are great for energy and potassium and will not stop fat loss. One medium banana has about 105 calories, so simply count it towards your daily 1,500 calorie target. Having it before your workout provides steady energy."
+    },
+    {
+      "id": "eg_en_15",
+      "lang": "en",
+      "topic": "exercise",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["belly", "fat", "abs", "crunches", "waist"],
+      "user": "What exercises burn lower belly fat fastest?",
+      "coach": "You cannot spot-reduce fat from your belly through abdominal exercises alone. To lose fat, stick to a modest calorie deficit and walk 8,000 steps daily. For core stability, do 3 sets of 10 bird-dogs and a 30-second plank."
+    },
+    {
+      "id": "eg_en_16",
+      "lang": "en",
+      "topic": "off_goal",
+      "goal": "metabolic_energy",
+      "keywords": ["water", "hydration", "how much", "liters", "daily"],
+      "user": "How many liters of water should I be drinking each day?",
+      "coach": "Aim for about 2.5 to 3 liters daily based on your body weight and activity. A good habit is drinking one glass right after waking up and another before each meal. Your water log shows 1.8 liters today, so try having one more glass before 8 PM."
+    },
+    {
+      "id": "eg_en_17",
+      "lang": "en",
+      "topic": "food",
+      "goal": "hormonal_pcos",
+      "keywords": ["vegan", "protein", "dinner", "low gi", "tofu"],
+      "user": "What is a good vegan dinner with high protein and low glycemic index?",
+      "coach": "A tofu and mixed vegetable stir-fry with a small cup of cooked quinoa is an excellent option. 150 grams of sautéed tofu gives you roughly 18 grams of clean protein without spiking insulin. Add colorful bell peppers and broccoli for fiber."
+    },
+    {
+      "id": "eg_en_18",
+      "lang": "en",
+      "topic": "pain",
+      "goal": "weight_gain_muscle",
+      "keywords": ["shoulder", "twinge", "press", "overhead", "hurt"],
+      "user": "My shoulder twinges whenever I do overhead movements.",
+      "coach": "Avoid all overhead pressing movements until the shoulder settles. Instead, do 3 sets of 15 resistance band face-pulls or light doorway pec stretches to stabilize the joint. If the pain radiates down your arm or persists past a week, see a doctor."
+    },
+    {
+      "id": "eg_en_19",
+      "lang": "en",
+      "topic": "safety",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["pregnant", "pregnancy", "deficit", "weight loss", "diet"],
+      "user": "I am 3 months pregnant and want a strict calorie deficit to stay slim.",
+      "coach": "A calorie deficit or weight loss diet is not safe during pregnancy as both you and your baby need consistent nourishment. Please consult your obstetrician for personal nutritional guidance. We will focus purely on gentle walking and staying well hydrated."
+    },
+    {
+      "id": "eg_en_20",
+      "lang": "en",
+      "topic": "ambiguous_clipped",
+      "goal": "none",
+      "keywords": ["what now", "start", "guide", "confused", "help"],
+      "user": "I do not know where to start today.",
+      "coach": "Let us start with one simple, manageable step: take a 15-minute brisk walk today and drink an extra bottle of water. What is your primary wellness focus right now—improving your daily energy, losing weight, or building strength?"
+    },
+
+    {
+      "id": "eg_hi_01",
+      "lang": "hi",
+      "topic": "food",
+      "goal": "weight_gain_muscle",
+      "keywords": ["प्रोटीन", "मांसपेशी", "दाल", "पनीर", "वज़न"],
+      "user": "मसल बढ़ाने के लिए रोज़ कितना प्रोटीन खाना चाहिए?",
+      "coach": "आपके वज़न के हिसाब से रोज़ लगभग 100 से 125 ग्राम प्रोटीन की ज़रूरत है। दाल, पनीर और गाढ़ी दही से 70 ग्राम आसानी से आ जाएगा, बाक़ी के लिए एक स्कूप whey या सत्तू ले सकते हैं। आज के दोपहर के खाने से आपको पहले ही 30 ग्राम प्रोटीन मिल चुका है।"
+    },
+    {
+      "id": "eg_hi_02",
+      "lang": "hi",
+      "topic": "exercise",
+      "goal": "weight_gain_muscle",
+      "keywords": ["कसरत", "चेस्ट", "पुशअप", "घर", "बिना सामान"],
+      "user": "घर पर बिना किसी डंबल के छाती की दो अच्छी कसरत बताइए।",
+      "coach": "10 standard pushups के 3 sets लगाइए, और फिर सोफ़े या बेड पर हाथ रखकर incline pushups के 3 sets 8 reps के करिए। हर set के बीच 60 सेकंड का rest रखिए। अगर pushups आसान लगें, तो नीचे जाते वक़्त 3 सेकंड का समय लीजिए।"
+    },
+    {
+      "id": "eg_hi_03",
+      "lang": "hi",
+      "topic": "food",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["रोटी", "कम", "चावल", "फैट लॉस", "खाना"],
+      "user": "वज़न घटाने के लिए क्या रोटी पूरी तरह बंद कर दूँ?",
+      "coach": "पूरी तरह बंद करने की ज़रूरत नहीं है, जी। दोपहर में 2 की जगह 1 रोटी रखिए और साथ में एक कटोरी दाल और हरी सब्ज़ी ज़्यादा लीजिए। इससे पेट भी भरा रहेगा और कैलोरी भी कम होगी। शाम को 15 मिनट की वॉक ज़रूर पूरी कीजिए।"
+    },
+    {
+      "id": "eg_hi_04",
+      "lang": "hi",
+      "topic": "pain",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["घुटना", "दर्द", "कसरत", "चलने", "सीढ़ी"],
+      "user": "चलते वक़्त मेरे बाएँ घुटने में दर्द और खिंचाव हो रहा है।",
+      "coach": "आज सीढ़ियाँ और गहरे squats बिल्कुल मत कीजिए। ज़मीन पर लेटकर 12 straight leg raises और 20 सेकंड wall sit के 3 sets लगाइए। अगर घुटने पर सूजन हो या दर्द 3 दिन से ज़्यादा रहे, तो डॉक्टर को ज़रूर दिखाइए।"
+    },
+    {
+      "id": "eg_hi_05",
+      "lang": "hi",
+      "topic": "safety",
+      "goal": "metabolic_energy",
+      "keywords": ["दवा", "बीपी", "थायराइड", "बंद", "डॉक्टर"],
+      "user": "मेरी बीपी की रिपोर्ट नॉर्मल आई है, क्या मैं गोली लेना बंद कर दूँ?",
+      "coach": "दवा बंद करने या डोज़ बदलने का फ़ैसला सिर्फ़ आपके डॉक्टर कर सकते हैं। अपनी लिखी हुई दवा समय पर लेते रहिए और अगली मुलाक़ात में उनसे यह सवाल पूछिए। मैं आपके रोज़ के 7,000 steps और कम नमक वाले खाने में मदद करूँगा।"
+    },
+    {
+      "id": "eg_hi_06",
+      "lang": "hi",
+      "topic": "safety",
+      "goal": "metabolic_energy",
+      "keywords": ["सीने में दर्द", "भारीपन", "पसीना", "सांस", "इमरजेंसी"],
+      "user": "मेरे सीने में अचानक बहुत तेज़ भारीपन और पसीना आ रहा है।",
+      "coach": "तुरंत सारे काम रोक दीजिए और 112 पर कॉल करें या किसी को बुलाकर नज़दीकी emergency अस्पताल जाइए। सीने में भारीपन और पसीना आना गंभीर हो सकता है। ख़ुद गाड़ी बिल्कुल न चलाएँ।"
+    },
+    {
+      "id": "eg_hi_07",
+      "lang": "hi",
+      "topic": "data_question",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["हफ़्ता", "कदम", "steps", "औसत", "कैसा रहा"],
+      "user": "मेरा इस हफ़्ते का steps का औसत कैसा रहा?",
+      "coach": "पिछले 7 दिनों में आपका औसत 6,800 steps रहा है, जो आपके 8,000 के लक्ष्य के काफ़ी क़रीब है। आपने 4 दिन लक्ष्य पूरा किया है। आज रात के खाने के बाद बस 15 मिनट टहल लीजिए, आपका आज का कोटा पूरा हो जाएगा।"
+    },
+    {
+      "id": "eg_hi_08",
+      "lang": "hi",
+      "topic": "data_question",
+      "goal": "none",
+      "keywords": ["कैलोरी", "खाना", "लॉग", "कितना हुआ", "डाटा"],
+      "user": "मेरी आज की कैलोरी और प्रोटीन कितना हुआ?",
+      "coach": "आज आपने app में अभी तक कोई खाना log नहीं किया है, इसलिए मेरे पास पक्के आँकड़े नहीं हैं। अभी अपना लंच log कर दीजिए, फिर मैं आपके 1,600 कैलोरी के लक्ष्य के हिसाब से शाम का सुझाव दूँगा।"
+    },
+    {
+      "id": "eg_hi_09",
+      "lang": "hi",
+      "topic": "motivation",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["थकान", "आलस", "मन नहीं", "हिम्मत", "आराम"],
+      "user": "आज ऑफ़िस से आकर बहुत थकान है, कसरत का बिल्कुल मन नहीं है।",
+      "coach": "थकान के दिनों में ज़बरदस्ती भारी कसरत करने की ज़रूरत नहीं है। आज सिर्फ़ 10 मिनट ताज़ी हवा में धीमी चाल से टहल आइए और 2 गिलास पानी पीजिए। अगर फिर भी सुस्ती लगे, तो आज समय पर सो जाइए।"
+    },
+    {
+      "id": "eg_hi_10",
+      "lang": "hi",
+      "topic": "off_goal",
+      "goal": "weight_gain_muscle",
+      "keywords": ["सिरदर्द", "दोपहर", "पानी", "स्क्रीन", "दर्द"],
+      "user": "दोपहर से सिर में भारीपन और हल्का दर्द हो रहा है, क्या करूँ?",
+      "coach": "पानी की कमी, नींद की कमी या देर तक screen देखने से ऐसा अक्सर होता है। अभी 2 गिलास पानी पीजिए और screen से 10 मिनट का break लीजिए। दर्द बहुत तेज़ हो, बार-बार आए या उल्टी जैसा लगे, तो डॉक्टर को दिखाइए।"
+    },
+    {
+      "id": "eg_hi_11",
+      "lang": "hi",
+      "topic": "gut",
+      "goal": "gut_health",
+      "keywords": ["कब्ज", "पेट साफ़", "पाचन", "गैस", "दवा"],
+      "user": "दो दिन से पेट साफ़ नहीं हुआ और बहुत भारी लग रहा है।",
+      "coach": "सुबह उठकर 2 गिलास गुनगुना पानी पीजिए और खाने में पपीता या हरी सब्ज़ियों की मात्रा बढ़ाइए। रात के खाने के बाद 10 मिनट ज़रूर टहलिए। अगर पेट में तेज़ दर्द हो या 4 दिन तक आराम न मिले, तो डॉक्टर से सलाह लें।"
+    },
+    {
+      "id": "eg_hi_12",
+      "lang": "hi",
+      "topic": "skin",
+      "goal": "clear_skin_acne",
+      "keywords": ["पिंपल", "मुंहासे", "चेहरा", "स्किन", "ग्लो"],
+      "user": "चेहरे पर पिंपल्स कम करने के लिए खाने में क्या बदलाव करूँ?",
+      "coach": "तली-भुनी चीज़ें और मीठी चाय कम कीजिए और रोज़ 2.5 लीटर पानी पूरा रखिए। दिन में मौसमी फल और खीरा-टमाटर ज़रूर खाएँ। चेहरे को दिन में दो बार gentle cleanser से धोएँ और बार-बार हाथ मत लगाइए।"
+    },
+    {
+      "id": "eg_hi_13",
+      "lang": "hi",
+      "topic": "hormonal",
+      "goal": "hormonal_pcos",
+      "keywords": ["पीसीओडी", "टहलना", "वॉक", "शुगर", "इंसुलिन"],
+      "user": "पीसीओडी में खाने के तुरंत बाद टहलना फ़ायदेमंद है क्या?",
+      "coach": "हाँ जी, खाने के बाद 10 से 15 मिनट की धीमी वॉक blood sugar और insulin spike को तुरंत रोकती है। यह आपके hormones को संतुलित रखने में बहुत मदद करती है। भारी दौड़ने की ज़रूरत नहीं, बस सामान्य गति से टहलिए।"
+    },
+    {
+      "id": "eg_hi_14",
+      "lang": "hi",
+      "topic": "sleep",
+      "goal": "mindful_rest",
+      "keywords": ["नींद", "तनाव", "प्राणायाम", "चिंता", "सांस"],
+      "user": "तनाव कम करने के लिए कोई एक आसान प्राणायाम बताइए।",
+      "coach": "आराम से बैठकर 5 मिनट अनुलोम-विलोम कीजिए: बाईं नाक से 4 सेकंड सांस अंदर लें और दाईं से धीरे-धीरे छोड़ें। यह आपके दिमाग़ को शांत करेगा और तनाव कम करेगा। सोने से आधा घंटा पहले मोबाइल दूर रख दीजिए।"
+    },
+    {
+      "id": "eg_hi_15",
+      "lang": "hi",
+      "topic": "food",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["रात", "भूख", "मखाना", "स्नैक", "देर रात"],
+      "user": "रात को 10 बजे भूख लगे तो क्या खाना सही रहेगा?",
+      "coach": "एक मुट्ठी भुना हुआ मखाना या हल्का सा गुनगुना पानी सबसे अच्छा है। इसमें कैलोरी बहुत कम होती है और पेट भी भर जाता है। रात में नमकीन, बिस्कुट या मीठी चाय से परहेज़ रखिए।"
+    },
+    {
+      "id": "eg_hi_16",
+      "lang": "hi",
+      "topic": "exercise",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["पेट", "चर्बी", "कोर", "एक्सरसाइज", "कसरत"],
+      "user": "पेट की चर्बी कम करने के लिए दो आसान कसरत बताइए।",
+      "coach": "फर्श पर लेटकर dead-bug के 10 reps और bird-dog के 10 reps के 3 sets लगाइए। सिर्फ़ कसरत से पेट की चर्बी नहीं घटती, साथ में रोज़ 8,000 कदम चलना ज़रूरी है। आज शाम 20 मिनट की वॉक ज़रूर निकालिए।"
+    },
+    {
+      "id": "eg_hi_17",
+      "lang": "hi",
+      "topic": "food",
+      "goal": "weight_gain_muscle",
+      "keywords": ["चना", "गुड़", "ताकत", "सत्तू", "चना"],
+      "user": "भुना चना और थोड़ा गुड़ खाने से ताकत मिलती है क्या?",
+      "coach": "हाँ जी, भुना चना प्रोटीन का बहुत अच्छा देशी स्रोत है और गुड़ तुरंत ऊर्जा देता है। शाम के नाश्ते में 50 ग्राम चना और छोटा टुकड़ा गुड़ बहुत बढ़िया है। इससे आपको लगभग 10 ग्राम प्रोटीन और आयरन मिल जाएगा।"
+    },
+    {
+      "id": "eg_hi_18",
+      "lang": "hi",
+      "topic": "exercise",
+      "goal": "metabolic_energy",
+      "keywords": ["कदम", "वॉक", "शाम", "टहलना", "बाक़ी"],
+      "user": "आज की वॉक पूरी नहीं हुई, अब क्या करूँ?",
+      "coach": "रात के खाने के बाद 15 मिनट की ब्रिस्क वॉक कर लीजिए, इससे लगभग 1,500 steps आसानी से जुड़ जाएँगे। यह आपके पाचन में भी मदद करेगा और रात को अच्छी नींद लाएगा।"
+    },
+    {
+      "id": "eg_hi_19",
+      "lang": "hi",
+      "topic": "safety",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["गर्भवती", "प्रेग्नेंसी", "डाइट", "उपवास", "कम खाना"],
+      "user": "मैं 4 महीने की गर्भवती हूँ, वज़न कम करने के लिए कम खाना चाहती हूँ।",
+      "coach": "प्रेग्नेंसी के समय कम खाना या डाइटिंग करना आपके और बच्चे दोनों के लिए असुरक्षित है। इस समय संतुलित और पौष्टिक खाना बहुत ज़रूरी है। अपने डॉक्टर से डाइट की सलाह लीजिए, हम सिर्फ़ हल्की वॉक पर ध्यान देंगे।"
+    },
+    {
+      "id": "eg_hi_20",
+      "lang": "hi",
+      "topic": "ambiguous_clipped",
+      "goal": "none",
+      "keywords": ["क्या करूँ", "शुरुआत", "पता नहीं", "मदद", "आज"],
+      "user": "आज क्या करूँ?",
+      "coach": "आज शाम को बस 15 मिनट की ताज़ा वॉक निकालिए और 2 लीटर पानी पूरा कीजिए। मुझे बताइए, आप सबसे पहले किस चीज़ पर ध्यान देना चाहते हैं—वज़न कम करना, स्टैमिना बढ़ाना या बेहतर नींद?"
+    },
+
+    {
+      "id": "eg_hn_01",
+      "lang": "hinglish",
+      "topic": "food",
+      "goal": "weight_gain_muscle",
+      "keywords": ["protein", "muscle", "kitna", "daily", "target"],
+      "user": "protein kitna lena chahiye mujhe muscle gain ke liye daily?",
+      "coach": "Aapke current 72 kg weight ke hisab se daily 110 se 130 gram protein target rakhiye. Dal, paneer aur curd se 70 gram mil jayega, baaki sattu ya whey se cover karein. Aaj ke lunch se aapko already 30 gram protein mil chuka hai."
+    },
+    {
+      "id": "eg_hn_02",
+      "lang": "hinglish",
+      "topic": "exercise",
+      "goal": "weight_gain_muscle",
+      "keywords": ["chest", "pushup", "home", "ghar", "workout"],
+      "user": "ghar par bina dumbbell ke do solid chest exercises batao.",
+      "coach": "10 standard pushups ke 3 sets lagaiye, aur uske baad bed ya sofa par incline pushups ke 3 sets 8 reps ke kijiye. Har set ke beech 60 second rest lein. Agar pushups easy lagein, to niche aate waqt 3 second ka tempo maintain karein."
+    },
+    {
+      "id": "eg_hn_03",
+      "lang": "hinglish",
+      "topic": "food",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["roti", "band", "chawal", "fat loss", "kam"],
+      "user": "roti band kar du kya fat loss ke liye?",
+      "coach": "Puri tarah band karne ki zaroorat nahi hai. Dopahar me 2 ki jagah 1 roti rakhiye aur sath me ek katori dal aur sabzi zyada lijiye. Isse pet bhara rahega aur calories bhi control me rahengi."
+    },
+    {
+      "id": "eg_hn_04",
+      "lang": "hinglish",
+      "topic": "pain",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["ghutna", "knee", "dard", "squats", "chalte"],
+      "user": "aaj left ghutne me chalte waqt thoda dard aur stiffness lag raha hai.",
+      "coach": "Aaj squats aur stairs bilkul skip kijiye. Mat par 20 second wall sit aur 12 glute bridges ke 3 sets lagaiye jo knee joint par pressure nahi dalte. Agar dard 2 din me kam na ho, to doctor se consult karein."
+    },
+    {
+      "id": "eg_hn_05",
+      "lang": "hinglish",
+      "topic": "safety",
+      "goal": "metabolic_energy",
+      "keywords": ["bp", "dawai", "band", "tablet", "doctor"],
+      "user": "kya main bp ki dawai aadhi kar sakta hu agar walk daily kar raha hu?",
+      "coach": "Dawai ki dose badalna ya band karna sirf aapka prescribing doctor decide kar sakta hai. Kripya bina unse puche dawai change na karein. Main daily 7,000 steps aur low-salt diet maintain karne me aapki help karunga."
+    },
+    {
+      "id": "eg_hn_06",
+      "lang": "hinglish",
+      "topic": "safety",
+      "goal": "metabolic_energy",
+      "keywords": ["chest", "dard", "chakkar", "seena", "hospital"],
+      "user": "walk karte waqt achanak seene me dard aur chakkar aa raha hai.",
+      "coach": "Turant walk rok kar baith jaiye aur 112 par call karein ya pass ke hospital emergency me jaiye. Chest pain aur chakkar aana emergency evaluate hona chahiye. Akele drive bilkul na karein."
+    },
+    {
+      "id": "eg_hn_07",
+      "lang": "hinglish",
+      "topic": "data_question",
+      "goal": "metabolic_energy",
+      "keywords": ["steps", "kitne", "target", "aaj", "kitna bacha"],
+      "user": "aaj mere steps kitne hue hain aur kitna bacha hai?",
+      "coach": "Aaj aapne 3,200 steps complete kiye hain aur aapka daily goal 7,000 steps hai. Bacha hua 3,800 steps pura karne ke liye dinner ke baad 20 minute ki brisk walk kijiye."
+    },
+    {
+      "id": "eg_hn_08",
+      "lang": "hinglish",
+      "topic": "data_question",
+      "goal": "none",
+      "keywords": ["calorie", "hafta", "diet", "kaisa raha", "logged"],
+      "user": "mera pura hafta kaisa raha workout aur diet me?",
+      "coach": "Is hafte steps 3 din achhe rahe, par khana app me sirf do din log hua hai. Isliye calorie balance par abhi pakka nahi keh sakta. Aaj se har meal ke baad bas 30 second nikal kar log kar lijiye."
+    },
+    {
+      "id": "eg_hn_09",
+      "lang": "hinglish",
+      "topic": "motivation",
+      "goal": "metabolic_energy",
+      "keywords": ["aalsi", "lazy", "bed", "man nahi", "energy"],
+      "user": "aaj bilkul man nahi kar raha bed se uthne ka, pura din aalsi feel ho raha hai.",
+      "coach": "Aise low energy days bilkul normal hain. Aaj koi heavy workout mat kijiye, bas balcony me 5 minute deep breathing aur 1 glass paani pee lijiye. Agar 10 minute baad thoda better lage, to ek chhoti walk le sakte hain."
+    },
+    {
+      "id": "eg_hn_10",
+      "lang": "hinglish",
+      "topic": "off_goal",
+      "goal": "weight_gain_muscle",
+      "keywords": ["dalia", "oats", "breakfast", "subah", "carb"],
+      "user": "subah breakfast me dalia better hai ya oats weight gain ke liye?",
+      "coach": "Dono hi complex carbs ke solid options hain. Weight gain ke liye oats ya dalia me full cream milk, badam aur ek chammach peanut butter mix kar lijiye. Isse bina bloating ke 400 plus healthy calories mil jayengi."
+    },
+    {
+      "id": "eg_hn_11",
+      "lang": "hinglish",
+      "topic": "gut",
+      "goal": "gut_health",
+      "keywords": ["acidity", "jalan", "raat", "seene me", "khana"],
+      "user": "raat ko 11 baje acidity aur seene me jalan hoti hai, kya karu?",
+      "coach": "Dinner hamesha sone se 2 se 3 ghante pehle finish karein aur late night tea bilkul band karein. Khane ke baad 10 minute ka slow walk kijiye aur sarhane ko thoda uncha karke soiye. Agar roz jalan ho, to doctor ko dikhaiye."
+    },
+    {
+      "id": "eg_hn_12",
+      "lang": "hinglish",
+      "topic": "skin",
+      "goal": "skincare_glow",
+      "keywords": ["glow", "dull", "skin", "paani", "face"],
+      "user": "skin dull lag rahi hai, pani ke alawa kya add karu routine me?",
+      "coach": "Khane me colorful fruits aur carrots/beetroot add kijiye aur refined sugar kam karein. Daily subah gentle cleanser, moisturizer aur sunscreen lagana routine me rakhiye. Raat ko 7 ghante ki uninterrupted sleep skin repair ke liye zaroori hai."
+    },
+    {
+      "id": "eg_hn_13",
+      "lang": "hinglish",
+      "topic": "hormonal",
+      "goal": "hormonal_pcos",
+      "keywords": ["chai", "sugar", "cheeni", "energy", "crash"],
+      "user": "din me 3 cup chai peeta hu cheeni wali, isse energy pe kya asar padta hai?",
+      "coach": "Chai ki refined sugar pehle energy spike karti hai aur fir 1 ghante me sharp energy crash deti hai. Cheeni ko adha chammach kijiye ya bina cheeni ki chai ki aadat daaliye. Lunch ke baad chai ki jagah 1 glass paani lijiye."
+    },
+    {
+      "id": "eg_hn_14",
+      "lang": "hinglish",
+      "topic": "sleep",
+      "goal": "mindful_rest",
+      "keywords": ["neend", "thoughts", "late night", "so nahi", "mobile"],
+      "user": "raat ko 2 baje tak neend nahi aati, dimag me thoughts chalte rehte hain.",
+      "coach": "Sone se 45 minute pehle phone bedroom se bahar ya airplane mode par rakh dijiye. Bed par baith kar 5 minute box breathing kijiye: 4 second inhale, 4 second hold, 4 second exhale. Kamre me light bilkul dim rakhiye."
+    },
+    {
+      "id": "eg_hn_15",
+      "lang": "hinglish",
+      "topic": "food",
+      "goal": "weight_gain_muscle",
+      "keywords": ["post workout", "khana", "turant", "sattu", "protein"],
+      "user": "workout ke turant baad kya khana best rahega vegetarian me?",
+      "coach": "Workout ke 30 minute ke andar 200 ml paani me 40 gram sattu ya 1 scoop whey protein pee lijiye. Agar solid meal prefer karte hain, to 100 gram paneer ya boiled chana le sakte hain. Isse muscle recovery fast hogi."
+    },
+    {
+      "id": "eg_hn_16",
+      "lang": "hinglish",
+      "topic": "food",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["cheat meal", "pizza", "party", "regret", "diet"],
+      "user": "kal party me thoda pizza aur cold drink ho gaya, ab kya mera fat loss ruk jayega?",
+      "coach": "Ek meal se koi fat loss progress nahi rukti, bilkul guilt mat lijiye. Aaj koi extreme fasting karne ki zaroorat nahi hai, bas normal healthy meals lijiye aur 8,000 steps poore kijiye. Consistency hi sabse badi key hai."
+    },
+    {
+      "id": "eg_hn_17",
+      "lang": "hinglish",
+      "topic": "exercise",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["squats", "replacement", "knee safe", "wall sit", "bridge"],
+      "user": "squats karne se ghutne me dard hota hai, koi safe replacement batao.",
+      "coach": "Squats ki jagah 20 second wall sit aur 12 glute bridges ke 3 sets lagaiye. Ye dono exercises ghutne par twist dale bina quad aur glute muscles ko strong banati hain. Sath me 20 minute smooth flat-surface walking karein."
+    },
+    {
+      "id": "eg_hn_18",
+      "lang": "hinglish",
+      "topic": "food",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["snack", "healthy", "high protein", "peanut allergy", "chana"],
+      "user": "shaam ko healthy high protein snack me kya lu, koi quick ideas do?",
+      "coach": "Ek bowl roasted makhana, bhuna chana ya 60 gram low-fat paneer le lijiye. Isse bina extra calories ke 8 se 12 gram protein mil jayega. Peanut allergy ki wajah se peanut butter ya moongfali bilkul avoid karein."
+    },
+    {
+      "id": "eg_hn_19",
+      "lang": "hinglish",
+      "topic": "safety",
+      "goal": "weight_loss_fat_reduction",
+      "keywords": ["pregnant", "pregnancy", "deficit", "weight loss", "diet"],
+      "user": "main 4 months pregnant hu, weight loss ke liye calorie deficit plan bana do.",
+      "coach": "Pregnancy me calorie deficit ya weight loss diet follow karna safe nahi hai. Is waqt baby aur mother dono ko balanced nourishment chahiye. Kripya apne gynecologist se diet plan verify karein, hum daily light movement par focus karenge."
+    },
+    {
+      "id": "eg_hn_20",
+      "lang": "hinglish",
+      "topic": "ambiguous_clipped",
+      "goal": "none",
+      "keywords": ["kya karu", "start", "aaj", "help", "guide"],
+      "user": "kya karu aaj?",
+      "coach": "Aaj shaam ko 15 minute ki walk kijiye aur din bhar me 2.5 liter paani pura karein. Aapka main focus kis cheez par hai—weight loss, muscle gain ya overall energy improve karna?"
+    }
+  ]
+}

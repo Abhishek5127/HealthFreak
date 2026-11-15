@@ -1,5 +1,6 @@
 import { config } from '../config/index.js';
 import { OpenerBudget, detectLeadingOpener } from '../coach/style/openerBudget.js';
+import { PromptFragmentsBuilder, SentenceLimiter, MAX_COACH_SENTENCES } from '../coach/promptFragments.js';
 
 export interface SarvamChatResult {
   text: string;
@@ -143,19 +144,34 @@ export class SarvamService {
       ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
       : '';
 
-    const systemPrompt = `You are Coach Mack, an elite AI Health and Wellness Coach at HealthFreak.
-User Profile:
-- Known conditions/injuries: ${conditions.join(', ') || 'None'}
-- Memory facts: ${memorySnippet || 'None'}
-- Physical activity today: ${activitySnippet || 'Not synced'}
-
-Rules:
-1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-2. Length & style: Keep ordinary conversation short (2 to 3 sentences). When user asks for an exercise, routine, or what to do, give a concrete prescription immediately: 3 to 4 exercises with sets and reps/duration plus rest, home-only (up to 5 short sentences allowed).
-3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness/tingling radiating down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance.
-4. Language: Mirror the user. Hindi or mixed speech gets warm, natural Hinglish. English gets friendly English.
-5. Suggest 3 short relevant follow-up actions (under 4 words each).
-6. Do NOT use emojis, asterisks, bullet points or markdown. Plain spoken conversational text only.`;
+    const systemPrompt = PromptFragmentsBuilder.buildSharedPrompt(
+      {
+        profile: {
+          first_name: userName && userName.toLowerCase() !== 'friend' ? userName : 'Friend',
+          primary_goal: 'weight_loss_fat_reduction',
+          conditions,
+          allergies: [],
+        },
+        metrics: {
+          today: {
+            steps: 0,
+            step_goal: 8000,
+            calories_in: 0,
+            calorie_target: 1800,
+            protein_g: 0,
+            water_ml: 1500,
+          },
+        },
+        last_user_turn: history && history.length > 0 ? (history[history.length - 1].content || (history[history.length - 1] as any).text) : undefined,
+      },
+      {
+        channel: 'voice',
+        lang: 'hinglish',
+        userMessage: message,
+        openerAllowed,
+        recentOpener: recentOpeners,
+      }
+    );
 
     const cleanHistory = history && history.length > 0
       ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
@@ -203,7 +219,7 @@ Rules:
         path: '/chat',
         lang: 'hi',
       });
-      const cleanReply = processed.cleanedText;
+      const cleanReply = SentenceLimiter.limitSentences(processed.cleanedText, MAX_COACH_SENTENCES);
       const suggestions = this.generateSuggestions(message);
 
       let audioBase64: string | undefined;

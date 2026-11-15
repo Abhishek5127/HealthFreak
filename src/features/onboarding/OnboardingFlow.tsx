@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   TextInput,
+  BackHandler,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { RemoteAssets } from '../../constants/remoteAssets';
@@ -309,6 +310,15 @@ export const OnboardingFlow: React.FC = () => {
       setActiveModal(null);
     }
   };
+
+  // Intercept Android hardware back button to navigate backwards through onboarding steps
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [currentStep]);
 
   const isWeightGoal = selectedGoal === 'weight_gain' || selectedGoal === 'weight_loss';
   const isSkinGoal = selectedGoal === 'acne_control' || selectedGoal === 'skincare_glow';

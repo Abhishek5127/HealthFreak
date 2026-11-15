@@ -17,6 +17,7 @@ import { HealthMemoryEngine } from '../services/healthMemoryEngine.js';
 import { PendingOpsManager } from '../coach/memory/pendingOpsManager.js';
 import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
+import { SentenceLimiter } from '../coach/promptFragments.js';
 
 let geminiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI {
@@ -555,16 +556,17 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     : '';
 
   // 4. Construct System Prompt with contextual memory snippet
-  const systemPrompt = `You are Coach Mack, an elite AI Health and Wellness Coach at HealthFreak.
+  const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}
 
 Core Coaching Instructions:
 1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-2. Length & style: Keep ordinary conversation short (2 to 3 sentences). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: 3 to 4 exercises with sets and reps or duration, plus rest, home-only (up to 5 short sentences allowed).
-3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance.
-4. Show continuity naturally: If user mentions pain, reference their earlier reports without reciting bullet lists.
-5. Language: Mirror the user. Hindi or mixed speech gets warm, natural Hinglish. English gets friendly English.
-6. Do NOT use emojis, asterisks, hashtags, or markdown. Output plain spoken conversational text only.`;
+2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'.
+3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
+4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
+5. Show continuity naturally: If user mentions pain, reference their earlier reports without reciting bullet lists.
+6. Language: Mirror the user. Hindi or mixed speech gets warm, natural Hinglish. English gets friendly English.
+7. Do NOT use emojis, asterisks, hashtags, or markdown. Output plain spoken conversational text only.`;
 
   const cleanHistory = history && Array.isArray(history) && history.length > 0
     ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
@@ -839,15 +841,16 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
     let suggestions: string[] = [];
 
     if (config.gemini.apiKey) {
-      const systemPrompt = `You are Coach Mack, an elite AI Health and Wellness Coach at HealthFreak.
+      const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}
 
 Rules:
 1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-2. Length & style: Keep ordinary conversation short (2 to 3 sentences). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: 3 to 4 exercises with sets and reps or duration, plus rest, home-only (up to 5 short sentences allowed).
-3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance.
-4. Provide 3 short relevant follow-up suggestions (under 4 words each).
-5. Return strict JSON: { "text": "...", "suggestions": ["...", "...", "..."] }`;
+2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'.
+3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
+4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
+5. Provide 3 short relevant follow-up suggestions (under 4 words each).
+6. Return strict JSON: { "text": "...", "suggestions": ["...", "...", "..."] }`;
 
       const modelsToTry = [
         config.gemini.model || 'gemini-3.5-flash-lite',
@@ -883,7 +886,7 @@ Rules:
             if (parsed.text) {
               const processed = OpenerBudget.processReply({
                 sessionId: sessionKey,
-                text: parsed.text,
+                text: SentenceLimiter.limitSentences(parsed.text, 4),
                 userName,
                 path: '/chat',
                 lang: 'hi',
@@ -1121,13 +1124,14 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
     if (!coachReply && config.gemini.apiKey) {
       try {
         const ai = getGeminiClient();
-        const systemPrompt = `You are Coach Mack, an elite AI Health and Wellness Coach at HealthFreak.
+        const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}
 Rules:
 1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-2. Length & style: Keep ordinary conversation short (2 to 3 sentences). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: 3 to 4 exercises with sets and reps or duration, plus rest, home-only (up to 5 short sentences allowed).
-3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance.
-4. Plain spoken conversational text only. No markdown, asterisks, or emoji.`;
+2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'.
+3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
+4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
+5. Plain spoken conversational text only. No markdown, asterisks, or emoji.`;
 
         const resp = await ai.models.generateContent({
           model: config.gemini.model || 'gemini-3.5-flash-lite',
@@ -1147,9 +1151,10 @@ Rules:
         });
         const geminiText = resp.text?.trim();
         if (geminiText) {
+          const limitedText = SentenceLimiter.limitSentences(geminiText, 4);
           const processed = OpenerBudget.processReply({
             sessionId: sessionKey,
-            text: SarvamService.normalizeForSpokenTTS(geminiText),
+            text: SarvamService.normalizeForSpokenTTS(limitedText),
             userName,
             path: '/audio-turn',
             lang: 'hi',

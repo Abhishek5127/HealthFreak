@@ -21,6 +21,8 @@ import { getActivitiesForGoal } from '../mock-data/goalActivities';
 import { initialCoachMessages } from '../mock-data/coachChat';
 import { streamHealthCoachAI, askHealthCoachAI } from '../services/aiChatService';
 import { voiceClient } from '../services/voiceClient';
+import { livekitVoiceClient } from '../services/livekitVoiceClient';
+import * as Speech from 'expo-speech';
 import { MealAnalysisResult } from '../types/meal';
 import { MealScannerService } from '../services/mealScannerService';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
@@ -122,6 +124,7 @@ interface AppContextType {
   setActiveTab: (tab: TabType) => void;
   activeModal: ModalType;
   setActiveModal: (modal: ModalType) => void;
+  goBack: () => boolean;
 
   // Profile & Goal
   userProfile: UserProfile;
@@ -209,6 +212,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const { profile: authProfile, updateProfileState } = useAuth();
   const [activeTab, setActiveTabState] = useState<TabType>('home');
   const [activeModal, setActiveModalState] = useState<ModalType>(null);
+
+  interface NavigationEntry {
+    tab: TabType;
+    modal: ModalType;
+  }
+  const navStackRef = React.useRef<NavigationEntry[]>([{ tab: 'home', modal: null }]);
   const [userProfileState, setUserProfileState] = useState<UserProfile>(initialUserProfile);
   const [waterLoggedMl, setWaterLoggedMl] = useState<number>(0);
   const [waterTargetMl, setWaterTargetMl] = useState<number>(3200);
@@ -282,13 +291,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       voiceClient.endSession();
       setIsVoiceActiveState(false);
     }
-    setActiveModalState('meal_scanner');
+    setActiveModal('meal_scanner');
   };
 
   const openMealResult = (meal: MealAnalysisResult) => {
     triggerHaptic('selection');
     setActiveScannedMeal(meal);
-    setActiveModalState('meal_result');
+    setActiveModal('meal_result');
   };
 
   // Dynamic Nutrition Recalculation Engine
@@ -387,6 +396,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       voiceClient.endSession();
       setIsVoiceActiveState(false);
     }
+    const top = navStackRef.current[navStackRef.current.length - 1];
+    if (top && top.tab === tab && top.modal === null && activeTab === tab && activeModal === null) {
+      return;
+    }
+    if (activeModal !== null) {
+      setActiveModalState(null);
+    }
+    navStackRef.current.push({ tab, modal: null });
+    if (navStackRef.current.length > 50) {
+      navStackRef.current.splice(0, navStackRef.current.length - 50);
+    }
     setActiveTabState(tab);
   };
 
@@ -397,8 +417,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         voiceClient.endSession();
         setIsVoiceActiveState(false);
       }
+      const top = navStackRef.current[navStackRef.current.length - 1];
+      if (!top || top.tab !== activeTab || top.modal !== modal) {
+        navStackRef.current.push({ tab: activeTab, modal });
+        if (navStackRef.current.length > 50) {
+          navStackRef.current.splice(0, navStackRef.current.length - 50);
+        }
+      }
+      setActiveModalState(modal);
+    } else {
+      while (navStackRef.current.length > 1 && navStackRef.current[navStackRef.current.length - 1].modal !== null) {
+        navStackRef.current.pop();
+      }
+      setActiveModalState(null);
     }
-    setActiveModalState(modal);
   };
 
   const setIsVoiceActive = (active: boolean) => {
@@ -934,7 +966,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Scheduled AI Calls Handlers
   const openScheduleCallModal = () => {
-    setActiveModalState('schedule_call');
+    setActiveModal('schedule_call');
   };
 
   const startCall = async (customGreeting?: string) => {
@@ -965,32 +997,104 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       livekit: livekitData,
       greeting: greetingText,
     });
-    setActiveModalState('livekit_call');
+    setActiveModal('livekit_call');
   };
 
   const triggerIncomingCallScreen = (call: ScheduledAICall) => {
     setActiveIncomingCall(call);
-    setActiveModalState('incoming_call');
+    setActiveModal('incoming_call');
   };
 
   const acceptIncomingCall = async (call: ScheduledAICall) => {
     voiceClient.unlockAudio();
     const res = await AICallService.acceptCall(call.id);
     setActiveIncomingCall(null);
+    while (navStackRef.current.length > 1 && navStackRef.current[navStackRef.current.length - 1].modal === 'incoming_call') {
+      navStackRef.current.pop();
+    }
     setActiveLiveKitCall({ call, livekit: res.livekit, greeting: res.greeting });
-    setActiveModalState('livekit_call');
+    setActiveModal('livekit_call');
   };
 
   const declineIncomingCall = async (callId: string) => {
     await AICallService.declineCall(callId);
     setActiveIncomingCall(null);
-    setActiveModalState(null);
+    while (navStackRef.current.length > 1 && navStackRef.current[navStackRef.current.length - 1].modal === 'incoming_call') {
+      navStackRef.current.pop();
+    }
+    const currentTop = navStackRef.current[navStackRef.current.length - 1] || { tab: 'home', modal: null };
+    setActiveTabState(currentTop.tab);
+    setActiveModalState(currentTop.modal);
   };
 
   const endActiveLiveKitCall = () => {
     voiceClient.endSession();
+    livekitVoiceClient.disconnect();
+    try {
+      Speech.stop().catch(() => {});
+    } catch {}
     setActiveLiveKitCall(null);
-    setActiveModalState(null);
+    while (navStackRef.current.length > 1 && navStackRef.current[navStackRef.current.length - 1].modal === 'livekit_call') {
+      navStackRef.current.pop();
+    }
+    const currentTop = navStackRef.current[navStackRef.current.length - 1] || { tab: 'home', modal: null };
+    setActiveTabState(currentTop.tab);
+    setActiveModalState(currentTop.modal);
+  };
+
+  const goBack = (): boolean => {
+    if (activeModal === 'livekit_call') {
+      endActiveLiveKitCall();
+      return true;
+    }
+    if (activeModal === 'incoming_call') {
+      if (activeIncomingCall) {
+        declineIncomingCall(activeIncomingCall.id);
+      } else {
+        setActiveModal(null);
+      }
+      return true;
+    }
+    if (activeModal === 'voice_overlay') {
+      voiceClient.endSession();
+      livekitVoiceClient.disconnect();
+      try {
+        Speech.stop().catch(() => {});
+      } catch {}
+      setActiveModal(null);
+      return true;
+    }
+
+    while (navStackRef.current.length > 1) {
+      const top = navStackRef.current[navStackRef.current.length - 1];
+      if (top.tab === activeTab && top.modal === activeModal) {
+        navStackRef.current.pop();
+      } else {
+        break;
+      }
+    }
+
+    if (navStackRef.current.length > 0) {
+      const target = navStackRef.current[navStackRef.current.length - 1];
+      if (target.tab !== activeTab || target.modal !== activeModal) {
+        setActiveTabState(target.tab);
+        setActiveModalState(target.modal);
+        return true;
+      }
+    }
+
+    if (activeModal !== null) {
+      setActiveModalState(null);
+      return true;
+    }
+
+    if (activeTab !== 'home') {
+      setActiveTabState('home');
+      navStackRef.current = [{ tab: 'home', modal: null }];
+      return true;
+    }
+
+    return false;
   };
 
   // Initialize push notification listener & periodic incoming call check
@@ -1080,6 +1184,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveTab,
         activeModal,
         setActiveModal,
+        goBack,
         userProfile,
         updateUserProfile,
         setUserMood,

@@ -327,13 +327,22 @@ export async function streamHealthCoachAI(params: {
         };
       }
     } else if (res.ok) {
+      if (signal?.aborted) {
+        return { text: '', suggestions: [] };
+      }
       // React Native (iOS / Android) standard text response handling
       const rawText = await res.text();
+      if (signal?.aborted) {
+        return { text: '', suggestions: [] };
+      }
       let accumulatedText = '';
       let finalSuggestions: string[] = [];
 
       const lines = rawText.split('\n');
       for (const line of lines) {
+        if (signal?.aborted) {
+          return { text: '', suggestions: [] };
+        }
         const trimmed = line.trim();
         if (!trimmed.startsWith('data:')) continue;
         const dataStr = trimmed.slice(5).trim();
@@ -341,22 +350,28 @@ export async function streamHealthCoachAI(params: {
           const data = JSON.parse(dataStr);
           if (data.delta) {
             accumulatedText += data.delta;
-            onTextDelta?.(data.delta);
+            if (!signal?.aborted) onTextDelta?.(data.delta);
           }
           if (data.audioBase64) {
-            onAudioChunk?.({
-              sequence: data.sequence,
-              text: data.text,
-              audioBase64: data.audioBase64,
-              mimeType: data.mimeType || 'audio/wav',
-              sampleRate: data.sampleRate || 22050,
-            });
+            if (!signal?.aborted) {
+              onAudioChunk?.({
+                sequence: data.sequence,
+                text: data.text,
+                audioBase64: data.audioBase64,
+                mimeType: data.mimeType || 'audio/wav',
+                sampleRate: data.sampleRate || 22050,
+              });
+            }
           }
           if (data.fullText) {
             accumulatedText = data.fullText;
             finalSuggestions = data.suggestions || [];
           }
         } catch {}
+      }
+
+      if (signal?.aborted) {
+        return { text: '', suggestions: [] };
       }
 
       if (accumulatedText.trim()) {
@@ -369,16 +384,21 @@ export async function streamHealthCoachAI(params: {
       }
     }
   } catch (err: any) {
-    if (signal?.aborted) {
+    if (signal?.aborted || err?.name === 'AbortError') {
       return { text: '', suggestions: [] };
     }
     console.warn('[streamHealthCoachAI] Stream error, falling back to askHealthCoachAI:', err?.message || err);
+    try {
+      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
+      if (signal?.aborted) return { text: '', suggestions: [] };
+      onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
+      return fallback;
+    } catch {
+      return { text: '', suggestions: [] };
+    }
   }
 
-  // Fallback to standard request
-  const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
-  onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
-  return fallback;
+  return { text: '', suggestions: [] };
 }
 
 export function isSelfEcho(userText: string, coachText: string): boolean {

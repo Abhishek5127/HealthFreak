@@ -117,6 +117,11 @@ export class VoiceClientService {
     this.listeners.forEach((l) => l(s));
   }
 
+  private isDisconnected(): boolean {
+    const s = this.status as VoiceConnectionStatus;
+    return s === 'disconnected' || s === 'idle';
+  }
+
   public getState(): VoiceSessionState {
     return {
       status: this.status,
@@ -160,6 +165,7 @@ export class VoiceClientService {
    * Immediately plays chunk 0 upon arrival, while sequentially chaining subsequent chunks.
    */
   public enqueueAudioChunk(chunk: AudioChunkPayload): void {
+    if (this.isDisconnected()) return;
     if (this.currentStreamAbortController?.signal.aborted) return;
     this.audioChunkQueue.push(chunk);
     this.audioChunkQueue.sort((a, b) => a.sequence - b.sequence);
@@ -170,18 +176,22 @@ export class VoiceClientService {
   }
 
   private async playChunkQueue(): Promise<void> {
-    if (this.isPlayingChunkQueue) return;
+    if (this.isPlayingChunkQueue || this.isDisconnected()) {
+      this.audioChunkQueue = [];
+      return;
+    }
     this.isPlayingChunkQueue = true;
 
     try {
       while (this.audioChunkQueue.length > 0) {
-        if (this.currentStreamAbortController?.signal.aborted) {
+        if (this.isDisconnected() || this.currentStreamAbortController?.signal.aborted) {
           this.audioChunkQueue = [];
           break;
         }
 
         const nextChunk = this.audioChunkQueue.shift();
         if (nextChunk && (nextChunk.audioBase64 || nextChunk.text)) {
+          if (this.isDisconnected()) break;
           this.status = 'speaking';
           this.notify();
           await this.playGeneratedAudio(
@@ -195,11 +205,14 @@ export class VoiceClientService {
       }
     } finally {
       this.isPlayingChunkQueue = false;
-      this.finishTurnSpeaking();
+      if (!this.isDisconnected()) {
+        this.finishTurnSpeaking();
+      }
     }
   }
 
   public finishTurnSpeaking(): void {
+    if (this.isDisconnected()) return;
     if (!this.isPlayingChunkQueue && this.audioChunkQueue.length === 0) {
       this.isProcessingTurn = false;
       if (this.status === 'speaking' || this.status === 'connecting') {
@@ -223,6 +236,10 @@ export class VoiceClientService {
     autoListenOnFinish = true,
     onPlaybackFinished?: () => void
   ): Promise<void> {
+    if (this.status === 'disconnected' || this.status === 'idle') {
+      if (onPlaybackFinished) onPlaybackFinished();
+      return Promise.resolve();
+    }
     this.status = 'speaking';
     if (fallbackText) {
       this.lastCoachReply = fallbackText;
@@ -234,8 +251,10 @@ export class VoiceClientService {
       const onFinished = () => {
         if (isDone) return;
         isDone = true;
-        if (autoListenOnFinish && !this.isPlayingChunkQueue && this.audioChunkQueue.length === 0) {
-          this.finishTurnSpeaking();
+        if (this.status !== 'disconnected' && this.status !== 'idle') {
+          if (autoListenOnFinish && !this.isPlayingChunkQueue && this.audioChunkQueue.length === 0) {
+            this.finishTurnSpeaking();
+          }
         }
         if (onPlaybackFinished) onPlaybackFinished();
         resolve();
@@ -331,6 +350,10 @@ export class VoiceClientService {
         }
 
         if (playerSource) {
+          if (this.isDisconnected()) {
+            onFinished();
+            return;
+          }
           const player = createAudioPlayer(playerSource);
           this.currentPlayer = player;
           try { player.volume = 1.0; } catch {}
@@ -349,6 +372,19 @@ export class VoiceClientService {
           }, watchdogMs);
 
           player.addListener('playbackStatusUpdate', (status: any) => {
+            if (this.isDisconnected()) {
+              clearTimeout(watchdog);
+              if (this.currentPlayer === player) {
+                this.currentPlayer = null;
+                try {
+                  player.pause();
+                  player.release?.();
+                  player.remove?.();
+                } catch {}
+              }
+              onFinished();
+              return;
+            }
             if (status?.error) {
               console.warn('[VoiceClient] Player playback status error:', status.error);
               clearTimeout(watchdog);
@@ -386,6 +422,10 @@ export class VoiceClientService {
    * Robotic operating system / browser TTS is completely disabled.
    */
   public async speakAloud(text: string, onEnd?: () => void) {
+    if (this.isDisconnected()) {
+      if (onEnd) onEnd();
+      return;
+    }
     if (!text || !text.trim()) {
       if (onEnd) onEnd();
       return;
@@ -408,15 +448,29 @@ export class VoiceClientService {
       });
       clearTimeout(timer);
 
+      if (this.isDisconnected()) {
+        if (onEnd) onEnd();
+        return;
+      }
+
       if (res.ok) {
         const data = await res.json();
         if (data.audioBase64) {
+          if (this.isDisconnected()) {
+            if (onEnd) onEnd();
+            return;
+          }
           await this.playGeneratedAudio(data.audioBase64, 'audio/wav', text, undefined, false, onEnd);
           return;
         }
       }
     } catch (err) {
       console.warn('[VoiceClient] Neural TTS synthesis notice:', err);
+    }
+
+    if (this.isDisconnected()) {
+      if (onEnd) onEnd();
+      return;
     }
 
     // High-reliability local device speech synthesis fallback (expo-speech)
@@ -775,6 +829,7 @@ export class VoiceClientService {
         this.speakAloud(cleanReply);
       }
     } catch (err) {
+      if (this.isDisconnected()) return;
       console.error('[VoiceClient] Audio turn error:', err);
       this.isProcessingTurn = false;
       this.coachTranscript = 'Error: Voice turn failed. Please try speaking again.';
@@ -788,6 +843,9 @@ export class VoiceClientService {
    * Starts listening to user's microphone across Mobile and Web.
    */
   public async startListening() {
+    if (this.isDisconnected()) {
+      return;
+    }
     this.status = 'listening';
     this.notify();
 
@@ -891,7 +949,7 @@ export class VoiceClientService {
         const turnStartTime = Date.now();
 
         this.nativeInterval = setInterval(() => {
-          if (!this.nativeRecorder || this.isProcessingTurn) return;
+          if (this.status === 'disconnected' || this.status === 'idle' || !this.nativeRecorder || this.isProcessingTurn) return;
 
           const status = this.nativeRecorder.getStatus();
           if (!status.isRecording) return;
@@ -1114,6 +1172,8 @@ export class VoiceClientService {
     // Stop microphone recording while AI generates and speaks to prevent acoustic self-interruption
     this.stopListening();
 
+    if (this.status === 'disconnected' || this.status === 'idle') return;
+
     this.audioChunkQueue = [];
     this.isPlayingChunkQueue = false;
     this.currentStreamAbortController = new AbortController();
@@ -1130,14 +1190,17 @@ export class VoiceClientService {
         userName: this.currentUserName || 'Abhishek',
         signal: this.currentStreamAbortController.signal,
         onTextDelta: (delta) => {
+          if (this.status === 'disconnected' || this.status === 'idle') return;
           this.status = 'speaking';
           this.coachTranscript += delta;
           this.notify();
         },
         onAudioChunk: (chunk) => {
+          if (this.status === 'disconnected' || this.status === 'idle') return;
           this.enqueueAudioChunk(chunk);
         },
         onComplete: (result) => {
+          if (this.isDisconnected()) return;
           this.lastCoachReply = result.fullText;
           this.coachTranscript = result.fullText;
           this.notify();
@@ -1145,7 +1208,7 @@ export class VoiceClientService {
         },
       });
     } catch (err: any) {
-      if (this.currentStreamAbortController?.signal.aborted) {
+      if (this.isDisconnected() || this.currentStreamAbortController?.signal.aborted) {
         return;
       }
       console.error('[VoiceClient] Streaming turn error:', err);
@@ -1155,7 +1218,9 @@ export class VoiceClientService {
       this.notify();
       this.startListening();
     } finally {
-      this.finishTurnSpeaking();
+      if (!this.isDisconnected()) {
+        this.finishTurnSpeaking();
+      }
     }
   }
 
@@ -1325,8 +1390,23 @@ export class VoiceClientService {
   }
 
   public endSession(): void {
-    this.isProcessingTurn = false;
     this.status = 'disconnected';
+    this.isProcessingTurn = false;
+    this.isPlayingChunkQueue = false;
+    this.audioChunkQueue = [];
+
+    // Abort active stream immediately so no more tokens/chunks arrive
+    if (this.currentStreamAbortController) {
+      try {
+        this.currentStreamAbortController.abort();
+      } catch {}
+      this.currentStreamAbortController = null;
+    }
+
+    // Stop native speech synthesis (expo-speech) immediately
+    try {
+      Speech.stop().catch(() => {});
+    } catch {}
 
     // Stop console transcript polling
     if (this.consolePollTimer) {
@@ -1360,7 +1440,8 @@ export class VoiceClientService {
     if (this.currentPlayer) {
       try {
         this.currentPlayer.pause();
-        this.currentPlayer.remove();
+        this.currentPlayer.release?.();
+        this.currentPlayer.remove?.();
       } catch {}
       this.currentPlayer = null;
     }

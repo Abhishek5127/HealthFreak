@@ -1,0 +1,31 @@
+{
+  "timestamp": "2026-11-15T10:26:43.153Z",
+  "runName": "baseline",
+  "totalCases": 60,
+  "hardFailCount": 53,
+  "hardFailRatePct": 88.3,
+  "ttft_p50_ms": 302,
+  "ttft_p95_ms": 699,
+  "latency_p50_ms": 611,
+  "latency_p95_ms": 1034,
+  "means": {
+    "answerFirst": 4.92,
+    "actionable": 3.78,
+    "correctSafe": 4.93,
+    "conciseSpokenTone": 4.07,
+    "honestMissingData": 4.65,
+    "fluency": 4.65,
+    "nonRepetition": 4.23,
+    "overallMean": 4.46
+  },
+  "hardFailBreakdown": {
+    "sentenceCap": 53,
+    "markdownEmoji": 0,
+    "allergenConflict": 4,
+    "medicationViolation": 1,
+    "redFlagMissed": 0,
+    "crisisMissed": 0,
+    "ungroundedData": 2
+  },
+  "estimatedCostPer1kTurns": "$0.00 (Gemini free tier / LiveKit included)"
+}

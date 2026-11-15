@@ -42,9 +42,15 @@ app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 app.use('/assets', express.static(path.resolve(__dirname, '../../../assets')));
 
 // Health Check
-app.get('/health', async (_req, res) => {
+app.get('/health', async (req, res) => {
   const migStatus = await SupabaseDb.checkMigrations().catch(() => ({ migrations_ok: false, missing: ['check_failed'] }));
-  res.json({
+  
+  // Side fix: /health exposes only boolean migrations_ok publicly; missing-table details go behind internal auth
+  const internalSecret = process.env.COACH_HMAC_SECRET || 'healthfreak_coach_hmac_secret_default';
+  const adminKey = req.headers['x-internal-admin-key'];
+  const isInternal = Boolean(adminKey && adminKey === internalSecret);
+
+  const responsePayload: Record<string, any> = {
     status: 'healthy',
     service: 'healthfreak-voice-ai-coach',
     version: '1.0.0',
@@ -53,9 +59,14 @@ app.get('/health', async (_req, res) => {
     syntheticMode: config.privacy.syntheticDataMode,
     voiceAgent: VoiceAgentProcess.getStatus(),
     migrations_ok: migStatus.migrations_ok,
-    missing: migStatus.missing,
     timestamp: new Date().toISOString(),
-  });
+  };
+
+  if (isInternal) {
+    responsePayload.missing = migStatus.missing;
+  }
+
+  res.json(responsePayload);
 });
 
 // Temporary in-memory cache for seamless OAuth session handoff between browser and mobile client
