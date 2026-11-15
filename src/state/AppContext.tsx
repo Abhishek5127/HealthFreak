@@ -226,22 +226,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Synchronize authenticated profile from Supabase Google OAuth without cascading re-renders
-  const userProfile: UserProfile = useMemo(() => ({
-    ...userProfileState,
-    ...(authProfile
-      ? {
-          id: authProfile.id || userProfileState.id,
-          name: authProfile.name || userProfileState.name,
-          email: authProfile.email || userProfileState.email,
-          avatarUrl: authProfile.avatarUrl || userProfileState.avatarUrl,
-          onboardingCompleted:
-            typeof authProfile.onboardingCompleted === 'boolean'
-              ? authProfile.onboardingCompleted
-              : userProfileState.onboardingCompleted,
-          authProvider: authProfile.authProvider || 'google',
-        }
-      : {}),
-  }), [userProfileState, authProfile]);
+  const userProfile: UserProfile = useMemo(() => {
+    // Custom cartoon avatar chosen by user takes top precedence over raw Google OAuth photo
+    const effectiveAvatar =
+      userProfileState.avatarUrl ||
+      authProfile?.avatarUrl ||
+      'avatar_1';
+
+    return {
+      ...userProfileState,
+      ...(authProfile
+        ? {
+            id: authProfile.id || userProfileState.id,
+            name: authProfile.name || userProfileState.name,
+            email: authProfile.email || userProfileState.email,
+            avatarUrl: effectiveAvatar,
+            onboardingCompleted:
+              typeof authProfile.onboardingCompleted === 'boolean'
+                ? authProfile.onboardingCompleted
+                : userProfileState.onboardingCompleted,
+            authProvider: authProfile.authProvider || 'google',
+          }
+        : {
+            avatarUrl: effectiveAvatar,
+          }),
+    };
+  }, [userProfileState, authProfile]);
   const [activities, setActivities] = useState<DailyActivityItem[]>(mockDailyActivities);
   const [pedometerState, setPedometerState] = useState<PedometerState>(() => pedometerService.getState());
   const [sleepSession, setSleepSession] = useState<SleepSession>(() => sleepService.getSession());
@@ -409,6 +419,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateUserProfile = (updates: Partial<UserProfile>) => {
+    if (updates.avatarUrl) {
+      expoSecureStoreAdapter.setItem('HEALTHFREAK_ACTIVE_AVATAR', updates.avatarUrl).catch(() => {});
+    }
     setUserProfileState((prev) => {
       const next = { ...prev, ...updates };
       expoSecureStoreAdapter.setItem('HEALTHFREAK_USER_PROFILE', JSON.stringify(next)).catch(() => {});
@@ -599,11 +612,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Restore saved profile from storage
         try {
           const savedProfileRaw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_USER_PROFILE');
+          const savedActiveAvatar = await expoSecureStoreAdapter.getItem('HEALTHFREAK_ACTIVE_AVATAR');
           if (savedProfileRaw) {
             const parsedProfile: UserProfile = JSON.parse(savedProfileRaw);
-            if (parsedProfile && (parsedProfile.name || parsedProfile.selectedGoal)) {
+            if (parsedProfile) {
+              if (savedActiveAvatar) {
+                parsedProfile.avatarUrl = savedActiveAvatar;
+              }
               setUserProfileState((prev) => ({ ...prev, ...parsedProfile }));
             }
+          } else if (savedActiveAvatar) {
+            setUserProfileState((prev) => ({ ...prev, avatarUrl: savedActiveAvatar }));
           }
         } catch {}
 

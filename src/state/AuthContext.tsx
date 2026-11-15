@@ -47,9 +47,11 @@ export async function getLocalDemoSession(): Promise<{
   demoProfile: UserProfile;
 }> {
   let savedDemoProfile: Partial<UserProfile> = {};
+  let savedActiveAvatar: string | null = null;
   try {
     const raw = await expoSecureStoreAdapter.getItem(DEMO_PROFILE_KEY);
     if (raw) savedDemoProfile = JSON.parse(raw);
+    savedActiveAvatar = await expoSecureStoreAdapter.getItem('HEALTHFREAK_ACTIVE_AVATAR');
   } catch {}
 
   const guestId = savedDemoProfile.id || `usr_guest_${Date.now()}`;
@@ -75,7 +77,7 @@ export async function getLocalDemoSession(): Promise<{
     id: guestId,
     name: '',
     email: '',
-    avatarUrl: undefined,
+    avatarUrl: savedDemoProfile.avatarUrl || savedActiveAvatar || 'avatar_1',
     streakDays: 0,
     selectedGoal: 'metabolic_fitness',
     goalLabel: 'Metabolic Fitness & Energy',
@@ -103,11 +105,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   /**
    * Syncs user profile with the backend / database idempotently
    */
-  const syncProfileWithBackend = useCallback(async (currentSession: Session): Promise<UserProfile | null> => {
+  const syncProfileWithBackend = useCallback(async (currentSession: Session, preferredAvatar?: string | null): Promise<UserProfile | null> => {
     try {
       const token = currentSession.access_token;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3500);
+
+      const avatarToSend =
+        preferredAvatar ||
+        currentSession.user?.user_metadata?.custom_avatar ||
+        (currentSession.user?.user_metadata?.avatar_url?.startsWith?.('avatar_') ? currentSession.user.user_metadata.avatar_url : null) ||
+        currentSession.user?.user_metadata?.avatar_url ||
+        currentSession.user?.user_metadata?.picture;
 
       const response = await fetch(`${getBackendUrl()}/api/auth/sync-profile`, {
         method: 'POST',
@@ -118,7 +127,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         body: JSON.stringify({
           name: currentSession.user?.user_metadata?.full_name || currentSession.user?.email?.split('@')[0],
           email: currentSession.user?.email,
-          avatarUrl: currentSession.user?.user_metadata?.avatar_url || currentSession.user?.user_metadata?.picture,
+          avatarUrl: avatarToSend,
         }),
         signal: controller.signal,
       });
@@ -131,7 +140,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             id: json.profile.id,
             name: json.profile.name,
             email: json.profile.email,
-            avatarUrl: json.profile.avatarUrl,
+            avatarUrl: preferredAvatar || json.profile.avatarUrl || avatarToSend,
             streakDays: 0,
             selectedGoal: 'metabolic_fitness',
             goalLabel: 'Metabolic Fitness & Energy',
@@ -160,8 +169,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         'HealthFreak Member',
       email: currentSession.user.email,
       avatarUrl:
+        preferredAvatar ||
+        currentSession.user.user_metadata?.custom_avatar ||
+        (currentSession.user.user_metadata?.avatar_url?.startsWith?.('avatar_') ? currentSession.user.user_metadata.avatar_url : null) ||
         currentSession.user.user_metadata?.avatar_url ||
-        currentSession.user.user_metadata?.picture,
+        currentSession.user.user_metadata?.picture ||
+        'avatar_1',
       streakDays: 0,
       selectedGoal: 'metabolic_fitness',
       goalLabel: 'Metabolic Fitness & Energy',
@@ -183,7 +196,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(newSession.user);
       setError(null);
 
-      // Instant optimistic profile from Google OAuth metadata so user enters app without delay
+      // Check persistent custom avatar (persists across app kills and sign-outs)
+      const storedAvatar =
+        (await expoSecureStoreAdapter.getItem(`HEALTHFREAK_USER_AVATAR_${newSession.user.id}`).catch(() => null)) ||
+        (newSession.user.email ? await expoSecureStoreAdapter.getItem(`HEALTHFREAK_USER_AVATAR_${newSession.user.email}`).catch(() => null) : null) ||
+        (await expoSecureStoreAdapter.getItem('HEALTHFREAK_ACTIVE_AVATAR').catch(() => null));
+
+      const customAvatar =
+        storedAvatar ||
+        newSession.user.user_metadata?.custom_avatar ||
+        (newSession.user.user_metadata?.avatar_url?.startsWith?.('avatar_') ? newSession.user.user_metadata.avatar_url : null);
+
+      const effectiveAvatar =
+        customAvatar ||
+        newSession.user.user_metadata?.avatar_url ||
+        newSession.user.user_metadata?.picture ||
+        'avatar_1';
+
+      if (customAvatar) {
+        expoSecureStoreAdapter.setItem('HEALTHFREAK_ACTIVE_AVATAR', customAvatar).catch(() => {});
+        expoSecureStoreAdapter.setItem(`HEALTHFREAK_USER_AVATAR_${newSession.user.id}`, customAvatar).catch(() => {});
+      }
+
+      // Instant optimistic profile with preserved custom avatar
       const initialProfile: UserProfile = {
         id: newSession.user.id,
         name:
@@ -191,9 +226,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           newSession.user.email?.split('@')[0] ||
           'HealthFreak Member',
         email: newSession.user.email,
-        avatarUrl:
-          newSession.user.user_metadata?.avatar_url ||
-          newSession.user.user_metadata?.picture,
+        avatarUrl: effectiveAvatar,
         streakDays: 0,
         selectedGoal: 'metabolic_fitness',
         goalLabel: 'Metabolic Fitness & Energy',
@@ -208,10 +241,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthState('authenticated');
 
       // Sync with database profile in the background
-      syncProfileWithBackend(newSession)
+      syncProfileWithBackend(newSession, customAvatar)
         .then((synced) => {
           if (synced) {
-            setProfile(synced);
+            const finalAvatar = customAvatar || synced.avatarUrl || effectiveAvatar;
+            setProfile({
+              ...synced,
+              avatarUrl: finalAvatar,
+            });
+            if (finalAvatar) {
+              expoSecureStoreAdapter.setItem('HEALTHFREAK_ACTIVE_AVATAR', finalAvatar).catch(() => {});
+              expoSecureStoreAdapter.setItem(`HEALTHFREAK_USER_AVATAR_${newSession.user.id}`, finalAvatar).catch(() => {});
+            }
           }
         })
         .catch(() => {});
@@ -464,6 +505,62 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return next;
     });
+
+    if (updates.avatarUrl) {
+      const avatarUrl = updates.avatarUrl;
+
+      // 1. Save locally in SecureStore (persists across background app-kill and signouts)
+      expoSecureStoreAdapter.setItem('HEALTHFREAK_ACTIVE_AVATAR', avatarUrl).catch(() => {});
+      if (user?.id) {
+        expoSecureStoreAdapter.setItem(`HEALTHFREAK_USER_AVATAR_${user.id}`, avatarUrl).catch(() => {});
+      }
+      if (user?.email) {
+        expoSecureStoreAdapter.setItem(`HEALTHFREAK_USER_AVATAR_${user.email}`, avatarUrl).catch(() => {});
+      }
+
+      // 2. Persist to Supabase Auth user metadata (ensures future OAuth sign-ins return this avatar)
+      if (user && user.id && user.id !== 'demo-user-123') {
+        supabase.auth
+          .updateUser({
+            data: {
+              avatar_url: avatarUrl,
+              custom_avatar: avatarUrl,
+            },
+          })
+          .catch((err) => {
+            console.warn('[AuthContext] Supabase updateUser avatar error:', err?.message);
+          });
+
+        // 3. Persist directly to Supabase `profiles` table
+        Promise.resolve(
+          supabase
+            .from('profiles')
+            .update({
+              avatar_url: avatarUrl,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', user.id)
+        )
+          .then((res: any) => {
+            if (res?.error) {
+              console.warn('[AuthContext] Supabase profiles update avatar note:', res.error.message);
+            }
+          })
+          .catch(() => {});
+      }
+
+      // 4. Notify backend server
+      if (session?.access_token) {
+        fetch(`${getBackendUrl()}/api/auth/update-avatar`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ avatarUrl }),
+        }).catch(() => {});
+      }
+    }
   };
 
   return (

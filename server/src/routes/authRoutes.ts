@@ -122,6 +122,55 @@ authRouter.post(
 );
 
 /**
+ * POST /api/auth/update-avatar
+ * Persists user chosen avatar to memory and database
+ */
+authRouter.post(
+  '/update-avatar',
+  authenticateSupabaseToken,
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    try {
+      const userId = req.userId;
+      if (!userId) {
+        res.status(401).json({ success: false, error: 'Unauthorized' });
+        return;
+      }
+
+      const { avatarUrl } = req.body;
+      if (!avatarUrl) {
+        res.status(400).json({ success: false, error: 'avatarUrl is required' });
+        return;
+      }
+
+      // Update in-memory
+      let profile = healthMemoryStore.profiles.get(userId);
+      if (profile) {
+        profile.avatarUrl = avatarUrl;
+        profile.updatedAt = new Date().toISOString();
+        healthMemoryStore.profiles.set(userId, profile);
+      }
+
+      // Update in database
+      const pool = SupabaseDb.getPool();
+      if (pool) {
+        try {
+          await pool.query(
+            `UPDATE profiles SET avatar_url = $1, updated_at = NOW() WHERE id = $2;`,
+            [avatarUrl, userId]
+          );
+        } catch (dbErr: any) {
+          console.warn('[AuthRouter] update-avatar DB error:', dbErr.message);
+        }
+      }
+
+      res.json({ success: true, avatarUrl });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  }
+);
+
+/**
  * GET /api/auth/me
  * Retrieves current authenticated user profile and session info
  */
