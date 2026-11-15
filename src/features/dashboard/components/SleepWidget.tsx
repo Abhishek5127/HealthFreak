@@ -17,7 +17,6 @@ import {
   Plus,
   Clock,
   Sun,
-  Smartphone,
 } from 'lucide-react-native';
 import { Colors } from '../../../theme/colors';
 import { Typography } from '../../../theme/typography';
@@ -70,19 +69,29 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
     ? new Date(session.bedtimeIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     : new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-  const scheduleText = hasLogged && session.bedtimeIso && session.wakeTimeIso
-    ? `${bedtimeStr} → ${wakeTimeStr}`
-    : (isSleeping && session.bedtimeIso ? `${activeBedtimeStr} → 6:00 AM` : '10:08 PM → 10:08 PM');
+  // Bedtime date for calculating exact 8-hour target wake goal
+  const bedtimeDate = session.bedtimeIso
+    ? new Date(session.bedtimeIso)
+    : null;
 
-  const effectiveRecovery = hasLogged ? session.recoveryScore : 0;
-  const effectiveQuality = hasLogged ? session.qualityLabel : 'Incomplete Rest';
+  // Dynamic 8-hour Wake Goal: Exactly 8 hours from bedtime (e.g. 12:00 AM -> 8:00 AM)
+  const wakeGoalDisplay = bedtimeDate
+    ? new Date(bedtimeDate.getTime() + 8 * 60 * 60 * 1000).toLocaleTimeString([], {
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : '6:00 AM';
 
   const bedtimeDisplay = hasLogged && session.bedtimeIso
     ? bedtimeStr
     : (isSleeping ? activeBedtimeStr : '10:08 PM');
 
-  const screenOffDisplay = '0m';
-  const wakeGoalDisplay = '6:00 AM';
+  const scheduleText = hasLogged && session.bedtimeIso && session.wakeTimeIso
+    ? `${bedtimeStr} → ${wakeTimeStr}`
+    : (isSleeping && session.bedtimeIso ? `${activeBedtimeStr} → ${wakeGoalDisplay}` : `${bedtimeDisplay} → ${wakeGoalDisplay}`);
+
+  const effectiveRecovery = hasLogged ? session.recoveryScore : 0;
+  const effectiveQuality = hasLogged ? session.qualityLabel : 'Incomplete Rest';
 
   const handlePinWidget = async () => {
     if (Platform.OS !== 'android') return;
@@ -178,7 +187,7 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
         </View>
       </View>
 
-      {/* 3. Main Sleep Widget Card - Exact UI Match */}
+      {/* 3. Main Sleep Widget Card - Theme #1E2320 */}
       <View style={styles.sleepCard}>
         {/* Top row: Last night badge and Right-side stacked pills */}
         <View style={styles.cardTopRow}>
@@ -228,32 +237,23 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
           </View>
         </View>
 
-        {/* Three Stat Cards: Bedtime, Screen Off, Wake Goal */}
+        {/* Two Stat Cards: Bedtime & Wake Goal (8H Goal) */}
         <View style={styles.statCardsRow}>
           {/* Card 1: Bedtime */}
           <View style={styles.statCard}>
             <View style={styles.statCardIconCircle}>
-              <Moon size={18} color="#34D399" />
+              <Moon size={19} color="#34D399" />
             </View>
             <Text style={styles.statCardLabel}>BEDTIME</Text>
             <Text style={styles.statCardValue}>{bedtimeDisplay}</Text>
           </View>
 
-          {/* Card 2: Screen Off */}
+          {/* Card 2: Wake Goal (Dynamic 8h Target) */}
           <View style={styles.statCard}>
             <View style={styles.statCardIconCircle}>
-              <Smartphone size={18} color="#34D399" />
+              <Sun size={19} color="#34D399" />
             </View>
-            <Text style={styles.statCardLabel}>SCREEN OFF</Text>
-            <Text style={styles.statCardValue}>{screenOffDisplay}</Text>
-          </View>
-
-          {/* Card 3: Wake Goal */}
-          <View style={styles.statCard}>
-            <View style={styles.statCardIconCircle}>
-              <Sun size={18} color="#34D399" />
-            </View>
-            <Text style={styles.statCardLabel}>WAKE GOAL</Text>
+            <Text style={styles.statCardLabel}>WAKE GOAL (8H)</Text>
             <Text style={styles.statCardValue}>{wakeGoalDisplay}</Text>
           </View>
         </View>
@@ -439,12 +439,12 @@ const styles = StyleSheet.create({
     marginRight: 2,
   },
 
-  // Main Card - Dark Forest Theme
+  // Main Card - App Theme #1E2320
   sleepCard: {
-    backgroundColor: '#151D18',
+    backgroundColor: '#1E2320',
     borderRadius: 24,
     borderWidth: 1.2,
-    borderColor: '#223026',
+    borderColor: '#2F3C33',
     padding: 20,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 4 },
@@ -460,12 +460,12 @@ const styles = StyleSheet.create({
   lastNightPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#13281E',
+    backgroundColor: '#14271D',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#1D4530',
+    borderColor: '#224D35',
   },
   lastNightPillText: {
     fontSize: 12,
@@ -487,30 +487,30 @@ const styles = StyleSheet.create({
   recoveryPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1E2922',
+    backgroundColor: '#26302A',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#29372F',
+    borderColor: '#34423A',
   },
   recoveryPillText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#8FA395',
+    color: '#9EB0A3',
   },
   qualityPill: {
-    backgroundColor: '#1E2922',
+    backgroundColor: '#26302A',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#29372F',
+    borderColor: '#34423A',
   },
   qualityPillText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#8FA395',
+    color: '#9EB0A3',
   },
 
   // Center Hero Duration & Schedule
@@ -540,41 +540,41 @@ const styles = StyleSheet.create({
   schedulePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1C2620',
+    backgroundColor: '#252F29',
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#28362E',
+    borderColor: '#334239',
     marginTop: 8,
   },
   schedulePillText: {
-    color: '#9EAEA2',
+    color: '#A2B4A7',
     fontSize: 12,
     fontWeight: '600',
   },
 
-  // Three Stat Cards
+  // Two Stat Cards (Bedtime & Wake Goal)
   statCardsRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 12,
     marginBottom: 20,
   },
   statCard: {
     flex: 1,
-    backgroundColor: '#1A241E',
+    backgroundColor: '#151C17',
     borderRadius: 18,
     paddingVertical: 16,
-    paddingHorizontal: 6,
+    paddingHorizontal: 12,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#26342B',
+    borderColor: '#26352C',
   },
   statCardIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#142E22',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#12271C',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
@@ -587,7 +587,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   statCardValue: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
     textAlign: 'center',
@@ -598,11 +598,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#16281E',
+    backgroundColor: '#15291E',
     borderRadius: 18,
     height: 50,
     borderWidth: 1,
-    borderColor: '#244733',
+    borderColor: '#234C35',
   },
   actionBtnWakeUp: {
     backgroundColor: '#261F12',
