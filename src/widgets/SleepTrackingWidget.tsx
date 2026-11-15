@@ -209,7 +209,7 @@ export function SleepTrackingWidget({
         <TextWidget
           text={hasLogged ? `${recoveryScore}% Recovery` : 'Target: 8h'}
           style={{
-            color: hasLogged ? '#7AE69E' : '#738276',
+            color: hasLogged && recoveryScore > 0 ? '#7AE69E' : '#738276',
             fontSize: 10,
             fontWeight: 'bold',
           }}

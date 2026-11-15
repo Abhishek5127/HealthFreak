@@ -158,6 +158,13 @@ export class SleepService {
               ...this.state.currentSession,
               ...parsed,
             };
+            // Enforce 0% recovery if duration is under 30 minutes
+            if (this.state.currentSession.durationMinutes < 30 && !this.state.currentSession.isSleeping) {
+              this.state.currentSession.recoveryScore = 0;
+              if (this.state.currentSession.durationMinutes > 0) {
+                this.state.currentSession.qualityLabel = 'Incomplete Rest';
+              }
+            }
           }
         }
       }
@@ -170,10 +177,22 @@ export class SleepService {
       if (rawHistory) {
         const parsedHist = JSON.parse(rawHistory);
         if (Array.isArray(parsedHist) && parsedHist.length > 0) {
-          this.state.history = parsedHist.filter(
-            (item: SleepHistoryItem) =>
-              item.source !== 'historical' && !item.id?.startsWith('hist_sleep_')
-          );
+          this.state.history = parsedHist
+            .filter(
+              (item: SleepHistoryItem) =>
+                item.source !== 'historical' && !item.id?.startsWith('hist_sleep_')
+            )
+            .map((item: SleepHistoryItem) => {
+              // Sanitize legacy entries under 30 minutes to 0% recovery
+              if (item.durationMinutes < 30) {
+                return {
+                  ...item,
+                  recoveryScore: 0,
+                  qualityLabel: item.durationMinutes > 0 ? 'Incomplete Rest' : item.qualityLabel,
+                };
+              }
+              return item;
+            });
         }
       }
       await this.persist();
@@ -219,6 +238,12 @@ export class SleepService {
                 ...this.state.currentSession,
                 ...parsedWidget,
               };
+              if (this.state.currentSession.durationMinutes < 30 && !this.state.currentSession.isSleeping) {
+                this.state.currentSession.recoveryScore = 0;
+                if (this.state.currentSession.durationMinutes > 0) {
+                  this.state.currentSession.qualityLabel = 'Incomplete Rest';
+                }
+              }
               this.notify();
             }
           }
@@ -423,8 +448,9 @@ export class SleepService {
     const diffMinutes = Math.max(1, Math.round((now.getTime() - bedtime.getTime()) / (1000 * 60)));
     const { recoveryScore, qualityLabel } = this.calculateRecoveryScore(diffMinutes);
 
-    const deepSleepMinutes = Math.round(diffMinutes * 0.25);
-    const remSleepMinutes = Math.round(diffMinutes * 0.22);
+    // If under 30 minutes, true sleep stages (deep/REM) haven't occurred yet
+    const deepSleepMinutes = diffMinutes >= 30 ? Math.round(diffMinutes * 0.25) : 0;
+    const remSleepMinutes = diffMinutes >= 30 ? Math.round(diffMinutes * 0.22) : 0;
     const lightSleepMinutes = Math.max(0, diffMinutes - deepSleepMinutes - remSleepMinutes);
 
     const hours = Math.floor(diffMinutes / 60);
@@ -552,7 +578,10 @@ export class SleepService {
   }
 
   private calculateRecoveryScore(minutes: number): { recoveryScore: number; qualityLabel: string } {
-    if (minutes >= 480) {
+    if (minutes < 30) {
+      // Under 30 minutes shows 0% recovery (prevents showing fake recovery on 1-2 min test taps)
+      return { recoveryScore: 0, qualityLabel: 'Incomplete Rest' };
+    } else if (minutes >= 480) {
       // 8+ hours
       const score = Math.min(100, Math.round(92 + Math.min(7, (minutes - 480) / 15)));
       return { recoveryScore: score, qualityLabel: 'Optimal Deep Recovery' };
@@ -569,8 +598,9 @@ export class SleepService {
       const score = Math.round(58 + ((minutes - 300) / 60) * 14);
       return { recoveryScore: score, qualityLabel: 'Light Sleep' };
     } else {
-      const score = Math.max(30, Math.round((minutes / 300) * 58));
-      return { recoveryScore: score, qualityLabel: 'Minimal Rest' };
+      // 30 min to 300 min (5 hours): scale recovery smoothly from 10% to 58%
+      const score = Math.round(10 + ((minutes - 30) / (300 - 30)) * 48);
+      return { recoveryScore: Math.min(58, Math.max(10, score)), qualityLabel: 'Minimal Rest' };
     }
   }
 

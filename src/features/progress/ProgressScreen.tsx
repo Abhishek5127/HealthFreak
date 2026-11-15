@@ -259,8 +259,10 @@ export const ProgressScreen: React.FC = () => {
           <Text style={styles.gridStatus}>
             {sleepSession.isSleeping
               ? `• Soya: ${new Date(sleepSession.bedtimeIso || '').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-              : sleepSession.durationMinutes > 0
+              : sleepSession.durationMinutes >= 30
               ? `• ${sleepSession.recoveryScore}% recovery`
+              : sleepSession.durationMinutes > 0
+              ? '• 0% recovery'
               : '• Ready to log tonight'}
           </Text>
 

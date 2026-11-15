@@ -171,7 +171,9 @@ export async function syncWidgetStateToHomeScreen(
 // ---------------------------------------------------------------------------
 
 function calculateSleepRecovery(minutes: number): { score: number; label: string } {
-  if (minutes >= 480) {
+  if (minutes < 30) {
+    return { score: 0, label: 'Incomplete Rest' };
+  } else if (minutes >= 480) {
     const score = Math.min(100, Math.round(92 + Math.min(7, (minutes - 480) / 15)));
     return { score, label: 'Optimal Deep Recovery' };
   } else if (minutes >= 420) {
@@ -184,8 +186,9 @@ function calculateSleepRecovery(minutes: number): { score: number; label: string
     const score = Math.round(58 + ((minutes - 300) / 60) * 14);
     return { score, label: 'Light Sleep' };
   } else {
-    const score = Math.max(30, Math.round((minutes / 300) * 58));
-    return { score, label: 'Minimal Rest' };
+    // 30m to 300m (5 hours): scale recovery from 10% to 58%
+    const score = Math.round(10 + ((minutes - 30) / (300 - 30)) * 48);
+    return { score: Math.min(58, Math.max(10, score)), label: 'Minimal Rest' };
   }
 }
 
@@ -204,13 +207,16 @@ export async function getSleepWidgetState(): Promise<SleepWidgetData> {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed) {
+        const dur = typeof parsed.durationMinutes === 'number' ? parsed.durationMinutes : 0;
+        const isSleep = !!parsed.isSleeping;
+        const rec = dur < 30 && !isSleep ? 0 : (typeof parsed.recoveryScore === 'number' ? parsed.recoveryScore : 0);
         return {
-          isSleeping: !!parsed.isSleeping,
+          isSleeping: isSleep,
           bedtimeIso: parsed.bedtimeIso || null,
           wakeTimeIso: parsed.wakeTimeIso || null,
-          durationMinutes: typeof parsed.durationMinutes === 'number' ? parsed.durationMinutes : 0,
-          recoveryScore: typeof parsed.recoveryScore === 'number' ? parsed.recoveryScore : 0,
-          qualityLabel: parsed.qualityLabel || 'No sleep logged',
+          durationMinutes: dur,
+          recoveryScore: rec,
+          qualityLabel: dur < 30 && dur > 0 && !isSleep ? 'Incomplete Rest' : (parsed.qualityLabel || 'No sleep logged'),
         };
       }
     }
@@ -267,8 +273,8 @@ export async function wakeUpFromWidget(): Promise<SleepWidgetData> {
     // Also update history list in storage
     const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const todayStr = now.toISOString().split('T')[0];
-    const deepMinutes = Math.round(diffMinutes * 0.25);
-    const remMinutes = Math.round(diffMinutes * 0.22);
+    const deepMinutes = diffMinutes >= 30 ? Math.round(diffMinutes * 0.25) : 0;
+    const remMinutes = diffMinutes >= 30 ? Math.round(diffMinutes * 0.22) : 0;
     const lightMinutes = Math.max(0, diffMinutes - deepMinutes - remMinutes);
 
     const rawHistory = await AsyncStorage.getItem(ASYNC_STORAGE_SLEEP_HISTORY_KEY);

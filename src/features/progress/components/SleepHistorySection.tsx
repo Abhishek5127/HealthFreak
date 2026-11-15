@@ -88,12 +88,6 @@ export const SleepHistorySection: React.FC<SleepHistorySectionProps> = ({
           <Text style={styles.title}>7-Day Sleep & Recovery</Text>
           <Text style={styles.subtitle}>Circadian rhythm & sleep duration trend</Text>
         </View>
-        <View style={styles.avgBadge}>
-          <BatteryCharging size={13} color={avgRecovery > 0 ? Colors.forestGreenLight : Colors.textMuted} style={{ marginRight: 4 }} />
-          <Text style={[styles.avgBadgeText, avgRecovery === 0 && { color: Colors.textMuted }]}>
-            {avgRecovery}% Avg
-          </Text>
-        </View>
       </View>
 
       {/* 2. Three Metric Summary Tiles */}
