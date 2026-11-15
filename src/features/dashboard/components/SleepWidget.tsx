@@ -12,11 +12,12 @@ import {
   ChevronRight,
   CheckCircle2,
   X,
-  BatteryCharging,
+  Activity,
   Bed,
   Plus,
   Clock,
   Sun,
+  Smartphone,
 } from 'lucide-react-native';
 import { Colors } from '../../../theme/colors';
 import { Typography } from '../../../theme/typography';
@@ -44,7 +45,7 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
   onNavigateToHistory,
 }) => {
   const isSleeping = session.isSleeping;
-  const hasLogged = session.durationMinutes > 0;
+  const hasLogged = session.durationMinutes > 0 && !isSleeping;
 
   // Format last night's duration (real recorded time, 0h 0m if unlogged)
   const hours = Math.floor(session.durationMinutes / 60);
@@ -64,27 +65,24 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
     ? new Date(session.wakeTimeIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     : '--:--';
 
-  const scheduleText = hasLogged && session.bedtimeIso && session.wakeTimeIso
-    ? `${bedtimeStr} → ${wakeTimeStr}`
-    : 'No sleep logged yet';
-
-  const effectiveRecovery = hasLogged ? session.recoveryScore : 0;
-  const effectiveQuality = hasLogged ? session.qualityLabel : 'Not logged yet';
-
-  // Active sleeping bedtime string (shows exact real-time when user pressed "Going to Bed")
+  // Active sleeping bedtime string (exact real-time when user pressed "Going to Bed")
   const activeBedtimeStr = session.bedtimeIso
     ? new Date(session.bedtimeIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     : new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-  // Recovery badge color
-  const getRecoveryColor = (score: number) => {
-    if (score >= 85) return Colors.forestGreenLight;
-    if (score >= 70) return Colors.softYellow;
-    if (score > 0) return Colors.coralCTA;
-    return Colors.textMuted;
-  };
+  const scheduleText = hasLogged && session.bedtimeIso && session.wakeTimeIso
+    ? `${bedtimeStr} → ${wakeTimeStr}`
+    : (isSleeping && session.bedtimeIso ? `${activeBedtimeStr} → 6:00 AM` : '10:08 PM → 10:08 PM');
 
-  const recoveryColor = getRecoveryColor(effectiveRecovery);
+  const effectiveRecovery = hasLogged ? session.recoveryScore : 0;
+  const effectiveQuality = hasLogged ? session.qualityLabel : 'Incomplete Rest';
+
+  const bedtimeDisplay = hasLogged && session.bedtimeIso
+    ? bedtimeStr
+    : (isSleeping ? activeBedtimeStr : '10:08 PM');
+
+  const screenOffDisplay = '0m';
+  const wakeGoalDisplay = '6:00 AM';
 
   const handlePinWidget = async () => {
     if (Platform.OS !== 'android') return;
@@ -180,143 +178,105 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
         </View>
       </View>
 
-      {/* 3. Main Sleep Widget Card */}
-      {isSleeping ? (
-        /* Active Night / Sleeping Mode */
-        <View style={styles.activeSleepingCard}>
-          <View style={styles.sleepingMoonGlow}>
-            <Moon size={32} color="#7AE69E" />
+      {/* 3. Main Sleep Widget Card - Exact UI Match */}
+      <View style={styles.sleepCard}>
+        {/* Top row: Last night badge and Right-side stacked pills */}
+        <View style={styles.cardTopRow}>
+          <View style={[styles.lastNightPill, isSleeping && styles.sleepingPill]}>
+            {isSleeping ? (
+              <Moon size={14} color="#F59E0B" style={{ marginRight: 6 }} />
+            ) : (
+              <Bed size={15} color="#22C55E" style={{ marginRight: 6 }} />
+            )}
+            <Text style={[styles.lastNightPillText, isSleeping && styles.sleepingPillText]}>
+              {isSleeping ? 'SLEEPING' : 'LAST NIGHT'}
+            </Text>
           </View>
-          <Text style={styles.sleepingTitle}>Sleep in Progress</Text>
-          <Text style={styles.sleepingSubtitle}>
-            Bedtime logged at {activeBedtimeStr}
-          </Text>
 
-          <Pressable
-            style={styles.wakeUpActionBtn}
-            onPress={onWakeUp}
-          >
-            <Sun size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
-            <Text style={styles.wakeUpActionBtnText}>I Woke Up</Text>
-          </Pressable>
-        </View>
-      ) : (
-        /* Normal Day Mode - Glanceable Last Night Sleep */
-        <View style={styles.sleepCard}>
-          {/* Top row: Last night badge and Recovery score pill */}
-          <View style={styles.cardTopRow}>
-            <View style={styles.lastNightPill}>
-              <Bed size={13} color="#7AE69E" style={{ marginRight: 5 }} />
-              <Text style={styles.lastNightPillText}>LAST NIGHT</Text>
+          <View style={styles.rightPillsCol}>
+            <View style={styles.recoveryPill}>
+              <Activity
+                size={13}
+                color={effectiveRecovery > 0 ? '#4ADE80' : '#8FA395'}
+                style={{ marginRight: 5 }}
+              />
+              <Text style={[styles.recoveryPillText, effectiveRecovery > 0 && { color: '#4ADE80' }]}>
+                {isSleeping ? 'Tracking' : `${effectiveRecovery}% Recovery`}
+              </Text>
             </View>
 
-            <View style={[styles.recoveryPill, { borderColor: `${recoveryColor}40`, backgroundColor: `${recoveryColor}15` }]}>
-              <BatteryCharging size={13} color={recoveryColor} style={{ marginRight: 4 }} />
-              <Text style={[styles.recoveryPillText, { color: recoveryColor }]}>
-                {effectiveRecovery}% Recovery
+            <View style={styles.qualityPill}>
+              <Text style={styles.qualityPillText}>
+                {isSleeping ? 'Resting...' : effectiveQuality}
               </Text>
             </View>
           </View>
+        </View>
 
-          {/* Main Duration & Time Window */}
-          <View style={styles.mainStatsRow}>
-            <View>
-              <View style={styles.durationRow}>
-                <Text style={styles.durationBig}>{durationText}</Text>
-                <Text style={styles.durationTarget}>/ 8h 00m</Text>
-              </View>
-              <View style={styles.scheduleRow}>
-                <Clock size={12} color="#7AE69E" style={{ marginRight: 5 }} />
-                <Text style={styles.scheduleText}>{scheduleText}</Text>
-              </View>
-            </View>
-
-            <View style={[styles.qualityTag, { borderColor: `${recoveryColor}35`, backgroundColor: `${recoveryColor}12` }]}>
-              <Text style={[styles.qualityTagLabel, { color: recoveryColor }]}>{effectiveQuality}</Text>
-            </View>
+        {/* Center Hero: Duration & Schedule */}
+        <View style={styles.heroCenter}>
+          <View style={styles.heroDurationRow}>
+            <Text style={styles.heroDurationBig}>
+              {isSleeping ? 'Resting' : durationText}
+            </Text>
+            <Text style={styles.heroDurationTarget}>/ 8h 00m</Text>
           </View>
 
-          {/* Sleep Architecture Breakdown Bars - HealthFreak Theme Colors */}
-          <View style={styles.architectureContainer}>
-            <View style={styles.archBarTrack}>
-              {hasLogged ? (
-                <>
-                  <View
-                    style={[
-                      styles.archSegment,
-                      {
-                        flex: Math.max(1, session.deepSleepMinutes),
-                        backgroundColor: '#2E7D52', // Deep Forest Green
-                      },
-                    ]}
-                  />
-                  <View
-                    style={[
-                      styles.archSegment,
-                      {
-                        flex: Math.max(1, session.remSleepMinutes),
-                        backgroundColor: '#7AE69E', // Bright Sage Green
-                      },
-                    ]}
-                  />
-                  <View
-                    style={[
-                      styles.archSegment,
-                      {
-                        flex: Math.max(1, session.lightSleepMinutes),
-                        backgroundColor: '#B6DEC0', // Light Mint Sage
-                      },
-                    ]}
-                  />
-                </>
-              ) : (
-                <View
-                  style={[
-                    styles.archSegment,
-                    {
-                      flex: 1,
-                      backgroundColor: 'rgba(255, 255, 255, 0.08)',
-                    },
-                  ]}
-                />
-              )}
+          <View style={styles.schedulePill}>
+            <Clock size={13} color="#8FA395" style={{ marginRight: 6 }} />
+            <Text style={styles.schedulePillText}>{scheduleText}</Text>
+          </View>
+        </View>
+
+        {/* Three Stat Cards: Bedtime, Screen Off, Wake Goal */}
+        <View style={styles.statCardsRow}>
+          {/* Card 1: Bedtime */}
+          <View style={styles.statCard}>
+            <View style={styles.statCardIconCircle}>
+              <Moon size={18} color="#34D399" />
             </View>
-
-            {/* Stage Legend */}
-            <View style={styles.legendRow}>
-              <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: hasLogged ? '#2E7D52' : Colors.textMuted }]} />
-                <Text style={styles.legendLabel}>
-                  Deep ({hasLogged ? (session.deepSleepMinutes >= 60 ? `${Math.floor(session.deepSleepMinutes / 60)}h ${session.deepSleepMinutes % 60}m` : `${session.deepSleepMinutes}m`) : '0m'})
-                </Text>
-              </View>
-
-              <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: hasLogged ? '#7AE69E' : Colors.textMuted }]} />
-                <Text style={styles.legendLabel}>
-                  REM ({hasLogged ? (session.remSleepMinutes >= 60 ? `${Math.floor(session.remSleepMinutes / 60)}h ${session.remSleepMinutes % 60}m` : `${session.remSleepMinutes}m`) : '0m'})
-                </Text>
-              </View>
-
-              <View style={styles.legendItem}>
-                <View style={[styles.legendDot, { backgroundColor: hasLogged ? '#B6DEC0' : Colors.textMuted }]} />
-                <Text style={styles.legendLabel}>
-                  Light ({hasLogged ? (session.lightSleepMinutes >= 60 ? `${Math.floor(session.lightSleepMinutes / 60)}h ${session.lightSleepMinutes % 60}m` : `${session.lightSleepMinutes}m`) : '0m'})
-                </Text>
-              </View>
-            </View>
+            <Text style={styles.statCardLabel}>BEDTIME</Text>
+            <Text style={styles.statCardValue}>{bedtimeDisplay}</Text>
           </View>
 
-          {/* Interactive Bedtime Button */}
+          {/* Card 2: Screen Off */}
+          <View style={styles.statCard}>
+            <View style={styles.statCardIconCircle}>
+              <Smartphone size={18} color="#34D399" />
+            </View>
+            <Text style={styles.statCardLabel}>SCREEN OFF</Text>
+            <Text style={styles.statCardValue}>{screenOffDisplay}</Text>
+          </View>
+
+          {/* Card 3: Wake Goal */}
+          <View style={styles.statCard}>
+            <View style={styles.statCardIconCircle}>
+              <Sun size={18} color="#34D399" />
+            </View>
+            <Text style={styles.statCardLabel}>WAKE GOAL</Text>
+            <Text style={styles.statCardValue}>{wakeGoalDisplay}</Text>
+          </View>
+        </View>
+
+        {/* Bottom Action Button */}
+        {isSleeping ? (
           <Pressable
-            style={styles.bedtimeBtn}
+            style={[styles.actionBtn, styles.actionBtnWakeUp]}
+            onPress={onWakeUp}
+          >
+            <Sun size={18} color="#FBBF24" style={{ marginRight: 8 }} />
+            <Text style={[styles.actionBtnText, { color: '#FBBF24' }]}>I Woke Up</Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            style={styles.actionBtn}
             onPress={onStartSleep}
           >
-            <Moon size={16} color="#7AE69E" style={{ marginRight: 8 }} />
-            <Text style={styles.bedtimeBtnText}>Going to Bed</Text>
+            <Moon size={18} color="#22C55E" style={{ marginRight: 8 }} />
+            <Text style={styles.actionBtnText}>Going to Bed</Text>
           </Pressable>
-        </View>
-      )}
+        )}
+      </View>
     </View>
   );
 };
@@ -325,7 +285,7 @@ const styles = StyleSheet.create({
   sectionContainer: {
     marginBottom: Spacing.xl,
   },
-  // Auto-detection prompt banner - App theme (#1E2320)
+  // Auto-detection prompt banner
   autoPromptCard: {
     backgroundColor: '#1E2320',
     borderRadius: 18,
@@ -479,206 +439,178 @@ const styles = StyleSheet.create({
     marginRight: 2,
   },
 
-  // Normal Card - App Theme (#1E2320)
+  // Main Card - Dark Forest Theme
   sleepCard: {
-    backgroundColor: '#1E2320',
+    backgroundColor: '#151D18',
     borderRadius: 24,
-    borderWidth: 1,
-    borderColor: '#2D3830',
+    borderWidth: 1.2,
+    borderColor: '#223026',
     padding: 20,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.3,
     shadowRadius: 12,
     elevation: 3,
   },
   cardTopRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginBottom: Spacing.md,
   },
   lastNightPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(74, 184, 122, 0.12)',
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 10,
+    backgroundColor: '#13281E',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(74, 184, 122, 0.25)',
+    borderColor: '#1D4530',
   },
   lastNightPillText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#7AE69E',
-    letterSpacing: 0.8,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#22C55E',
+    letterSpacing: 0.6,
+  },
+  sleepingPill: {
+    backgroundColor: '#261F12',
+    borderColor: '#4A3B1D',
+  },
+  sleepingPillText: {
+    color: '#F59E0B',
+  },
+  rightPillsCol: {
+    alignItems: 'flex-end',
+    gap: 6,
   },
   recoveryPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: '#1E2922',
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
+    borderColor: '#29372F',
   },
   recoveryPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  mainStatsRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-    marginTop: 4,
-  },
-  durationRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  durationBig: {
-    fontSize: 34,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: -0.5,
-    fontFamily: Typography.fontFamilies.sansBold,
-  },
-  durationTarget: {
-    fontSize: 13,
-    color: '#7D9083',
-    marginLeft: 6,
+    fontSize: 11,
     fontWeight: '600',
+    color: '#8FA395',
   },
-  scheduleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 5,
-  },
-  scheduleText: {
-    fontSize: 12,
-    color: '#9CB0A2',
-    fontFamily: Typography.fontFamilies.sansMedium,
-  },
-  qualityTag: {
+  qualityPill: {
+    backgroundColor: '#1E2922',
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
+    borderColor: '#29372F',
   },
-  qualityTagLabel: {
-    fontSize: 12,
-    fontWeight: '700',
+  qualityPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#8FA395',
   },
 
-  // Architecture Bar
-  architectureContainer: {
-    marginBottom: 18,
-    backgroundColor: 'rgba(0, 0, 0, 0.18)',
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.04)',
+  // Center Hero Duration & Schedule
+  heroCenter: {
+    alignItems: 'center',
+    marginTop: 18,
+    marginBottom: 20,
   },
-  archBarTrack: {
-    height: 7,
-    borderRadius: 4,
-    overflow: 'hidden',
+  heroDurationRow: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'baseline',
+    justifyContent: 'center',
+  },
+  heroDurationBig: {
+    fontSize: 50,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    letterSpacing: -1,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  heroDurationTarget: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#7D9083',
+    marginLeft: 6,
+  },
+  schedulePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1C2620',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#28362E',
+    marginTop: 8,
+  },
+  schedulePillText: {
+    color: '#9EAEA2',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+
+  // Three Stat Cards
+  statCardsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 20,
+  },
+  statCard: {
+    flex: 1,
+    backgroundColor: '#1A241E',
+    borderRadius: 18,
+    paddingVertical: 16,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#26342B',
+  },
+  statCardIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#142E22',
+    alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 10,
   },
-  archSegment: {
-    height: '100%',
-  },
-  legendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  legendDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginRight: 5,
-  },
-  legendLabel: {
-    fontSize: 11,
-    color: '#9CB0A2',
-    fontFamily: Typography.fontFamilies.sansMedium,
-  },
-
-  // Bedtime Button - Forest Green Theme
-  bedtimeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#24382C',
-    borderWidth: 1.2,
-    borderColor: '#3D6B52',
-    borderRadius: 16,
-    paddingVertical: 14,
-  },
-  bedtimeBtnText: {
-    fontSize: 14,
+  statCardLabel: {
+    fontSize: 10,
     fontWeight: '700',
-    color: '#FFFFFF',
-    letterSpacing: 0.3,
+    letterSpacing: 0.6,
+    color: '#8CA091',
+    marginBottom: 6,
   },
-
-  // Active Night Card - App Theme (#1E2320)
-  activeSleepingCard: {
-    backgroundColor: '#1E2320',
-    borderRadius: 24,
-    borderWidth: 1.5,
-    borderColor: 'rgba(75, 119, 97, 0.45)',
-    padding: Spacing.xl,
-    alignItems: 'center',
-  },
-  sleepingMoonGlow: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: 'rgba(75, 119, 97, 0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(122, 230, 158, 0.3)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  sleepingTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    marginBottom: 4,
-  },
-  sleepingSubtitle: {
+  statCardValue: {
     fontSize: 13,
-    color: '#A8B5AB',
+    fontWeight: '700',
+    color: '#FFFFFF',
     textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 20,
-    maxWidth: 280,
   },
-  wakeUpActionBtn: {
+
+  // Action Button
+  actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#4B7761',
+    backgroundColor: '#16281E',
+    borderRadius: 18,
+    height: 50,
     borderWidth: 1,
-    borderColor: '#7AE69E',
-    borderRadius: 16,
-    paddingVertical: 14,
-    width: '100%',
+    borderColor: '#244733',
   },
-  wakeUpActionBtnText: {
-    fontSize: 14,
+  actionBtnWakeUp: {
+    backgroundColor: '#261F12',
+    borderColor: '#4A3B1D',
+  },
+  actionBtnText: {
+    fontSize: 15,
     fontWeight: '700',
-    color: '#FFFFFF',
-    letterSpacing: 0.3,
+    color: '#22C55E',
   },
 });
