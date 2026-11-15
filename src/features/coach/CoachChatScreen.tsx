@@ -8,12 +8,12 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Send,
   Phone,
-  Sparkles,
   Paperclip,
   ArrowUpRight,
   Calendar,
@@ -22,8 +22,9 @@ import { useApp } from '../../state/AppContext';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
-import { HealthFreakLogo } from '../../components/common/HealthFreakLogo';
 import { voiceClient } from '../../services/voiceClient';
+
+const COACH_ALEX_AVATAR = require('../../../assets/coach_alex.png');
 
 export const CoachChatScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -76,7 +77,11 @@ export const CoachChatScreen: React.FC = () => {
       <View style={[styles.headerRow, { paddingTop: Math.max(insets.top, 14) }]}>
         <View style={styles.coachHeaderProfile}>
           <View style={styles.coachAvatar}>
-            <HealthFreakLogo size={28} animated={true} />
+            <Image
+              source={COACH_ALEX_AVATAR}
+              style={styles.coachAvatarImage}
+              resizeMode="contain"
+            />
           </View>
           <View>
             <View style={styles.coachNameRow}>
@@ -123,7 +128,11 @@ export const CoachChatScreen: React.FC = () => {
         {chatMessages.length === 0 ? (
           <View style={styles.emptyContainer}>
             <View style={styles.emptyAvatar}>
-              <HealthFreakLogo size={52} animated={false} />
+              <Image
+                source={COACH_ALEX_AVATAR}
+                style={styles.emptyAvatarImage}
+                resizeMode="contain"
+              />
             </View>
             <Text style={styles.emptyTitle}>Chat with Coach Alex</Text>
             <Text style={styles.emptySubtitle}>
@@ -159,7 +168,11 @@ export const CoachChatScreen: React.FC = () => {
             >
               {!isUser && (
                 <View style={styles.bubbleMiniAvatar}>
-                  <Sparkles size={14} color={Colors.softYellow} />
+                  <Image
+                    source={COACH_ALEX_AVATAR}
+                    style={styles.bubbleMiniAvatarImage}
+                    resizeMode="contain"
+                  />
                 </View>
               )}
 
@@ -210,7 +223,11 @@ export const CoachChatScreen: React.FC = () => {
         {isCoachTyping && (
           <View style={[styles.messageRow, styles.messageRowCoach]}>
             <View style={styles.bubbleMiniAvatar}>
-              <Sparkles size={14} color={Colors.softYellow} />
+              <Image
+                source={COACH_ALEX_AVATAR}
+                style={styles.bubbleMiniAvatarImage}
+                resizeMode="contain"
+              />
             </View>
             <View style={[styles.bubbleContainer, styles.bubbleCoach, styles.typingBubble]}>
               <View style={styles.typingDot} />
@@ -303,14 +320,17 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   coachAvatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#1E2320',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#2F3C32',
+    overflow: 'hidden',
+  },
+  coachAvatarImage: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
   },
   coachNameRow: {
     flexDirection: 'row',
@@ -387,12 +407,15 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 38,
-    backgroundColor: '#162319',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
-    borderWidth: 1.5,
-    borderColor: 'rgba(74, 184, 122, 0.35)',
+    overflow: 'hidden',
+  },
+  emptyAvatarImage: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
   },
   emptyTitle: {
     color: '#FFFFFF',
@@ -442,11 +465,16 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#1E2320',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8,
     marginTop: 4,
+    overflow: 'hidden',
+  },
+  bubbleMiniAvatarImage: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
   },
   bubbleContainer: {
     maxWidth: '82%',

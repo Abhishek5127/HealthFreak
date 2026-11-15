@@ -623,7 +623,11 @@ export const NutritionResultScreen: React.FC = () => {
         <View style={styles.coachCard}>
           <View style={styles.coachHeader}>
             <View style={styles.coachAvatar}>
-              <Sparkles color={Colors.lightSage} size={20} />
+              <Image
+                source={require('../../../assets/coach_alex.png')}
+                style={{ width: 44, height: 44, borderRadius: 22 }}
+                resizeMode="contain"
+              />
             </View>
             <View>
               <Text style={styles.coachName}>HealthFreak AI Coach</Text>
@@ -1092,11 +1096,10 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: Colors.forestGreenDark,
+    backgroundColor: 'transparent',
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: Colors.forestGreenLight,
+    overflow: 'hidden',
   },
   coachName: {
     fontSize: 15,
