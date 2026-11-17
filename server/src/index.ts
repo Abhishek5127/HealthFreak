@@ -19,6 +19,7 @@ import { coachRouter } from './routes/coachRoutes.js';
 import { PROMPT_VERSION } from './config/version.js';
 import { SupabaseDb } from './db/supabaseClient.js';
 import { oauthNonceRelay } from './auth/oauthNonceRelay.js';
+import { getCoachHmacSecret, safeCompareSecrets, validateProductionSecrets } from './config/secrets.js';
 
 process.on('uncaughtException', (err) => {
   console.error('[HealthFreak Server] Uncaught exception:', err.message);
@@ -36,6 +37,14 @@ if (
     config.privacy.syntheticDataMode)
 ) {
   console.error('[FATAL] Cannot start server: SYNTHETIC_DATA_MODE is not permitted when NODE_ENV=production.');
+  process.exit(1);
+}
+
+// Production safeguard: validate production secrets and HMAC requirements
+const secretValidation = validateProductionSecrets();
+if (!secretValidation.valid) {
+  console.error('[FATAL] Production startup aborted due to secret validation errors:');
+  secretValidation.errors.forEach((err) => console.error(`  - ${err}`));
   process.exit(1);
 }
 
@@ -58,9 +67,9 @@ app.get('/health', async (req, res) => {
   const migStatus = await SupabaseDb.checkMigrations().catch(() => ({ migrations_ok: false, missing: ['check_failed'] }));
   
   // Side fix: /health exposes only boolean migrations_ok publicly; missing-table details go behind internal auth
-  const internalSecret = process.env.COACH_HMAC_SECRET || 'healthfreak_coach_hmac_secret_default';
-  const adminKey = req.headers['x-internal-admin-key'];
-  const isInternal = Boolean(adminKey && adminKey === internalSecret);
+  const internalSecret = getCoachHmacSecret();
+  const adminKey = req.headers['x-internal-admin-key'] as string;
+  const isInternal = safeCompareSecrets(adminKey, internalSecret);
 
   const responsePayload: Record<string, any> = {
     status: 'healthy',

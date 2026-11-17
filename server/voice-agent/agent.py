@@ -244,7 +244,11 @@ async def _notify_call_ended(call_id: str) -> None:
         logger.warning(f"Non-fatal error notifying call-ended for {call_id}: {err}")
 
 def sign_coach_request(method: str, path_with_query: str, call_id: str, body: bytes = b"") -> dict[str, str]:
-    secret = os.getenv("COACH_HMAC_SECRET", "healthfreak_coach_hmac_secret_default")
+    secret = os.getenv("COACH_HMAC_SECRET", "")
+    if not secret:
+        if os.getenv("NODE_ENV") == "production":
+            raise RuntimeError("COACH_HMAC_SECRET is required in production environment.")
+        secret = "dev_ephemeral_coach_secret_fallback_key"
     timestamp = str(int(time.time() * 1000))
     body_sha256 = hashlib.sha256(body).hexdigest()
     canonical = f"{timestamp}\n{method.upper()}\n{path_with_query}\n{body_sha256}\n{call_id}"

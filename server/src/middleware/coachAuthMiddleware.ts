@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { config } from '../config/index.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { db } from '../db/index.js';
+import { getCoachHmacSecret } from '../config/secrets.js';
 
 export interface AuthenticatedCoachRequest extends Request {
   coachUserId?: string;
@@ -94,7 +95,7 @@ export async function verifyCoachSignature(
   }
 
   // 3. HMAC Secret Check
-  const secret = process.env.COACH_HMAC_SECRET || config.coach?.hmacSecret || '';
+  const secret = getCoachHmacSecret();
   if (!secret) {
     res.status(401).json({ success: false, error: 'COACH_HMAC_SECRET not configured on server' });
     return;

@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import { getCoachHmacSecret } from './secrets.js';
 
 // Robust .env resolution whether launched from root or server/
 const possibleEnvPaths = [
@@ -80,12 +81,14 @@ export interface ServerConfig {
   };
 }
 
+const isProduction = process.env.NODE_ENV === 'production';
+
 export const config: ServerConfig = {
   port: parseInt(process.env.PORT || '3001', 10),
   livekit: {
-    url: process.env.LIVEKIT_URL || 'wss://healthfreak-demo.livekit.cloud',
-    apiKey: process.env.LIVEKIT_API_KEY || 'devkey_healthfreak',
-    apiSecret: process.env.LIVEKIT_API_SECRET || 'secret_healthfreak_livekit_agent_2026',
+    url: process.env.LIVEKIT_URL || (isProduction ? '' : 'wss://healthfreak-demo.livekit.cloud'),
+    apiKey: process.env.LIVEKIT_API_KEY || (isProduction ? '' : 'devkey_healthfreak'),
+    apiSecret: process.env.LIVEKIT_API_SECRET || (isProduction ? '' : 'secret_healthfreak_livekit_agent_2026'),
     sipTrunkId: process.env.LIVEKIT_SIP_TRUNK_ID || 'ST_EXOTEL_INDIA_01',
   },
   voiceProvider: (process.env.VOICE_PROVIDER === 'openai'
@@ -100,7 +103,7 @@ export const config: ServerConfig = {
     ttsModel: process.env.SARVAM_TTS_MODEL || 'bulbul:v3',
   },
   gemini: {
-    apiKey: process.env.GEMINI_API_KEY || 'AIzaSyDemoKeyForGeminiLiveFreeTier2026',
+    apiKey: process.env.GEMINI_API_KEY || (isProduction ? '' : 'AIzaSyDemoKeyForGeminiLiveFreeTier2026'),
     model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     visionModel: process.env.GEMINI_VISION_MODEL || 'gemini-3.8-flash',
   },
@@ -109,9 +112,9 @@ export const config: ServerConfig = {
     model: process.env.OPENAI_MODEL || 'gpt-4o-realtime-preview',
   },
   exotel: {
-    accountSid: process.env.EXOTEL_SID || 'exotel_sid_healthfreak',
-    apiKey: process.env.EXOTEL_API_KEY || 'exotel_api_key_mock',
-    apiToken: process.env.EXOTEL_API_TOKEN || 'exotel_token_mock',
+    accountSid: process.env.EXOTEL_SID || (isProduction ? '' : 'exotel_sid_healthfreak'),
+    apiKey: process.env.EXOTEL_API_KEY || (isProduction ? '' : 'exotel_api_key_mock'),
+    apiToken: process.env.EXOTEL_API_TOKEN || (isProduction ? '' : 'exotel_token_mock'),
     callerId: process.env.EXOTEL_CALLER_ID || '+918047100000',
   },
   redis: {
@@ -140,7 +143,7 @@ export const config: ServerConfig = {
     phoneCallsEnabled: process.env.COACH_PHONE_CALLS_ENABLED === 'true',
     agentName: process.env.LIVEKIT_AGENT_NAME || 'healthfreak-coach',
     explicitDispatchEnabled: process.env.COACH_EXPLICIT_DISPATCH_ENABLED !== 'false',
-    hmacSecret: process.env.COACH_HMAC_SECRET || 'healthfreak_coach_hmac_secret_default',
+    hmacSecret: getCoachHmacSecret(),
   },
   supabase: {
     url: process.env.SUPABASE_URL || '',

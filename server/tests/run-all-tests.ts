@@ -17,6 +17,7 @@ import { runGoogleAuthTests } from './google-auth.test.js';
 import { runActivityTestSuite } from './activity.test.js';
 import { runOAuthNonceRelayTests } from './oauth-nonce-relay.test.js';
 import { runNoSyntheticProductionTests } from './no-synthetic-production.test.js';
+import { runSecretValidationTests } from './secret-validation.test.js';
 
 interface TestResult {
   name: string;
@@ -577,6 +578,25 @@ async function runTestSuite() {
       'No Synthetic User Leaks & Production Startup Safeguards (2 Scenarios)',
       false,
       err?.message || 'No Synthetic Production test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 15: Secrets & Timing-Safe Validation Suite (4 Scenarios - Fix #19)
+  // --------------------------------------------------------------------------
+  try {
+    const secretsPassed = await runSecretValidationTests();
+    recordTest(
+      'Secrets Validation, Timing-Safe Evaluation & Production Abort (4 Scenarios)',
+      secretsPassed,
+      'Constant-time comparison, HMAC secret length checks, and default elimination verified.',
+      'Secrets Security & Defense: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Secrets Validation, Timing-Safe Evaluation & Production Abort (4 Scenarios)',
+      false,
+      err?.message || 'Secrets validation test suite failed'
     );
   }
 
