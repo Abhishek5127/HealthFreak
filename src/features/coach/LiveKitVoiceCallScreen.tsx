@@ -83,6 +83,25 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     };
   }, [call, greeting]);
 
+  const formatDuration = (seconds: number) => {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const handleEndCall = async () => {
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    } catch {}
+    voiceClient.endSession();
+    livekitVoiceClient.disconnect();
+    try {
+      Speech.stop().catch(() => {});
+    } catch {}
+    AICallService.endCall(call.id).catch(() => {});
+    onCallEnded();
+  };
+
   // Intercept Android hardware back button during call to hang up cleanly
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -90,7 +109,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
       return true;
     });
     return () => sub.remove();
-  }, []);
+  }, [call.id, onCallEnded]);
 
   // Audio wave animation reactive to speaking state and amplitude
   useEffect(() => {
@@ -142,25 +161,6 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const animatedWave2 = useAnimatedStyle(() => ({
     transform: [{ scale: waveScale2.value }],
   }));
-
-  const formatDuration = (seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  };
-
-  const handleEndCall = async () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    } catch {}
-    voiceClient.endSession();
-    livekitVoiceClient.disconnect();
-    try {
-      Speech.stop().catch(() => {});
-    } catch {}
-    AICallService.endCall(call.id).catch(() => {});
-    onCallEnded();
-  };
 
   const handleToggleMute = () => {
     try {

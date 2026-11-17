@@ -18,6 +18,7 @@ import { VoiceAgentProcess } from './services/voiceAgentProcess.js';
 import { coachRouter } from './routes/coachRoutes.js';
 import { PROMPT_VERSION } from './config/version.js';
 import { SupabaseDb } from './db/supabaseClient.js';
+import { oauthNonceRelay } from './auth/oauthNonceRelay.js';
 
 process.on('uncaughtException', (err) => {
   console.error('[HealthFreak Server] Uncaught exception:', err.message);
@@ -68,9 +69,6 @@ app.get('/health', async (req, res) => {
 
   res.json(responsePayload);
 });
-
-// Temporary in-memory cache for seamless OAuth session handoff between browser and mobile client
-let latestOAuthPayload: { access_token?: string; refresh_token?: string; code?: string; timestamp: number } | null = null;
 
 // OAuth Redirect Bridge for Mobile & Web Clients
 const renderOAuthBridgeHtml = (req: express.Request, res: express.Response) => {
@@ -164,12 +162,14 @@ const renderOAuthBridgeHtml = (req: express.Request, res: express.Response) => {
       }
     });
 
-    // 2. Post tokens to local relay store for instantaneous mobile synchronization
-    if (parsed.access_token || parsed.code) {
+    // 2. Post tokens to secure nonce relay store for instantaneous mobile synchronization
+    const nonce = parsed.nonce || parsed.state;
+    if ((parsed.access_token || parsed.code) && nonce) {
       fetch('/api/auth/relay-session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          nonce: nonce,
           access_token: parsed.access_token,
           refresh_token: parsed.refresh_token,
           code: parsed.code,
@@ -218,22 +218,41 @@ app.get('/api/auth/callback', renderOAuthBridgeHtml);
 
 // API endpoint for receiving relay tokens from browser
 app.post('/api/auth/relay-session', (req, res) => {
-  const { access_token, refresh_token, code } = req.body || {};
-  if (access_token || refresh_token || code) {
-    latestOAuthPayload = { access_token, refresh_token, code, timestamp: Date.now() };
-    res.json({ success: true });
-  } else {
-    res.status(400).json({ error: 'Missing tokens or code' });
+  const { nonce, access_token, refresh_token, code } = req.body || {};
+  if (!nonce || (!access_token && !code)) {
+    return res.status(400).json({ error: 'Missing nonce or auth credentials' });
   }
+
+  const stored = oauthNonceRelay.store(nonce, { access_token, refresh_token, code });
+  if (stored) {
+    return res.json({ success: true });
+  }
+  return res.status(400).json({ error: 'Invalid relay payload or nonce' });
 });
 
-// API endpoint for mobile app to fetch latest active OAuth session
-app.get('/api/auth/latest-session', (_req, res) => {
-  if (latestOAuthPayload && Date.now() - latestOAuthPayload.timestamp < 120000) {
-    res.json({ success: true, ...latestOAuthPayload });
-  } else {
-    res.json({ success: false });
+// API endpoint for mobile app to fetch active OAuth session via single-use nonce
+app.post('/api/auth/latest-session', (req, res) => {
+  const clientIp = (req.ip || (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown');
+  if (!oauthNonceRelay.checkRateLimit(clientIp)) {
+    return res.status(429).json({ error: 'Too many requests' });
   }
+
+  const { nonce } = req.body || {};
+  if (!nonce || typeof nonce !== 'string') {
+    return res.status(404).json({ error: 'Session not found or expired' });
+  }
+
+  const payload = oauthNonceRelay.consume(nonce);
+  if (!payload) {
+    return res.status(404).json({ error: 'Session not found or expired' });
+  }
+
+  return res.json({ success: true, ...payload });
+});
+
+// Insecure GET requests return identical 404 to avoid leaking existence
+app.get('/api/auth/latest-session', (_req, res) => {
+  res.status(404).json({ error: 'Session not found or expired' });
 });
 
 // Voice AI Routes

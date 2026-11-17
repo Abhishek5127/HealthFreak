@@ -15,6 +15,7 @@ import { runMealScannerTests } from './meal-scanner.test.js';
 import { runMasterHealthMemorySuite } from './master-health-memory.test.js';
 import { runGoogleAuthTests } from './google-auth.test.js';
 import { runActivityTestSuite } from './activity.test.js';
+import { runOAuthNonceRelayTests } from './oauth-nonce-relay.test.js';
 
 interface TestResult {
   name: string;
@@ -541,6 +542,25 @@ async function runTestSuite() {
   }
 
   // --------------------------------------------------------------------------
+  // TEST 13: OAuth Nonce Relay Security Suite (6 Scenarios - Fix #1)
+  // --------------------------------------------------------------------------
+  try {
+    const relayPassed = await runOAuthNonceRelayTests();
+    recordTest(
+      'OAuth Nonce Relay, Single-Use Token Exchange & Multi-User Isolation (6 Scenarios)',
+      relayPassed,
+      'SHA-256 keying, single-use consumption, 120s TTL, user isolation, and rate-limiting verified.',
+      'OAuth Nonce Relay Security: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'OAuth Nonce Relay, Single-Use Token Exchange & Multi-User Isolation (6 Scenarios)',
+      false,
+      err?.message || 'OAuth Nonce Relay test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
   // SUMMARY REPORT
   // --------------------------------------------------------------------------
   console.log('\n===============================================================');
@@ -563,6 +583,7 @@ async function runTestSuite() {
   if (passedCount !== totalCount) {
     process.exit(1);
   }
+  process.exit(0);
 }
 
 runTestSuite().catch((err) => {
