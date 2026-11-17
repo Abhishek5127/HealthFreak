@@ -8,23 +8,48 @@ import { MealFollowupService } from '../nutrition/mealFollowupService.js';
 import { FoodItem, MealAnalysisResult } from '../types/meal.js';
 import { MealEntity, MealItemEntity } from '../types/healthMemory.js';
 import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
+import { isValidImageMagicBytes } from '../nutrition/imageValidator.js';
+import { mealAnalysisLimiter } from '../nutrition/mealRateLimiter.js';
 
 export const mealRouter = Router();
 
 mealRouter.use(authenticateSupabaseToken as any);
 
-// Multer in-memory storage config (max 10MB) - Transient memory only, NEVER stored to disk
+// Multer memory storage config: max 4MB, 1 file, strict mime allowlist
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: {
+    fileSize: 4 * 1024 * 1024, // 4MB strictly
+    files: 1,
+  },
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) {
+    if (ALLOWED_MIME_TYPES.has(file.mimetype.toLowerCase())) {
       cb(null, true);
     } else {
-      cb(new Error('Only image files (JPEG, PNG, WebP) are allowed!'));
+      cb(new Error('Invalid file format. Only JPEG, PNG, and WebP images are allowed.'));
     }
   },
 });
+
+const handleUpload = (req: Request, res: Response, next: any) => {
+  upload.single('image')(req, res, (err: any) => {
+    if (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({
+          success: false,
+          error: 'File size exceeds maximum allowed limit of 4MB.',
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        error: err.message || 'File upload error',
+      });
+    }
+    next();
+  });
+};
 
 const mealStore = MealStore.getInstance();
 
@@ -34,8 +59,31 @@ const mealStore = MealStore.getInstance();
  */
 mealRouter.post(
   '/analyze',
-  upload.single('image'),
+  handleUpload,
   async (req: Request, res: Response): Promise<void> => {
+    const userId = (req as AuthenticatedRequest).userId || (req.body?.userId as string) || 'anonymous';
+
+    // 1. Per-user rate limiting (max 10 analyses / user / minute)
+    const rateLimit = mealAnalysisLimiter.checkUserRateLimit(userId);
+    if (!rateLimit.allowed) {
+      res.status(429).json({
+        success: false,
+        error: 'Rate limit exceeded: Maximum 10 meal analyses per minute.',
+      });
+      return;
+    }
+
+    // 2. Global concurrency limiter (max 3 concurrent analyses across the server)
+    if (!mealAnalysisLimiter.acquireConcurrencySlot()) {
+      res.setHeader('Retry-After', '5');
+      res.status(429).json({
+        success: false,
+        error: 'Maximum concurrent meal analyses (3) reached. Please retry in a few seconds.',
+        retryAfter: 5,
+      });
+      return;
+    }
+
     let imageBuffer: Buffer | null = null;
     let mimeType = 'image/jpeg';
 
@@ -54,22 +102,51 @@ mealRouter.post(
       if (!imageBuffer) {
         res.status(400).json({
           success: false,
-          error: 'No image provided. Please upload an image file or base64 data.',
+          error: 'No image provided. Please upload an image file.',
         });
         return;
       }
 
-      const userName = (req.body?.userName as string) || 'Alex';
+      // Check file size strictly
+      if (imageBuffer.length > 4 * 1024 * 1024) {
+        res.status(400).json({
+          success: false,
+          error: 'File size exceeds maximum allowed limit of 4MB.',
+        });
+        return;
+      }
+
+      // 3. Magic byte check (first 4-12 bytes)
+      const magic = isValidImageMagicBytes(imageBuffer);
+      if (!magic.valid) {
+        res.status(400).json({
+          success: false,
+          error: 'Invalid image format: Magic byte validation failed. Must be JPEG, PNG, or WebP.',
+        });
+        return;
+      }
+
+      const userName = (req.body?.userName as string) || 'Friend';
       const userNote = (req.body?.userNote as string) || undefined;
-      const healthGoals = req.body?.healthGoals
-        ? Array.isArray(req.body.healthGoals)
-          ? req.body.healthGoals
-          : [req.body.healthGoals]
-        : ['Weight management', 'Cardiovascular endurance'];
+      let healthGoals = ['Weight management', 'Cardiovascular endurance'];
+      if (req.body?.healthGoals) {
+        try {
+          if (typeof req.body.healthGoals === 'string' && req.body.healthGoals.trim().startsWith('[')) {
+            healthGoals = JSON.parse(req.body.healthGoals);
+          } else if (Array.isArray(req.body.healthGoals)) {
+            healthGoals = req.body.healthGoals;
+          } else {
+            healthGoals = [req.body.healthGoals];
+          }
+        } catch {
+          healthGoals = ['Weight management', 'Cardiovascular endurance'];
+        }
+      }
 
       console.log(`[Meal API] Starting meal analysis for ${userName} (${imageBuffer.length} bytes)${userNote ? ` with note: "${userNote}"` : ''}...`);
 
       const mealResult = await GeminiMealVisionProvider.analyzeMealImage(imageBuffer, mimeType, {
+        userId,
         name: userName,
         healthGoals,
         userNote,
@@ -93,7 +170,8 @@ mealRouter.post(
         error: err?.message || 'Failed to analyze meal image',
       });
     } finally {
-      // Immediately garbage-collect temporary image buffer
+      // Release concurrency slot and clean buffer
+      mealAnalysisLimiter.releaseConcurrencySlot();
       imageBuffer = null;
     }
   }

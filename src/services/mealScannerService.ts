@@ -1,11 +1,8 @@
-import { Platform } from 'react-native';
 import * as ImageManipulator from 'expo-image-manipulator';
-import Constants from 'expo-constants';
 import {
   MealAnalysisResult,
   DailyNutritionSummary,
   FoodItem,
-  MealType,
 } from '../types/meal';
 import { getAuthHeaders, fetchWithAuth } from './apiClient';
 import { getBackendBaseUrl } from './aiChatService';
@@ -13,53 +10,8 @@ import { getBackendBaseUrl } from './aiChatService';
 export { getAuthHeaders };
 export { getBackendBaseUrl };
 
-const DIRECT_GEMINI_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY || '';
-const DIRECT_GEMINI_MODEL = process.env.EXPO_PUBLIC_GEMINI_MODEL || 'gemini-3.5-flash-lite';
-
-const VISION_SYSTEM_PROMPT = `
-You are an expert AI food-recognition vision system for a Cal AI-style nutrition tracker.
-Analyze the photograph of the meal/food and identify ALL distinct items on the plate, bowl, or table.
-
-Rules:
-1. Look at the ACTUAL image provided. Never invent or hallucinate items not present in the photograph.
-2. If it is pizza, say Pizza. If it is an apple, say Apple. If it is a sandwich, say Sandwich. If it is an Indian dish (roti, dal, dosa, biryani, paneer), name it precisely.
-3. For each visible food item, provide:
-   - "name": Standard English food name
-   - "localizedName": Common or regional name if applicable (e.g. "Roti", "Sourdough", "Sunny Side Up")
-   - "estimatedWeightGrams": Realistic weight in grams (number)
-   - "servingDescription": e.g. "1 medium slice (~90g)", "1 bowl (~150g)", "1 medium apple (~180g)"
-   - "confidence": number between 0.8 and 0.99
-   - "visibleIngredients": list of visually confirmed ingredients
-   - "inferredIngredients": list of likely spices/oils/seasonings
-   - "cookingMethod": e.g. "Baked", "Tawa roasted", "Deep fried", "Boiled", "Raw"
-4. Classify meal type: 'breakfast' | 'lunch' | 'dinner' | 'snack'.
-5. If the image is not food (e.g. a keyboard, person, wall, car), return status: "not_food".
-
-Return strictly valid JSON matching this schema:
-{
-  "status": "success",
-  "mealName": "Name of the overall meal",
-  "mealType": "lunch",
-  "recognitionConfidence": 0.94,
-  "foods": [
-    {
-      "name": "Food Item Name",
-      "localizedName": "Regional Name",
-      "estimatedWeightGrams": 120,
-      "servingDescription": "1 serving (~120g)",
-      "confidence": 0.95,
-      "visibleIngredients": ["Ingredient 1", "Ingredient 2"],
-      "inferredIngredients": ["Seasoning 1"],
-      "cookingMethod": "Cook method"
-    }
-  ],
-  "uncertainties": []
-}
-`;
-
 export interface PreprocessedImage {
   uri: string;
-  base64: string;
 }
 
 export class MealScannerService {
@@ -67,32 +19,30 @@ export class MealScannerService {
    * Preprocess captured photograph:
    * 1. Auto-orient
    * 2. Downsample to max width 1080px
-   * 3. Compress to JPEG quality 0.72 and generate Base64 natively
+   * 3. Compress to JPEG quality 0.72 (binary file URI for native multipart streaming)
    */
   public static async preprocessImage(imageUri: string): Promise<PreprocessedImage> {
     try {
-      console.log('[MealScannerService] Compressing and preparing image:', imageUri);
+      console.log('[MealScannerService] Downsampling and preparing image:', imageUri);
       const manipulated = await ImageManipulator.manipulateAsync(
         imageUri,
         [{ resize: { width: 1080 } }],
-        { compress: 0.72, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+        { compress: 0.72, format: ImageManipulator.SaveFormat.JPEG }
       );
       return {
         uri: manipulated.uri,
-        base64: manipulated.base64 || '',
       };
     } catch (err) {
       console.warn('[MealScannerService] Image manipulation skipped:', err);
-      return { uri: imageUri, base64: '' };
+      return { uri: imageUri };
     }
   }
 
   /**
    * Primary meal analysis orchestrator:
-   * 1. Preprocesses image and generates base64 natively
-   * 2. Attempts local Node server over LAN
-   * 3. If unreachable/firewalled, calls Google Gemini Multimodal Vision DIRECTLY via HTTPS
-   * Guaranteed to analyze the real photo and never return static dummy data!
+   * 1. Preprocesses image natively to compressed 1080px JPEG
+   * 2. Uploads via multipart FormData to authenticated POST /api/meals/analyze
+   * 3. Completely eliminates base64 overhead and JS-to-native string copies!
    */
   public static async analyzeMeal(
     imageUri: string,
@@ -102,182 +52,59 @@ export class MealScannerService {
     userNote?: string
   ): Promise<MealAnalysisResult> {
     const preprocessed = await this.preprocessImage(imageUri);
-    const base64Data = preprocessed.base64;
-
-    // 1. First attempt: Dedicated Backend Server over LAN/WiFi
     const backendBase = getBackendBaseUrl();
-    try {
-      console.log(`[MealScannerService] Attempting backend at ${backendBase}/api/meals/analyze...`);
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000); // 6s timeout
 
+    console.log(`[MealScannerService] Uploading multipart meal image to ${backendBase}/api/meals/analyze...`);
+
+    const formData = new FormData();
+    formData.append('image', {
+      uri: preprocessed.uri,
+      name: 'meal.jpg',
+      type: 'image/jpeg',
+    } as any);
+
+    if (userName) formData.append('userName', userName);
+    if (userId) formData.append('userId', userId);
+    if (healthGoals && healthGoals.length > 0) {
+      formData.append('healthGoals', JSON.stringify(healthGoals));
+    }
+    if (userNote?.trim()) {
+      formData.append('userNote', userNote.trim());
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+    try {
       const response = await fetchWithAuth(`${backendBase}/api/meals/analyze`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          imageBase64: base64Data,
-          mimeType: 'image/jpeg',
-          userName,
-          healthGoals,
-          userId: userId || '',
-          userNote: userNote?.trim() || undefined,
-        }),
+        body: formData,
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
 
-      if (response.ok) {
-        const json = await response.json();
-        if (json.success && json.meal && json.meal.foods?.length > 0) {
-          console.log(`[MealScannerService] Backend successfully analyzed real meal: "${json.meal.mealName}"`);
-          const mealResult: MealAnalysisResult = json.meal;
-          mealResult.imageUri = preprocessed.uri;
-          return mealResult;
-        }
+      if (!response.ok) {
+        const errorJson = await response.json().catch(() => ({}));
+        throw new Error(errorJson.error || `Server responded with status ${response.status}`);
       }
-    } catch (backendErr: any) {
-      console.log('[MealScannerService] Backend unreachable or firewalled, switching to direct Gemini Vision HTTPS:', backendErr?.message);
-    }
 
-    // 2. Direct Gemini Multimodal Vision API (Guaranteed real analysis from device)
-    if (base64Data) {
-      try {
-        console.log(`[MealScannerService] Invoking direct Google Gemini Vision API (${DIRECT_GEMINI_MODEL})...`);
-        const visionPrompt = userNote?.trim()
-          ? `${VISION_SYSTEM_PROMPT}\n\nIMPORTANT USER NOTE / HIDDEN INGREDIENTS: "${userNote.trim()}". The user noted these ingredients or preparation details (e.g. blended protein powder, peanut butter, oil/ghee, sugar). Include them in the recognized foods list with accurate estimated weights.`
-          : VISION_SYSTEM_PROMPT;
-
-        const visionRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${DIRECT_GEMINI_MODEL}:generateContent?key=${DIRECT_GEMINI_KEY}`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    {
-                      inline_data: {
-                        mime_type: 'image/jpeg',
-                        data: base64Data,
-                      },
-                    },
-                    {
-                      text: visionPrompt,
-                    },
-                  ],
-                },
-              ],
-              generationConfig: {
-                responseMimeType: 'application/json',
-              },
-            }),
-          }
-        );
-
-        const visionData = await visionRes.json();
-        const rawText = visionData?.candidates?.[0]?.content?.parts?.[0]?.text;
-
-        if (rawText) {
-          const parsed = JSON.parse(rawText);
-          console.log(`[MealScannerService] Real Gemini Vision output: "${parsed.mealName}" with ${parsed.foods?.length} items`);
-          return this.buildClientReport(parsed, preprocessed.uri, userName, healthGoals, userId);
-        }
-      } catch (geminiErr: any) {
-        console.error('[MealScannerService] Direct Gemini Vision failed:', geminiErr);
+      const json = await response.json();
+      if (json.success && json.meal) {
+        const mealResult: MealAnalysisResult = json.meal;
+        mealResult.imageUri = preprocessed.uri;
+        return mealResult;
       }
+      throw new Error(json.error || 'Failed to analyze meal from server');
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      console.error('[MealScannerService] Meal analysis error:', err.message);
+      throw new Error(err.message || 'Could not analyze meal photo. Please try again.');
     }
-
-    // 3. If both backend and direct Gemini failed, throw explicit error (no fake demo dishes)
-    throw new Error('Could not identify food items from this photo. Please retake with clearer lighting or check your internet connection.');
-  }
-
-  /**
-   * Convert raw Gemini vision output into complete nutrition report with real macros & micros
-   */
-  private static buildClientReport(
-    visionData: any,
-    imageUri: string,
-    userName: string,
-    healthGoals: string[],
-    userId: string = ''
-  ): MealAnalysisResult {
-    const rawFoods = Array.isArray(visionData.foods) && visionData.foods.length > 0
-      ? visionData.foods
-      : [{ name: visionData.mealName || 'Healthy Meal', estimatedWeightGrams: 200, servingDescription: '1 plate' }];
-
-    const foodItems: FoodItem[] = rawFoods.map((f: any, idx: number) => ({
-      id: `food_${idx + 1}_${Date.now()}`,
-      name: f.name || 'Food item',
-      localizedName: f.localizedName || undefined,
-      estimatedWeightGrams: Math.max(20, Math.round(f.estimatedWeightGrams || 100)),
-      servingDescription: f.servingDescription || `${f.estimatedWeightGrams || 100}g`,
-      confidence: f.confidence || 0.92,
-      visibleIngredients: Array.isArray(f.visibleIngredients) ? f.visibleIngredients : [],
-      inferredIngredients: Array.isArray(f.inferredIngredients) ? f.inferredIngredients : [],
-      cookingMethod: f.cookingMethod || 'Prepared fresh',
-      nutrition: {
-        calories: 100,
-        protein: 5,
-        carbs: 15,
-        fat: 3,
-        fiber: 2,
-        sugar: 1,
-        sodium: 150,
-        potassium: 180,
-      },
-    }));
-
-    const recalculation = this.recalculateClientNutrition(foodItems);
-
-    const mealType: MealType = ['breakfast', 'lunch', 'dinner', 'snack'].includes(visionData.mealType)
-      ? visionData.mealType
-      : 'lunch';
-
-    const firstName = userName.split(' ')[0] || 'friend';
-    const coachInsight = `Looking great ${firstName}! Your ${recalculation.totalNutrition.calories} kcal meal provides ${recalculation.totalNutrition.proteinGrams}g protein (${recalculation.totalNutrition.proteinPercent}% of calories) to fuel your day.`;
-
-    return {
-      id: `meal_${Date.now()}`,
-      userId: userId || '',
-      mealName: visionData.mealName || 'Scanned Meal',
-      mealType,
-      timestamp: new Date().toISOString(),
-      imageUri,
-      recognitionConfidence: visionData.recognitionConfidence || 0.94,
-      foods: recalculation.foods,
-      totalNutrition: recalculation.totalNutrition,
-      micronutrients: recalculation.micronutrients,
-      healthBenefits: [
-        {
-          title: 'Macro Balanced Energy',
-          description: `Provides ${recalculation.totalNutrition.calories} kcal with steady carbohydrate assimilation and ${recalculation.totalNutrition.proteinGrams}g protein.`,
-          category: 'energy',
-        },
-        {
-          title: 'Digestive & Metabolic Tone',
-          description: `${recalculation.totalNutrition.fiberGrams}g of dietary fiber supports gut microbiome health and stable post-meal glycemic response.`,
-          category: 'digestion',
-        },
-      ],
-      considerations: recalculation.totalNutrition.sodiumMg > 800
-        ? [{ title: 'Hydration Check', description: 'Moderate sodium content detected. Enjoy an extra glass of water after your meal.', type: 'info' }]
-        : [{ title: 'Mindful Eating', description: 'Chew thoroughly to promote smooth gastric digestion and optimal nutrient absorption.', type: 'info' }],
-      coachInsight,
-      uncertainties: visionData.uncertainties || [],
-      status: 'draft',
-    };
   }
 
   /**
    * Refine an existing meal analysis with user-provided corrections or hidden ingredients.
-   * Handles natural language (e.g. "added 1 scoop whey protein and 1 tbsp peanut butter")
-   * and updates portions/food items, then recalculates full macros and micronutrients.
+   * Uses fast local rule-based parsing engine (always works offline, zero network exposure).
    */
   public static async refineMealWithCorrection(
     currentMeal: MealAnalysisResult,
@@ -289,75 +116,6 @@ export class MealScannerService {
 
     const trimmed = correctionText.trim();
     let newItems: FoodItem[] = [];
-
-    // Attempt Gemini to parse complex natural language into structured items if available
-    if (DIRECT_GEMINI_KEY) {
-      try {
-        const refinePrompt = `You are a nutrition expert parsing user additions/corrections for a meal.
-Existing Meal Name: "${currentMeal.mealName}".
-Existing Foods: ${currentMeal.foods.map((f) => f.name).join(', ')}.
-User's note/correction: "${trimmed}".
-
-Identify any ingredients, add-ons, or foods described by the user that were mixed in or missing (e.g. whey protein powder, peanut butter, oil/ghee, milk, seeds, honey).
-Return STRICT JSON array:
-[
-  {
-    "name": "Food Item Name",
-    "localizedName": "Short description",
-    "estimatedWeightGrams": 30,
-    "servingDescription": "1 scoop (~30g)",
-    "cookingMethod": "Blended or added",
-    "visibleIngredients": ["ingredient"],
-    "inferredIngredients": []
-  }
-]`;
-
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${DIRECT_GEMINI_MODEL}:generateContent?key=${DIRECT_GEMINI_KEY}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: refinePrompt }] }],
-              generationConfig: { responseMimeType: 'application/json' },
-            }),
-          }
-        );
-
-        if (res.ok) {
-          const data = await res.json();
-          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (text) {
-            const parsed = JSON.parse(text);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              newItems = parsed.map((p: any, idx: number) => ({
-                id: `corrected_${Date.now()}_${idx}`,
-                name: p.name || 'Added Ingredient',
-                localizedName: p.localizedName || undefined,
-                estimatedWeightGrams: Math.max(5, Math.round(p.estimatedWeightGrams || 30)),
-                servingDescription: p.servingDescription || `${p.estimatedWeightGrams || 30}g`,
-                confidence: 0.98,
-                visibleIngredients: Array.isArray(p.visibleIngredients) ? p.visibleIngredients : [],
-                inferredIngredients: Array.isArray(p.inferredIngredients) ? p.inferredIngredients : [],
-                cookingMethod: p.cookingMethod || 'Added by user',
-                nutrition: {
-                  calories: 100,
-                  protein: 5,
-                  carbs: 10,
-                  fat: 3,
-                  fiber: 1,
-                  sugar: 1,
-                  sodium: 50,
-                  potassium: 100,
-                },
-              }));
-            }
-          }
-        }
-      } catch (geminiErr) {
-        console.warn('[MealScannerService] Gemini refine failed, using smart local parser:', geminiErr);
-      }
-    }
 
     // Fast local rule-based parsing engine (always works, instant response)
     if (newItems.length === 0) {

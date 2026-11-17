@@ -18,6 +18,7 @@ import { runActivityTestSuite } from './activity.test.js';
 import { runOAuthNonceRelayTests } from './oauth-nonce-relay.test.js';
 import { runNoSyntheticProductionTests } from './no-synthetic-production.test.js';
 import { runSecretValidationTests } from './secret-validation.test.js';
+import { runMealScannerSecurityTests } from './meal-scanner-security.test.js';
 
 interface TestResult {
   name: string;
@@ -597,6 +598,25 @@ async function runTestSuite() {
       'Secrets Validation, Timing-Safe Evaluation & Production Abort (4 Scenarios)',
       false,
       err?.message || 'Secrets validation test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 13: Meal Scanner Security, Magic Bytes, Multer & Concurrency
+  // --------------------------------------------------------------------------
+  try {
+    const mealSecPassed = await runMealScannerSecurityTests();
+    recordTest(
+      'Meal Scanner Security, Magic Bytes, Multer 4MB & Concurrency (7 Scenarios)',
+      mealSecPassed,
+      'Validates JPEG/PNG/WebP magic bytes, 4MB limits, auth checks, and 429 Retry-After on 4th concurrent upload.',
+      'Meal Upload Defense: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Meal Scanner Security, Magic Bytes, Multer 4MB & Concurrency (7 Scenarios)',
+      false,
+      err?.message || 'Meal scanner security suite failed'
     );
   }
 

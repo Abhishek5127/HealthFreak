@@ -54,7 +54,7 @@ async function runStage5Verification() {
 
   // Test 3: LLM Concrete Exercise Prescription & Safety Rule
   console.log('--- Test 3: LLM Concrete Prescription & Safety Guidance ---');
-  const apiKey = process.env.GEMINI_API_KEY || process.env.EXPO_PUBLIC_GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     console.log('GEMINI_API_KEY not found, skipping live LLM call.');
     return;
