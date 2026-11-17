@@ -19,6 +19,7 @@ import { runOAuthNonceRelayTests } from './oauth-nonce-relay.test.js';
 import { runNoSyntheticProductionTests } from './no-synthetic-production.test.js';
 import { runSecretValidationTests } from './secret-validation.test.js';
 import { runMealScannerSecurityTests } from './meal-scanner-security.test.js';
+import { runDevConsoleEndpointsTests } from './dev-console-endpoints.test.js';
 
 interface TestResult {
   name: string;
@@ -617,6 +618,25 @@ async function runTestSuite() {
       'Meal Scanner Security, Magic Bytes, Multer 4MB & Concurrency (7 Scenarios)',
       false,
       err?.message || 'Meal scanner security suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 14: Dev/Console Endpoints Production Lockdown
+  // --------------------------------------------------------------------------
+  try {
+    const devConsolePassed = await runDevConsoleEndpointsTests();
+    recordTest(
+      'Dev/Console Endpoints Production Lockdown & Gatekeeping (4 Scenarios)',
+      devConsolePassed,
+      'Validates 404 responses for /api/voice/console/* in production and when ENABLE_DEV_ENDPOINTS!=true.',
+      'Dev Endpoints Lockdown: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Dev/Console Endpoints Production Lockdown & Gatekeeping (4 Scenarios)',
+      false,
+      err?.message || 'Dev console endpoints test suite failed'
     );
   }
 

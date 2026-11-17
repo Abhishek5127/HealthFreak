@@ -1408,19 +1408,19 @@ export class VoiceClientService {
       Speech.stop().catch(() => {});
     } catch {}
 
-    // Stop console transcript polling
-    if (this.consolePollTimer) {
-      clearInterval(this.consolePollTimer);
-      this.consolePollTimer = null;
+    // Stop console transcript polling and host agent process (Development only)
+    if (__DEV__) {
+      if (this.consolePollTimer) {
+        clearInterval(this.consolePollTimer);
+        this.consolePollTimer = null;
+      }
+      try {
+        const backendUrl = getBackendBaseUrl();
+        fetch(`${backendUrl}/api/voice/console/stop`, {
+          method: 'POST',
+        }).catch(() => {});
+      } catch {}
     }
-
-    // Stop standalone console agent process on host
-    try {
-      const backendUrl = getBackendBaseUrl();
-      fetch(`${backendUrl}/api/voice/console/stop`, {
-        method: 'POST',
-      }).catch(() => {});
-    } catch {}
 
     // 1. Stop native recorder interval & recorder instance
     if (this.nativeInterval) {

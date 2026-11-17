@@ -109,8 +109,12 @@ voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Reque
       return;
     }
 
-    // Standalone console mode only launched if explicitly requested by developer
-    if (req.body.startConsole === true) {
+    // Standalone console mode only launched if explicitly requested by developer in non-production environments
+    if (
+      req.body.startConsole === true &&
+      process.env.NODE_ENV !== 'production' &&
+      process.env.ENABLE_DEV_ENDPOINTS === 'true'
+    ) {
       VoiceAgentProcess.startConsole();
     }
 
@@ -120,20 +124,32 @@ voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Reque
   }
 });
 
-// 1b. Start Standalone LiveKit + Sarvam AI Voice Agent Console Mode
-voiceRouter.post('/console/start', (_req: Request, res: Response) => {
+/**
+ * Middleware ensuring console/developer debugging endpoints are strictly disabled in production
+ * and require process.env.ENABLE_DEV_ENDPOINTS === 'true'.
+ */
+const requireDevConsoleEndpoints = (_req: Request, res: Response, next: any): void => {
+  if (process.env.NODE_ENV === 'production' || process.env.ENABLE_DEV_ENDPOINTS !== 'true') {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  next();
+};
+
+// 1b. Start Standalone LiveKit + Sarvam AI Voice Agent Console Mode (Dev only)
+voiceRouter.post('/console/start', requireDevConsoleEndpoints, (_req: Request, res: Response) => {
   const result = VoiceAgentProcess.startConsole();
   res.json(result);
 });
 
-// 1c. Stop Standalone LiveKit + Sarvam AI Voice Agent Console Mode
-voiceRouter.post('/console/stop', (_req: Request, res: Response) => {
+// 1c. Stop Standalone LiveKit + Sarvam AI Voice Agent Console Mode (Dev only)
+voiceRouter.post('/console/stop', requireDevConsoleEndpoints, (_req: Request, res: Response) => {
   const result = VoiceAgentProcess.stopConsole();
   res.json(result);
 });
 
-// 1d. Live Transcripts & Events from Standalone Voice Agent
-voiceRouter.get('/console/events', (req: Request, res: Response) => {
+// 1d. Live Transcripts & Events from Standalone Voice Agent (Dev only)
+voiceRouter.get('/console/events', requireDevConsoleEndpoints, (req: Request, res: Response) => {
   const since = parseFloat(req.query.since as string) || 0;
   const events = VoiceAgentProcess.getLatestTranscripts(since);
   const status = VoiceAgentProcess.getStatus();
