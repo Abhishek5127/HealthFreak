@@ -50,16 +50,15 @@ export async function authenticateSupabaseToken(
     }
   }
 
-  // Fallback for Synthetic Privacy Mode / Test Environments
-  // Never active if real token is provided.
+  // Fallback for Synthetic Test Environments
+  // Strictly disabled in production. Only allowed if explicitly in test environment with an explicit header.
   const syntheticHeader = req.headers['x-user-id'] as string;
   const isSyntheticAllowed =
-    process.env.NODE_ENV === 'test' || config.privacy.syntheticDataMode;
+    process.env.NODE_ENV === 'test' && config.privacy.syntheticDataMode;
 
-  if (isSyntheticAllowed) {
-    const fallbackId = syntheticHeader || 'usr_synthetic_alex';
-    req.userId = fallbackId;
-    req.user = { id: fallbackId, email: `${fallbackId}@healthfreak.synthetic.test` };
+  if (isSyntheticAllowed && syntheticHeader) {
+    req.userId = syntheticHeader;
+    req.user = { id: syntheticHeader, email: `${syntheticHeader}@healthfreak.synthetic.test` };
     return next();
   }
 

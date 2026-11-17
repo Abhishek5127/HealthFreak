@@ -627,7 +627,7 @@ async def _fetch_context_pack(call_id: str, user_id: Optional[str] = None) -> Co
     except Exception as err:
         logger.warning(f"Could not fetch context pack from backend ({err}); using clean pack.")
 
-    if user_id == "usr_synthetic_alex":
+    if os.getenv("NODE_ENV") != "production" and os.getenv("SYNTHETIC_DATA_MODE") == "true" and user_id.startswith("usr_synthetic_"):
         return ContextPack(
             profile=ProfileEssential(
                 first_name="Alex",
@@ -714,7 +714,7 @@ async def entrypoint(ctx: JobContext) -> None:
     scheduled_call_id = metadata.get("scheduled_call_id")
 
     if is_console and not meta_user_id:
-        meta_user_id = os.getenv("DEFAULT_USER_ID", "usr_synthetic_alex")
+        meta_user_id = os.getenv("DEFAULT_USER_ID", "")
         call_id = f"console_{int(time.time())}"
 
     # 2. Validate participant identity

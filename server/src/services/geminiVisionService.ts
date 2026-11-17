@@ -104,7 +104,7 @@ Return STRICT JSON matching this schema:
   public static async analyzeMealImage(
     imageBuffer: Buffer,
     mimeType: string = 'image/jpeg',
-    userContext?: { name: string; healthGoals: string[]; userNote?: string }
+    userContext?: { userId?: string; name: string; healthGoals: string[]; userNote?: string }
   ): Promise<MealAnalysisResult> {
     const base64Data = imageBuffer.toString('base64');
 
@@ -227,7 +227,7 @@ Return STRICT JSON matching this schema:
 
     return {
       id: mealId,
-      userId: 'usr_synthetic_alex',
+      userId: userContext?.userId || '',
       mealName: visionData.mealName,
       mealType: visionData.mealType as MealType,
       timestamp: now,

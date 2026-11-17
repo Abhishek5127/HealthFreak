@@ -70,6 +70,24 @@ const MainAppContent: React.FC = () => {
     globalLoading,
     goBack,
   } = useApp();
+  const { user, session } = useAuth();
+  const currentUserId = user?.id || session?.user?.id;
+
+  const resolvedIncomingCall =
+    activeIncomingCall && currentUserId
+      ? {
+          ...activeIncomingCall,
+          userId: activeIncomingCall.userId || currentUserId,
+        }
+      : null;
+
+  const resolvedLiveKitCall =
+    activeLiveKitCall?.call && currentUserId
+      ? {
+          ...activeLiveKitCall.call,
+          userId: activeLiveKitCall.call.userId || currentUserId,
+        }
+      : null;
 
   // Global Android hardware back button handler
   useEffect(() => {
@@ -157,38 +175,20 @@ const MainAppContent: React.FC = () => {
         </View>
       )}
 
-      {activeModal === 'incoming_call' && (
+      {activeModal === 'incoming_call' && resolvedIncomingCall && (
         <View style={styles.modalOverlay}>
           <IncomingCallModal
-            call={
-              activeIncomingCall || {
-                id: 'call_incoming_default',
-                roomName: 'room_incoming_default',
-                userId: 'usr_synthetic_alex',
-                type: 'in_app',
-                status: 'ringing',
-                scheduledTime: new Date().toISOString(),
-              }
-            }
+            call={resolvedIncomingCall}
             onAccept={(call) => acceptIncomingCall(call)}
             onDecline={(callId) => declineIncomingCall(callId)}
           />
         </View>
       )}
 
-      {activeModal === 'livekit_call' && (
+      {activeModal === 'livekit_call' && resolvedLiveKitCall && (
         <View style={styles.modalOverlay}>
           <LiveKitVoiceCallScreen
-            call={
-              activeLiveKitCall?.call || {
-                id: 'call_livekit_default',
-                roomName: 'room_livekit_default',
-                userId: 'usr_synthetic_alex',
-                type: 'in_app',
-                status: 'connected',
-                scheduledTime: new Date().toISOString(),
-              }
-            }
+            call={resolvedLiveKitCall}
             livekitData={activeLiveKitCall?.livekit}
             greeting={activeLiveKitCall?.greeting}
             onCallEnded={endActiveLiveKitCall}

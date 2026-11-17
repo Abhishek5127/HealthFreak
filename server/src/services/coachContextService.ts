@@ -2,6 +2,7 @@ import { SupabaseDb } from '../db/supabaseClient.js';
 import { FollowUpGenerator } from '../coach/memory/followupGenerator.js';
 import { HealthSnapshotService, DailySnapshotRecord } from './healthSnapshotService.js';
 import { config } from '../config/index.js';
+import { SYNTHETIC_USER_ALEX_ID } from '../fixtures/syntheticUsers.js';
 
 export interface CoachContextPack {
   profile: {
@@ -66,8 +67,9 @@ export class CoachContextService {
   public static async buildContextPack(userId: string, now: Date = new Date()): Promise<CoachContextPack> {
     const pool = SupabaseDb.getPool();
     const isSyntheticAlex =
+      process.env.NODE_ENV !== 'production' &&
       (process.env.SYNTHETIC_DATA_MODE === 'true' || config.privacy.syntheticDataMode) &&
-      userId === 'usr_synthetic_alex';
+      userId === SYNTHETIC_USER_ALEX_ID;
 
     // 1. Profile Essentials
     let profileData = {

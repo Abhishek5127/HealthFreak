@@ -1,5 +1,6 @@
 import { MealAnalysisResult, DailyNutritionSummary, FoodItem } from '../types/meal.js';
 import { MealNutritionService } from '../services/nutritionDatabase.js';
+import { SYNTHETIC_USER_ALEX_ID } from '../fixtures/syntheticUsers.js';
 
 export class MealStore {
   private static instance: MealStore;
@@ -53,7 +54,7 @@ export class MealStore {
 
     const breakfastMeal: MealAnalysisResult = {
       id: 'meal_seed_breakfast_today',
-      userId: 'usr_synthetic_alex',
+      userId: SYNTHETIC_USER_ALEX_ID,
       mealName: 'Poha & Boiled Eggs Breakfast',
       mealType: 'breakfast',
       timestamp: `${today}T08:30:00.000Z`,

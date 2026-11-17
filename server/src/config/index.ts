@@ -126,7 +126,10 @@ export const config: ServerConfig = {
     quietHoursEndHourIST: 9,    // 9 AM IST
   },
   privacy: {
-    syntheticDataMode: process.env.SYNTHETIC_DATA_MODE !== 'false', // default true
+    syntheticDataMode:
+      process.env.NODE_ENV === 'production'
+        ? false
+        : process.env.SYNTHETIC_DATA_MODE === 'true' || process.env.SYNTHETIC_DATA_MODE === '1',
     transcriptRetentionDays: parseInt(process.env.TRANSCRIPT_RETENTION_DAYS || '90', 10),
   },
   coach: {

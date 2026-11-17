@@ -28,6 +28,17 @@ process.on('unhandledRejection', (reason: any) => {
   console.error('[HealthFreak Server] Unhandled rejection:', reason?.message || reason);
 });
 
+// Production safeguard: refuse startup if SYNTHETIC_DATA_MODE is truthy in production
+if (
+  process.env.NODE_ENV === 'production' &&
+  (process.env.SYNTHETIC_DATA_MODE === 'true' ||
+    process.env.SYNTHETIC_DATA_MODE === '1' ||
+    config.privacy.syntheticDataMode)
+) {
+  console.error('[FATAL] Cannot start server: SYNTHETIC_DATA_MODE is not permitted when NODE_ENV=production.');
+  process.exit(1);
+}
+
 const app = express();
 
 app.use(cors());

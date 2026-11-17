@@ -137,10 +137,6 @@ export class HealthSnapshotService {
 
     const userMap = this.mockSnapshots.get(userId);
     if (!userMap) {
-      // Seed synthetic recent snapshots for Alex if requested
-      if (userId === 'usr_synthetic_alex') {
-        return this.getSyntheticSnapshots(days);
-      }
       return [];
     }
     return Array.from(userMap.values())
@@ -148,32 +144,14 @@ export class HealthSnapshotService {
       .slice(0, days);
   }
 
-  private static getSyntheticSnapshots(days: number): DailySnapshotRecord[] {
-    const list: DailySnapshotRecord[] = [];
-    const today = new Date();
-    for (let i = 0; i < days; i++) {
-      const d = new Date(today);
-      d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().slice(0, 10);
-      list.push({
-        user_id: 'usr_synthetic_alex',
-        local_date: dateStr,
-        steps: i === 0 ? 8240 : i === 1 ? 9500 : 7800 + (i % 3) * 500,
-        step_goal: 10000,
-        calories_in: 1950,
-        calorie_target: 2100,
-        protein_g: 112,
-        carbs_g: 210,
-        fat_g: 58,
-        fiber_g: 28,
-        water_ml: 2600,
-        workouts_done: i === 1 ? 1 : 0,
-        plan_day_completed: i === 1,
-        source: 'device',
-        synced_at: new Date().toISOString(),
-      });
+  public static seedSnapshotsForUser(userId: string, records: DailySnapshotRecord[]): void {
+    if (!this.mockSnapshots.has(userId)) {
+      this.mockSnapshots.set(userId, new Map());
     }
-    return list;
+    const map = this.mockSnapshots.get(userId)!;
+    for (const r of records) {
+      map.set(r.local_date, r);
+    }
   }
 }
 

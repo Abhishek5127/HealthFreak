@@ -16,6 +16,7 @@ import { runMasterHealthMemorySuite } from './master-health-memory.test.js';
 import { runGoogleAuthTests } from './google-auth.test.js';
 import { runActivityTestSuite } from './activity.test.js';
 import { runOAuthNonceRelayTests } from './oauth-nonce-relay.test.js';
+import { runNoSyntheticProductionTests } from './no-synthetic-production.test.js';
 
 interface TestResult {
   name: string;
@@ -557,6 +558,25 @@ async function runTestSuite() {
       'OAuth Nonce Relay, Single-Use Token Exchange & Multi-User Isolation (6 Scenarios)',
       false,
       err?.message || 'OAuth Nonce Relay test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 14: No Synthetic User Leaks & Production Mode Safeguards (Fix #2)
+  // --------------------------------------------------------------------------
+  try {
+    const noSyntheticPassed = await runNoSyntheticProductionTests();
+    recordTest(
+      'No Synthetic User Leaks & Production Startup Safeguards (2 Scenarios)',
+      noSyntheticPassed,
+      'Full repository AST/source scan verified zero usr_synthetic_ strings in production code, and startup abortion verified.',
+      'Synthetic Persona Isolation: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'No Synthetic User Leaks & Production Startup Safeguards (2 Scenarios)',
+      false,
+      err?.message || 'No Synthetic Production test suite failed'
     );
   }
 

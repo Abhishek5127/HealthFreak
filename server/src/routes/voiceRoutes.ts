@@ -379,11 +379,11 @@ const greetingAudioCache = new Map<string, string>();
 
 voiceRouter.post('/greeting', async (req: Request, res: Response) => {
   try {
-    const { userId = 'usr_synthetic_alex', userName: incomingUserName } = req.body;
+    const { userId, userName: incomingUserName } = req.body;
     let pool = SupabaseDb.getPool();
     let userTz = 'Asia/Kolkata';
     let dbName = '';
-    if (pool && userId && userId !== 'usr_synthetic_alex') {
+    if (pool && userId) {
       try {
         const pRes = await pool.query('SELECT name, timezone FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
         if (pRes.rows[0]) {
@@ -393,7 +393,7 @@ voiceRouter.post('/greeting', async (req: Request, res: Response) => {
       } catch {}
     }
 
-    const user = db.getUser(userId) || (userId === 'usr_synthetic_alex' ? db.getUser('usr_synthetic_alex') : null);
+    const user = userId ? db.getUser(userId) : null;
     const resolvedName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
     const firstName = resolvedName && resolvedName !== 'Friend' ? resolvedName : '';
 
@@ -459,7 +459,7 @@ voiceRouter.post('/tts', async (req: Request, res: Response) => {
 // 13. Health Coach Streaming Turn (SSE: Sarvam AI 105B + Bulbul Neural Voice)
 voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   const startTime = Date.now();
-  const { message, userId = 'usr_synthetic_alex', userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history } = req.body;
+  const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history } = req.body;
 
   if (!message || typeof message !== 'string') {
     res.status(400).json({ error: 'message is required' });
@@ -492,13 +492,13 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
 
   let dbName = '';
   const pool = SupabaseDb.getPool();
-  if (pool && userId && userId !== 'usr_synthetic_alex') {
+  if (pool && userId) {
     try {
       const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
       if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
     } catch {}
   }
-  const user = db.getUser(userId) || (userId === 'usr_synthetic_alex' ? db.getUser('usr_synthetic_alex') : null);
+  const user = userId ? db.getUser(userId) : null;
   const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
   const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
   const lowerMsg = message.toLowerCase();
@@ -700,7 +700,7 @@ Core Coaching Instructions:
 voiceRouter.post('/chat', async (req: Request, res: Response) => {
   try {
     res.setHeader('X-Prompt-Version', PROMPT_VERSION);
-    const { message, userId = 'usr_synthetic_alex', userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history } = req.body;
+    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history } = req.body;
     if (!message || typeof message !== 'string') {
       res.status(400).json({ error: 'message is required' });
       return;
@@ -708,13 +708,13 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
 
     let dbName = '';
     const pool = SupabaseDb.getPool();
-    if (pool && userId && userId !== 'usr_synthetic_alex') {
+    if (pool && userId) {
       try {
         const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
         if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
       } catch {}
     }
-    const user = db.getUser(userId) || (userId === 'usr_synthetic_alex' ? db.getUser('usr_synthetic_alex') : null);
+    const user = userId ? db.getUser(userId) : null;
     const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
     const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
     const lower = message.toLowerCase();
@@ -999,13 +999,13 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
 
     let dbName = '';
     const pool = SupabaseDb.getPool();
-    if (pool && userId && userId !== 'usr_synthetic_alex') {
+    if (pool && userId) {
       try {
         const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
         if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
       } catch {}
     }
-    const user = db.getUser(userId) || (userId === 'usr_synthetic_alex' ? db.getUser('usr_synthetic_alex') : null);
+    const user = userId ? db.getUser(userId) : null;
     const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
     const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
 
