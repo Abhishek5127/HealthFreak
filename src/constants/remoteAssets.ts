@@ -29,5 +29,12 @@ export const RemoteAssets = {
   logo: {
     mascotGif: `${SUPABASE_STORAGE_BASE}/logo/healthfreak-logo.gif`,
   },
+  userMood: {
+    energized: `${SUPABASE_STORAGE_BASE}/user-mood/electrified-goat-power-pose.png`,
+    lowEnergy: `${SUPABASE_STORAGE_BASE}/user-mood/exhausted-sloth-on-yellow-beanbag.png`,
+    balanced: `${SUPABASE_STORAGE_BASE}/user-mood/laughing-horse-balancing-a-barbell.png`,
+    calm: `${SUPABASE_STORAGE_BASE}/user-mood/mystic-black-cat-meditation-pose.png`,
+    tense: `${SUPABASE_STORAGE_BASE}/user-mood/stressed-out-squirrel-sticker.png`,
+  },
 } as const;
 
