@@ -1,6 +1,6 @@
 {
   "name": "healthfreak-voice-server",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Multi-user Voice AI Coach Backend for HealthFreak (LiveKit, Gemini Live, Exotel SIP, BullMQ)",
   "main": "dist/index.js",
   "scripts": {

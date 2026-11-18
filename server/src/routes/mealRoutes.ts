@@ -13,6 +13,28 @@ import { mealAnalysisLimiter } from '../nutrition/mealRateLimiter.js';
 
 export const mealRouter = Router();
 
+// Track legacy base64 JSON uploads during rollout migration window
+let legacyMealJsonUsageCounter = 0;
+
+export function getLegacyMealJsonCount(): number {
+  return legacyMealJsonUsageCounter;
+}
+
+export function resetLegacyMealJsonCountForTesting(): void {
+  legacyMealJsonUsageCounter = 0;
+}
+
+/**
+ * GET /api/meals/legacy-stats
+ * Returns telemetry on legacy JSON base64 upload usage
+ */
+mealRouter.get('/legacy-stats', (_req: Request, res: Response) => {
+  res.json({
+    legacy_uses: legacyMealJsonUsageCounter,
+    allow_legacy: process.env.ALLOW_LEGACY_MEAL_JSON !== 'false',
+  });
+});
+
 mealRouter.use(authenticateSupabaseToken as any);
 
 // Multer memory storage config: max 4MB, 1 file, strict mime allowlist
@@ -92,6 +114,17 @@ mealRouter.post(
         imageBuffer = req.file.buffer;
         mimeType = req.file.mimetype;
       } else if (req.body?.imageBase64) {
+        if (process.env.ALLOW_LEGACY_MEAL_JSON === 'false') {
+          res.status(400).json({
+            success: false,
+            error: 'Legacy JSON base64 meal upload is deprecated and disabled. Please update your app to upload multipart/form-data images.',
+          });
+          return;
+        }
+
+        legacyMealJsonUsageCounter++;
+        console.warn(`[Meal API DEPRECATION] Legacy JSON base64 meal upload received (count: ${legacyMealJsonUsageCounter}). Please migrate to multipart/form-data.`);
+
         const cleanedBase64 = req.body.imageBase64.replace(/^data:image\/\w+;base64,/, '');
         imageBuffer = Buffer.from(cleanedBase64, 'base64');
         if (req.body.mimeType) {

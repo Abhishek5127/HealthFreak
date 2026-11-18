@@ -3,7 +3,7 @@ import cors from 'cors';
 import path from 'path';
 import { config } from './config/index.js';
 import { voiceRouter } from './routes/voiceRoutes.js';
-import { mealRouter } from './routes/mealRoutes.js';
+import { mealRouter, getLegacyMealJsonCount } from './routes/mealRoutes.js';
 import { nutritionRouter } from './routes/nutritionRoutes.js';
 import { healthMemoryRouter } from './routes/healthMemoryRoutes.js';
 import { healthRouter } from './routes/healthRoutes.js';
@@ -51,6 +51,19 @@ if (!secretValidation.valid) {
 const app = express();
 
 app.use(cors());
+
+// Track client app versions from X-App-Version header
+export const clientVersionCounts: Record<string, number> = {};
+
+app.use((req, _res, next) => {
+  const rawVersion = req.headers['x-app-version'];
+  if (rawVersion) {
+    const versionStr = Array.isArray(rawVersion) ? rawVersion[0] : rawVersion;
+    clientVersionCounts[versionStr] = (clientVersionCounts[versionStr] || 0) + 1;
+  }
+  next();
+});
+
 app.use(express.json({
   limit: '25mb',
   verify: (req: any, _res, buf) => {
@@ -74,12 +87,14 @@ app.get('/health', async (req, res) => {
   const responsePayload: Record<string, any> = {
     status: 'healthy',
     service: 'healthfreak-voice-ai-coach',
-    version: '1.0.0',
+    version: '1.1.0',
     prompt_version: PROMPT_VERSION,
     provider: config.voiceProvider,
     syntheticMode: config.privacy.syntheticDataMode,
     voiceAgent: VoiceAgentProcess.getStatus(),
     migrations_ok: migStatus.migrations_ok,
+    client_versions: clientVersionCounts,
+    legacy_meal_json_uses: getLegacyMealJsonCount(),
     timestamp: new Date().toISOString(),
   };
 

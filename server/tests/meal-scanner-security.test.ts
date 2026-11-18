@@ -3,7 +3,7 @@ import express, { Request, Response } from 'express';
 import http from 'http';
 import { isValidImageMagicBytes } from '../src/nutrition/imageValidator.js';
 import { MealAnalysisLimiter, mealAnalysisLimiter } from '../src/nutrition/mealRateLimiter.js';
-import { mealRouter } from '../src/routes/mealRoutes.js';
+import { mealRouter, getLegacyMealJsonCount, resetLegacyMealJsonCountForTesting } from '../src/routes/mealRoutes.js';
 
 /**
  * MEAL SCANNER SECURITY TEST SUITE (Fix #3, #14, #15)
@@ -210,6 +210,67 @@ export async function runMealScannerSecurityTests(): Promise<boolean> {
         [400, 413].includes(res.status),
         `Status ${res.status} should be 400 (Multer/Validator rejection) or 413 (Payload Too Large)`
       );
+    });
+
+    // 8. Legacy meal json upload increments counter and is reflected on /api/meals/legacy-stats
+    await test('8. HTTP: Legacy base64 upload increments legacyMealJsonUsageCounter and is reported on /api/meals/legacy-stats', async () => {
+      mealAnalysisLimiter.reset();
+      resetLegacyMealJsonCountForTesting();
+      delete process.env.ALLOW_LEGACY_MEAL_JSON;
+      process.env.NODE_ENV = 'test';
+
+      const initialCount = getLegacyMealJsonCount();
+      assert.strictEqual(initialCount, 0);
+
+      // Send a base64 request with bad magic bytes to trigger count increment before validator
+      const res = await fetch(`${baseUrl}/api/meals/analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': 'usr_test_client_legacy_001',
+        },
+        body: JSON.stringify({
+          imageBase64: Buffer.from('TEST_BASE64_DATA').toString('base64'),
+          mimeType: 'image/jpeg',
+        }),
+      });
+
+      // The count should have incremented
+      assert.strictEqual(getLegacyMealJsonCount(), 1);
+
+      // Check stats endpoint
+      const statsRes = await fetch(`${baseUrl}/api/meals/legacy-stats`);
+      assert.strictEqual(statsRes.status, 200);
+      const statsData = await statsRes.json();
+      assert.strictEqual(statsData.legacy_uses, 1);
+      assert.strictEqual(statsData.allow_legacy, true);
+    });
+
+    // 9. When ALLOW_LEGACY_MEAL_JSON=false, legacy base64 upload is rejected with 400
+    await test('9. HTTP: When ALLOW_LEGACY_MEAL_JSON=false, legacy base64 upload is rejected with 400', async () => {
+      mealAnalysisLimiter.reset();
+      process.env.ALLOW_LEGACY_MEAL_JSON = 'false';
+      process.env.NODE_ENV = 'test';
+
+      const res = await fetch(`${baseUrl}/api/meals/analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': 'usr_test_client_legacy_002',
+        },
+        body: JSON.stringify({
+          imageBase64: Buffer.from('TEST_BASE64_DATA').toString('base64'),
+          mimeType: 'image/jpeg',
+        }),
+      });
+
+      assert.strictEqual(res.status, 400);
+      const data = await res.json();
+      assert.strictEqual(data.success, false);
+      assert.ok(data.error.includes('Legacy JSON base64 meal upload is deprecated and disabled'));
+
+      // Restore env
+      delete process.env.ALLOW_LEGACY_MEAL_JSON;
     });
 
   } finally {

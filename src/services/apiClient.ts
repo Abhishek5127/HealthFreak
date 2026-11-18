@@ -1,4 +1,7 @@
+import Constants from 'expo-constants';
 import { supabase } from './supabaseClient';
+
+export const APP_VERSION = Constants.expoConfig?.version || '1.1.0';
 
 /**
  * Shared helper to get the current Supabase session access token (JWT).
@@ -23,6 +26,7 @@ export async function getAuthHeaders(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
+    'X-App-Version': APP_VERSION,
     ...customHeaders,
   };
   if (token) {
@@ -44,6 +48,9 @@ export async function fetchWithAuth(url: string, init: RequestInit = {}): Promis
     const headers = new Headers(init.headers || {});
     if (!headers.has('Content-Type') && init.body && typeof init.body === 'string') {
       headers.set('Content-Type', 'application/json');
+    }
+    if (!headers.has('X-App-Version')) {
+      headers.set('X-App-Version', APP_VERSION);
     }
     if (authToken) {
       headers.set('Authorization', `Bearer ${authToken}`);
