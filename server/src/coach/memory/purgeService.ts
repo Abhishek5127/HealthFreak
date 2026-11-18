@@ -16,6 +16,7 @@ export interface PurgeResult {
     health_conditions: number;
     profile_facts: number;
     plans_marked_stale: number;
+    commitments?: number;
   };
 }
 
@@ -151,7 +152,7 @@ export class MemoryPurgeService {
         // 5b. Delete structured user_commitments tied to this issue
         try {
           await client.query('SAVEPOINT sp_commitments');
-          await client.query(
+          const commitRes = await client.query(
             `DELETE FROM user_commitments
              WHERE user_id = $1 AND (
                issue_id::text = $2 OR
@@ -159,6 +160,7 @@ export class MemoryPurgeService {
              )`,
             [userId, issueId, searchPattern]
           );
+          result.recordsDeleted.commitments = commitRes.rowCount || 0;
           await client.query('RELEASE SAVEPOINT sp_commitments');
         } catch {
           await client.query('ROLLBACK TO SAVEPOINT sp_commitments').catch(() => {});

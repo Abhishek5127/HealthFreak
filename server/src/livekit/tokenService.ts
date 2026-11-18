@@ -25,14 +25,24 @@ export interface TokenResponse {
   isSynthetic: boolean;
 }
 
+let callInsertFailureCounter = 0;
+
 export class LiveKitTokenService {
+  public static getCallInsertFailureCount(): number {
+    return callInsertFailureCounter;
+  }
+
+  public static resetCallInsertFailureCount(): void {
+    callInsertFailureCounter = 0;
+  }
+
   /**
    * Generates a short-lived LiveKit token with admission control and concurrency checks.
    */
   public static async createCallSessionAndToken(params: TokenRequestParams): Promise<{
     success: boolean;
     data?: TokenResponse;
-    errorCode?: 'USER_NOT_FOUND' | 'CONCURRENCY_LIMIT' | 'DAILY_QUOTA_EXCEEDED' | 'NO_CONSENT';
+    errorCode?: 'USER_NOT_FOUND' | 'CONCURRENCY_LIMIT' | 'DAILY_QUOTA_EXCEEDED' | 'NO_CONSENT' | 'CALL_RECORD_CREATION_FAILED';
     errorMessage?: string;
   }> {
     let user = db.getUser(params.userId);
@@ -163,10 +173,19 @@ export class LiveKitTokenService {
       });
     }
 
-    // Sync to PostgreSQL calls table
+    // Sync to PostgreSQL calls table (ensuring profile exists idempotently)
     const pool = SupabaseDb.getPool();
     if (pool) {
       try {
+        // 1. Ensure profile exists idempotently so calls_user_id_fkey is satisfied
+        await pool.query(
+          `INSERT INTO profiles (id, name, height_cm, created_at, updated_at)
+           VALUES ($1, $2, 170.0, NOW(), NOW())
+           ON CONFLICT (id) DO NOTHING;`,
+          [user.id, user.name || 'HealthFreak Member']
+        );
+
+        // 2. Insert call record
         await pool.query(
           `INSERT INTO calls (id, user_id, channel, purpose, scheduled_call_id, status, started_at)
            VALUES ($1, $2, $3, $4, $5, 'initiating', NOW())
@@ -180,7 +199,15 @@ export class LiveKitTokenService {
           ]
         );
       } catch (err: any) {
-        console.warn('[LiveKitTokenService] Notice writing call row to Postgres:', err.message);
+        callInsertFailureCounter++;
+        console.error(
+          `[LiveKitTokenService] Call insert failure #${callInsertFailureCounter} (callId: ${callId}, code: ${err.code || 'UNKNOWN'}): ${err.message}`
+        );
+        return {
+          success: false,
+          errorCode: 'CALL_RECORD_CREATION_FAILED',
+          errorMessage: 'Failed to record call session in database',
+        };
       }
     }
 

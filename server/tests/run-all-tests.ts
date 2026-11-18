@@ -20,6 +20,7 @@ import { runNoSyntheticProductionTests } from './no-synthetic-production.test.js
 import { runSecretValidationTests } from './secret-validation.test.js';
 import { runMealScannerSecurityTests } from './meal-scanner-security.test.js';
 import { runDevConsoleEndpointsTests } from './dev-console-endpoints.test.js';
+import { runMigrationsPreflightTests } from './migrations-preflight.test.js';
 
 interface TestResult {
   name: string;
@@ -637,6 +638,25 @@ async function runTestSuite() {
       'Dev/Console Endpoints Production Lockdown & Gatekeeping (4 Scenarios)',
       false,
       err?.message || 'Dev console endpoints test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 15: Migration Pre-Flight & Call FK Integrity (Fix #8)
+  // --------------------------------------------------------------------------
+  try {
+    const migrationsPassed = await runMigrationsPreflightTests();
+    recordTest(
+      'Migrations 001-008 Pre-Flight, Rollbacks & Call FK Integrity (7 Scenarios)',
+      migrationsPassed,
+      'Runs migrations 001-008, tests rollbacks, validates idempotent profiles upsert and purge of user_commitments.',
+      'Database Schema & FK Integrity: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Migrations 001-008 Pre-Flight, Rollbacks & Call FK Integrity (7 Scenarios)',
+      false,
+      err?.message || 'Migrations pre-flight test suite failed'
     );
   }
 

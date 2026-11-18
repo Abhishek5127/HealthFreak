@@ -68,7 +68,7 @@ voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Reque
           if (checkRes.rows[0]) {
             callUserId = checkRes.rows[0].user_id;
           }
-        } catch {}
+        } catch { }
       }
       if (!callUserId && SupabaseDb.isConfigured()) {
         try {
@@ -80,7 +80,7 @@ voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Reque
           if (data?.user_id) {
             callUserId = data.user_id;
           }
-        } catch {}
+        } catch { }
       }
       if (!callUserId) {
         const memSession = db.getCallSession(scheduledCallId);
@@ -104,7 +104,12 @@ voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Reque
     });
 
     if (!result.success) {
-      const statusCode = result.errorCode === 'CONCURRENCY_LIMIT' || result.errorCode === 'DAILY_QUOTA_EXCEEDED' ? 429 : 400;
+      let statusCode = 400;
+      if (result.errorCode === 'CONCURRENCY_LIMIT' || result.errorCode === 'DAILY_QUOTA_EXCEEDED') {
+        statusCode = 429;
+      } else if (result.errorCode === 'CALL_RECORD_CREATION_FAILED') {
+        statusCode = 500;
+      }
       res.status(statusCode).json({ error: result.errorMessage, code: result.errorCode });
       return;
     }
@@ -406,7 +411,7 @@ voiceRouter.post('/greeting', async (req: Request, res: Response) => {
           if (pRes.rows[0].timezone) userTz = pRes.rows[0].timezone;
           if (pRes.rows[0].name) dbName = pRes.rows[0].name.split(' ')[0];
         }
-      } catch {}
+      } catch { }
     }
 
     const user = userId ? db.getUser(userId) : null;
@@ -512,7 +517,7 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     try {
       const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
       if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
-    } catch {}
+    } catch { }
   }
   const user = userId ? db.getUser(userId) : null;
   const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
@@ -547,7 +552,7 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
         if (audio) {
           sendEvent('audio_chunk', { sequence: 0, text: safetyReply, audioBase64: audio, sampleRate: 22050, mimeType: 'audio/wav' });
         }
-      } catch {}
+      } catch { }
     }
     sendEvent('audio_complete', { totalChunks: 1 });
     sendEvent('response_complete', { durationMs: Date.now() - startTime });
@@ -586,11 +591,11 @@ Core Coaching Instructions:
 
   const cleanHistory = history && Array.isArray(history) && history.length > 0
     ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
-        .map((h: any) => ({
-          role: h.role === 'coach' ? 'assistant' : h.role,
-          content: (h.content || h.text || '').trim(),
-        }))
-        .filter((h: any) => h.content.length > 0)
+      .map((h: any) => ({
+        role: h.role === 'coach' ? 'assistant' : h.role,
+        content: (h.content || h.text || '').trim(),
+      }))
+      .filter((h: any) => h.content.length > 0)
     : [];
 
   let totalAudioChunks = 0;
@@ -728,7 +733,7 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
       try {
         const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
         if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
-      } catch {}
+      } catch { }
     }
     const user = userId ? db.getUser(userId) : null;
     const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
@@ -759,7 +764,7 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
           if (data?.user?.id) {
             activeUserId = data.user.id;
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -820,11 +825,11 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
 
     const cleanHistory = history && Array.isArray(history) && history.length > 0
       ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
-          .map((h: any) => ({
-            role: h.role === 'coach' ? 'assistant' : h.role,
-            content: (h.content || h.text || '').trim(),
-          }))
-          .filter((h: any) => h.content.length > 0)
+        .map((h: any) => ({
+          role: h.role === 'coach' ? 'assistant' : h.role,
+          content: (h.content || h.text || '').trim(),
+        }))
+        .filter((h: any) => h.content.length > 0)
       : [];
 
     // PRIMARY: Generate conversational reply and neural voice directly via Sarvam AI
@@ -1019,7 +1024,7 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
       try {
         const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
         if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
-      } catch {}
+      } catch { }
     }
     const user = userId ? db.getUser(userId) : null;
     const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
@@ -1111,11 +1116,11 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
 
     const cleanHistory = history && Array.isArray(history) && history.length > 0
       ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
-          .map((h: any) => ({
-            role: h.role === 'coach' ? 'assistant' : h.role,
-            content: (h.content || h.text || '').trim(),
-          }))
-          .filter((h: any) => h.content.length > 0)
+        .map((h: any) => ({
+          role: h.role === 'coach' ? 'assistant' : h.role,
+          content: (h.content || h.text || '').trim(),
+        }))
+        .filter((h: any) => h.content.length > 0)
       : [];
 
     // 6. Primary LLM Generation: Sarvam 105B Conversations
