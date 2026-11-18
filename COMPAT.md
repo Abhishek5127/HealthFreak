@@ -82,15 +82,17 @@ This document tracks breaking changes, deprecated/removed endpoints, database sc
 
 ## 5. Database Schema & Profile Defaults
 
-### 5.1 Profile Data Integrity (Migrations 001-008)
-- **Constraint Relaxations (Migration 005)**:
-  - `profiles.name`: `NOT NULL` constraint dropped. Missing names remain `NULL` (never fabricated as "HealthFreak Member").
-  - `profiles.height_cm`: Default `170.0` dropped. Missing height remains `NULL`.
-- **Context Pack Rules**:
-  - Missing height, weight, or gender renders as `"unknown"`.
-  - Daily calorie targets and BMR are never calculated from fabricated defaults; requires verified biometric data.
-- **RLS Clean-up (Migration 007)**:
-  - Removes 16 legacy RLS policies referencing synthetic user fixtures (`usr_synthetic_alex`).
+### 5.1 Migration Files & Exact Filenames
+- `server/src/db/migrations/005_call_transcripts_and_extraction.sql` (Purely additive: creates `call_transcript_turns`, `call_extraction_jobs`, adds `calls.summary`, `calls.key_takeaways`)
+- `server/src/db/migrations/006_issue_history_and_memory_hygiene.sql` (Purely additive: creates `issue_history`, adds `scheduled_followups.issue_id`, `health_conditions.source_issue_id`, `exercise_plans.constraint_issue_ids`, `exercise_plans.is_stale`)
+- `server/src/db/migrations/007_remove_synthetic_alex_rls_backdoor.sql` (Policy cleanup: drops all RLS policies referencing `usr_synthetic_alex` and restores strict owner isolation)
+- `server/src/db/migrations/008_structured_user_commitments.sql` (Purely additive: creates `user_commitments` table and idempotent backfill)
+- `server/src/db/migrations/009_relax_profile_constraints.sql` (Constraint relaxation: drops `NOT NULL` on `profiles.name` and drops hardcoded `DEFAULT 170.0` on `profiles.height_cm`)
+
+### 5.2 Rollout Execution Order (Strict Requirement)
+1. **First**: Apply Database Migrations (005 through 009) to ensure schema and constraints support null values and new tables.
+2. **Second**: Deploy Backend Service (reads/writes with null safety, validates `/health` `migrations_ok`).
+3. **Third**: Release Mobile App Build (renders empty states and null-safe profiles).
 
 ---
 
@@ -103,7 +105,7 @@ This document tracks breaking changes, deprecated/removed endpoints, database sc
 
 ---
 
-## 7. Deploy Readiness Checklist
+## 7. Deploy Readiness Checklist & Migration Commands
 
 Before deploying backend updates to production:
 1. Run environment validation:
@@ -117,4 +119,60 @@ Before deploying backend updates to production:
    - `DATABASE_URL`: Valid PostgreSQL direct connection.
    - `GEMINI_API_KEY`: Configured.
    - `COACH_LIVEKIT_ENABLED`: `false` (unless deploying WebRTC stack).
-3. Database Migrations (Pre-flighted): Apply migrations 005-008 using transactional single-file mode (`psql -v ON_ERROR_STOP=1 -1 -f <file>`).
+
+### 7.1 Transactional Apply Commands
+Apply sequentially via direct session port 5432 (stops at first error, one transaction per file):
+```bash
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/005_call_transcripts_and_extraction.sql
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/006_issue_history_and_memory_hygiene.sql
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/007_remove_synthetic_alex_rls_backdoor.sql
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/008_structured_user_commitments.sql
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/009_relax_profile_constraints.sql
+```
+
+### 7.2 Rollback Commands
+```bash
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/rollbacks/009_rollback_relax_profile_constraints.sql
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/rollbacks/008_rollback_structured_user_commitments.sql
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/rollbacks/007_rollback_remove_synthetic_alex_rls_backdoor.sql
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/rollbacks/006_rollback_issue_history.sql
+psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f server/src/db/migrations/rollbacks/005_rollback_call_transcripts.sql
+```
+
+### 7.3 Post-Apply Facts-Based Verification Queries
+Run directly on PostgreSQL:
+```sql
+-- 1. Verify 4 new tables exist (Expected count: 4)
+SELECT count(*) AS new_tables_count
+FROM information_schema.tables
+WHERE table_schema = 'public'
+  AND table_name IN ('call_transcript_turns', 'call_extraction_jobs', 'issue_history', 'user_commitments');
+
+-- 2. Verify all new columns exist on existing tables (Expected rows: 6)
+SELECT table_name, column_name
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND (table_name, column_name) IN (
+    ('calls', 'summary'),
+    ('calls', 'key_takeaways'),
+    ('scheduled_followups', 'issue_id'),
+    ('health_conditions', 'source_issue_id'),
+    ('exercise_plans', 'constraint_issue_ids'),
+    ('exercise_plans', 'is_stale')
+  );
+
+-- 3. Verify zero backdoor policies mentioning usr_synthetic_alex (Expected count: 0)
+SELECT count(*) AS backdoor_policy_count
+FROM pg_policies
+WHERE qual LIKE '%usr_synthetic_alex%' OR with_check LIKE '%usr_synthetic_alex%';
+
+-- 4. Verify profiles column constraint relaxation (Expected: name is_nullable='YES', height_cm default IS NULL)
+SELECT column_name, is_nullable, column_default
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name = 'profiles'
+  AND column_name IN ('name', 'height_cm');
+
+-- 5. Verify backend health endpoint reports migrations_ok: true
+-- curl -s https://<backend-domain>/health | grep '"migrations_ok":true'
+```
