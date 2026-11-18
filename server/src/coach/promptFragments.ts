@@ -280,12 +280,12 @@ export class PromptFragmentsBuilder {
     const lines: string[] = ['[USER CONTEXT FACTS]'];
 
     // Identity
-    const gender = profile.gender || 'male';
-    const age = profile.age || 28;
+    const gender = profile.gender || 'unknown';
+    const age = profile.age !== undefined ? profile.age : 'unknown';
     const height = profile.height_cm ? `${profile.height_cm} cm` : 'unknown';
     const weight = profile.weight_kg ? `${profile.weight_kg} kg` : 'unknown';
     const trend = profile.weight_trend_4w || 'unknown';
-    lines.push(`- Identity: ${profile.first_name || 'Friend'}, ${gender}, age: ${age}, height: ${height}, weight: ${weight} (4w trend: ${trend})`);
+    lines.push(`- Identity: ${profile.first_name || 'Friend'}, gender: ${gender}, age: ${age}, height: ${height}, weight: ${weight} (4w trend: ${trend})`);
 
     // Goal & Goal Lens
     const goalKey = (profile.primary_goal || 'none') as GoalType;
@@ -301,16 +301,18 @@ export class PromptFragmentsBuilder {
     const conditions = [...(profile.conditions || []), ...(profile.medications || [])];
     lines.push(`- Hard Constraints: Diet: ${profile.diet_type || 'unspecified'}. Allergies: ${allergies.join(', ') || 'None'}. Conditions/Meds: ${conditions.join(', ') || 'None reported'}. Pregnant/Nursing: ${profile.pregnancy_or_breastfeeding ? 'YES (STRICT NO DEFICIT)' : 'No'}`);
 
-    // Computed Targets
-    if (profile.weight_kg && profile.height_cm) {
+    // Computed Targets (Strictly require verified weight, height, gender, and age - NEVER compute from defaults)
+    if (profile.weight_kg && profile.height_cm && profile.gender && profile.age) {
       const targets = this.computeNutritionalTargets(
-        gender,
-        age,
+        profile.gender,
+        profile.age,
         profile.height_cm,
         profile.weight_kg,
         profile.primary_goal
       );
       lines.push(`- Targets (Code-Computed): Calories: ~${targets.calorieTarget} kcal/day, Protein: ~${targets.proteinTarget}g/day`);
+    } else {
+      lines.push(`- Targets: Calorie/macro targets unknown (requires verified height, weight, gender, and age)`);
     }
 
     // Behavior Signals (7-Day & Today)

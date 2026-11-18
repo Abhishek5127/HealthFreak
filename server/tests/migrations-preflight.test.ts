@@ -154,17 +154,21 @@ export async function runMigrationsPreflightTests(): Promise<boolean> {
     assert.strictEqual(failedWithFk, true, 'Must fail with foreign key violation on calls_user_id_fkey');
   });
 
-  // 5. Idempotent profile upsert satisfies FK constraint
-  await test('5. Idempotent profile upsert guarantees calls insert succeeds', async () => {
+  // 5. Idempotent profile upsert without fabricated body data satisfies FK constraint
+  await test('5. Idempotent profile upsert without fabricated body data guarantees calls insert succeeds', async () => {
     const verifiedUserId = 'usr_verified_client_100';
 
-    // Idempotent upsert
+    // Idempotent upsert - ONLY id and NULL height (never invent body data)
     await db.query(
-      `INSERT INTO profiles (id, name, height_cm, created_at, updated_at)
-       VALUES ($1, $2, 170.0, NOW(), NOW())
+      `INSERT INTO profiles (id, height_cm)
+       VALUES ($1, NULL)
        ON CONFLICT (id) DO NOTHING;`,
-      [verifiedUserId, 'HealthFreak Member']
+      [verifiedUserId]
     );
+
+    const profileCheck = await db.query(`SELECT id, name, height_cm FROM profiles WHERE id = $1`, [verifiedUserId]);
+    assert.strictEqual(profileCheck.rows.length, 1);
+    assert.strictEqual((profileCheck.rows[0] as any).height_cm, null, 'Height must be NULL, never fabricated');
 
     // Call insert now succeeds
     await db.query(
@@ -177,6 +181,44 @@ export async function runMigrationsPreflightTests(): Promise<boolean> {
     const callCheck = await db.query(`SELECT id, user_id, status FROM calls WHERE id = $1`, ['call_test_success_100']);
     assert.strictEqual(callCheck.rows.length, 1);
     assert.strictEqual((callCheck.rows[0] as any).user_id, verifiedUserId);
+  });
+
+  // 8. Context pack renders 'unknown' for missing profile data and never computes targets from defaults
+  await test('8. Context pack renders unknown for missing profile data and skips target calculation', async () => {
+    const { PromptFragmentsBuilder } = await import('../src/coach/promptFragments.js');
+    const emptyProfilePack: any = {
+      profile: {
+        first_name: 'Alex',
+        gender: undefined,
+        age: undefined,
+        height_cm: undefined,
+        weight_kg: undefined,
+        primary_goal: 'general_health',
+      },
+      metrics: {
+        today: { steps: 0, step_goal: 10000, calories_in: 0, calorie_target: 2000, protein_g: 0, protein_target: 100 },
+        seven_day_summary: { avg_steps: 0, steps_goal_hit_count: 0, avg_calories: 0, avg_protein_g: 0, days_with_meals_logged: 0 },
+        meals_today: [],
+        today_mood: 'neutral',
+      },
+      open_issues: [],
+      commitments: [],
+    };
+
+    const prompt = PromptFragmentsBuilder.buildSharedPrompt(emptyProfilePack, {
+      channel: 'voice',
+      lang: 'en',
+    });
+
+    assert.strictEqual(prompt.includes('height: unknown'), true, 'Context pack must show height: unknown');
+    assert.strictEqual(prompt.includes('gender: unknown'), true, 'Context pack must show gender: unknown');
+    assert.strictEqual(prompt.includes('age: unknown'), true, 'Context pack must show age: unknown');
+    assert.strictEqual(prompt.includes('weight: unknown'), true, 'Context pack must show weight: unknown');
+    assert.strictEqual(
+      prompt.includes('Targets: Calorie/macro targets unknown'),
+      true,
+      'Must not compute calories from default values'
+    );
   });
 
   // 6. User commitments table has UNIQUE source_note_id and lifecycle columns

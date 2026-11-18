@@ -7,6 +7,10 @@
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS summary TEXT;
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS key_takeaways TEXT[];
 
+-- 0b. RELAX PROFILES CONSTRAINTS (Never invent body data or placeholder names)
+ALTER TABLE profiles ALTER COLUMN name DROP NOT NULL;
+ALTER TABLE profiles ALTER COLUMN height_cm DROP DEFAULT;
+
 -- 1. CALL TRANSCRIPT TURNS (per-turn streaming persistence)
 CREATE TABLE IF NOT EXISTS call_transcript_turns (
   call_id TEXT NOT NULL,

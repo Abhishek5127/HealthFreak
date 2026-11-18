@@ -176,15 +176,17 @@ export class LiveKitTokenService {
     }
 
     // Sync to PostgreSQL calls table (ensuring profile exists idempotently)
-    const pool = SupabaseDb.getPool();
+    // NEVER write synthetic test fixtures to production database
+    const isSynthetic = user.id.startsWith('usr_syn') || config.privacy.syntheticDataMode || Boolean((user as any).isSynthetic);
+    const pool = isSynthetic ? null : SupabaseDb.getPool();
     if (pool) {
       try {
-        // 1. Ensure profile exists idempotently so calls_user_id_fkey is satisfied
+        // 1. Ensure profile exists idempotently so calls_user_id_fkey is satisfied without fabricating body data
         await pool.query(
-          `INSERT INTO profiles (id, name, height_cm, created_at, updated_at)
-           VALUES ($1, $2, 170.0, NOW(), NOW())
+          `INSERT INTO profiles (id, height_cm)
+           VALUES ($1, NULL)
            ON CONFLICT (id) DO NOTHING;`,
-          [user.id, user.name || 'HealthFreak Member']
+          [user.id]
         );
 
         // 2. Insert call record
