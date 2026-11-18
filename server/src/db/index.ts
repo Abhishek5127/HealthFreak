@@ -293,6 +293,10 @@ class InMemoryDatabase {
     }
     return undefined;
   }
+
+  public clearCallSessions(): void {
+    this.callSessions.clear();
+  }
 }
 
 export const db = new InMemoryDatabase();

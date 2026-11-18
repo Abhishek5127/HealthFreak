@@ -71,6 +71,7 @@ export interface ServerConfig {
     phoneCallsEnabled: boolean;
     agentName: string;
     explicitDispatchEnabled: boolean;
+    livekitEnabled: boolean;
     hmacSecret: string;
   };
   supabase: {
@@ -143,6 +144,7 @@ export const config: ServerConfig = {
     phoneCallsEnabled: process.env.COACH_PHONE_CALLS_ENABLED === 'true',
     agentName: process.env.LIVEKIT_AGENT_NAME || 'healthfreak-coach',
     explicitDispatchEnabled: process.env.COACH_EXPLICIT_DISPATCH_ENABLED !== 'false',
+    livekitEnabled: process.env.COACH_LIVEKIT_ENABLED === 'true',
     hmacSecret: getCoachHmacSecret(),
   },
   supabase: {

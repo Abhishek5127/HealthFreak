@@ -109,45 +109,47 @@ export class LiveKitTokenService {
       scheduled_call_id: params.scheduledCallId || null,
     });
 
-    // 5. Generate LiveKit AccessToken
-    const at = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
-      identity: participantIdentity,
-      name: user.name,
-      ttl: `${config.callingLimits.maxDurationSeconds}s`,
-      metadata: JSON.stringify({
-        userId: user.id,
-        callId,
-        callType: params.callType,
-        purpose: params.purpose || 'checkin',
-        scheduledCallId: params.scheduledCallId || null,
-        provider,
-        syntheticMode: config.privacy.syntheticDataMode,
-      }),
-    });
+    // 5. Generate LiveKit AccessToken and Dispatch Agent only when COACH_LIVEKIT_ENABLED is true
+    let jwtToken = '';
+    if (config.coach.livekitEnabled && config.livekit.apiKey && config.livekit.apiSecret) {
+      const at = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
+        identity: participantIdentity,
+        name: user.name,
+        ttl: `${config.callingLimits.maxDurationSeconds}s`,
+        metadata: JSON.stringify({
+          userId: user.id,
+          callId,
+          callType: params.callType,
+          purpose: params.purpose || 'checkin',
+          scheduledCallId: params.scheduledCallId || null,
+          provider,
+          syntheticMode: config.privacy.syntheticDataMode,
+        }),
+      });
 
-    at.addGrant({
-      roomJoin: true,
-      room: roomName,
-      canPublish: true,
-      canSubscribe: true,
-      canPublishData: true,
-    });
+      at.addGrant({
+        roomJoin: true,
+        room: roomName,
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true,
+      });
 
-    const jwtToken = await at.toJwt();
+      jwtToken = await at.toJwt();
 
-    // 5b. Explicit Agent Dispatch with server-minted metadata
-    // Only dispatch if explicitly requested (e.g. for scheduled LiveKit calls) to avoid clogging worker daemon
-    const shouldDispatch = params.dispatchAgent === true;
-    if (shouldDispatch && config.coach.explicitDispatchEnabled && config.livekit.apiKey && config.livekit.apiSecret) {
-      try {
-        const hostUrl = config.livekit.url.replace(/^ws/, 'http');
-        const dispatchClient = new AgentDispatchClient(hostUrl, config.livekit.apiKey, config.livekit.apiSecret);
-        await dispatchClient.createDispatch(roomName, config.coach.agentName, {
-          metadata: dispatchMetadata,
-        });
-        console.log(`[LiveKitTokenService] Explicit agent dispatch created for '${config.coach.agentName}' in room '${roomName}'`);
-      } catch (err: any) {
-        console.warn(`[LiveKitTokenService] Explicit agent dispatch notice (dev/fallback active):`, err.message);
+      // 5b. Explicit Agent Dispatch with server-minted metadata
+      const shouldDispatch = params.dispatchAgent === true;
+      if (shouldDispatch && config.coach.explicitDispatchEnabled) {
+        try {
+          const hostUrl = config.livekit.url.replace(/^ws/, 'http');
+          const dispatchClient = new AgentDispatchClient(hostUrl, config.livekit.apiKey, config.livekit.apiSecret);
+          await dispatchClient.createDispatch(roomName, config.coach.agentName, {
+            metadata: dispatchMetadata,
+          });
+          console.log(`[LiveKitTokenService] Explicit agent dispatch created for '${config.coach.agentName}' in room '${roomName}'`);
+        } catch (err: any) {
+          console.warn(`[LiveKitTokenService] Explicit agent dispatch notice (dev/fallback active):`, err.message);
+        }
       }
     }
 

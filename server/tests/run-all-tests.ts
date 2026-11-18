@@ -21,6 +21,7 @@ import { runSecretValidationTests } from './secret-validation.test.js';
 import { runMealScannerSecurityTests } from './meal-scanner-security.test.js';
 import { runDevConsoleEndpointsTests } from './dev-console-endpoints.test.js';
 import { runMigrationsPreflightTests } from './migrations-preflight.test.js';
+import { runLiveKitToggleTests } from './livekit-toggle.test.js';
 
 interface TestResult {
   name: string;
@@ -657,6 +658,25 @@ async function runTestSuite() {
       'Migrations 001-008 Pre-Flight, Rollbacks & Call FK Integrity (7 Scenarios)',
       false,
       err?.message || 'Migrations pre-flight test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 16: LiveKit Ghost Architecture Toggle (Fix #6)
+  // --------------------------------------------------------------------------
+  try {
+    const livekitPassed = await runLiveKitToggleTests();
+    recordTest(
+      'LiveKit Ghost Architecture Toggle & Token Suppression (3 Scenarios)',
+      livekitPassed,
+      'Verifies COACH_LIVEKIT_ENABLED default false suppresses token generation and agent dispatches.',
+      'LiveKit Ghost Suppression: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'LiveKit Ghost Architecture Toggle & Token Suppression (3 Scenarios)',
+      false,
+      err?.message || 'LiveKit toggle test suite failed'
     );
   }
 
