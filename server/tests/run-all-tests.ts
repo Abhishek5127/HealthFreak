@@ -27,6 +27,7 @@ import { runPromptEnginesAuditTests } from './prompt-engines-audit.test.js';
 import { runMockDataMaskingTests } from './mock-data-masking.test.js';
 import { runPollingSchedulerTests } from './polling-scheduler.test.js';
 import { runNullProfileSafetyTests } from './null-profile-safety.test.js';
+import { runCallServiceE2ETests } from './call-service-e2e.test.js';
 
 interface TestResult {
   name: string;
@@ -777,6 +778,25 @@ async function runTestSuite() {
       'Null Profile Safety, Zero Invented Data & Target Suppression (5 Scenarios)',
       false,
       err?.message || 'Null profile safety test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 22: Call Recording & Extraction Lifecycle (Rule H4)
+  // --------------------------------------------------------------------------
+  try {
+    const callServicePassed = await runCallServiceE2ETests();
+    recordTest(
+      'Call Recording, Turn Persistence & Extraction Lifecycle (6 Scenarios)',
+      callServicePassed,
+      'Validates call insert without LiveKit, turn recording, first-call definitions, end paths, and stale reconciler.',
+      'Call Service E2E: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Call Recording, Turn Persistence & Extraction Lifecycle (6 Scenarios)',
+      false,
+      err?.message || 'Call service E2E test suite failed'
     );
   }
 

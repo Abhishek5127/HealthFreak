@@ -20,6 +20,17 @@ export class SupabaseDb {
     return supabaseClient;
   }
 
+  private static testPoolActive = false;
+
+  public static setPoolForTesting(testPool: any): void {
+    pool = testPool;
+    this.testPoolActive = Boolean(testPool);
+  }
+
+  public static isTestPool(): boolean {
+    return this.testPoolActive;
+  }
+
   public static getPool(): Pool | null {
     if (!config.supabase.databaseUrl) {
       return null;

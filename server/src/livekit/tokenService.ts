@@ -2,6 +2,7 @@ import { AccessToken, AgentDispatchClient } from 'livekit-server-sdk';
 import { config } from '../config/index.js';
 import { db, User } from '../db/index.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
+import { CallService } from '../services/callService.js';
 
 export interface TokenRequestParams {
   userId: string;
@@ -175,44 +176,22 @@ export class LiveKitTokenService {
       });
     }
 
-    // Sync to PostgreSQL calls table (ensuring profile exists idempotently)
-    // NEVER write synthetic test fixtures to production database
-    const isSynthetic = user.id.startsWith('usr_syn') || config.privacy.syntheticDataMode || Boolean((user as any).isSynthetic);
-    const pool = isSynthetic ? null : SupabaseDb.getPool();
-    if (pool) {
-      try {
-        // 1. Ensure profile exists idempotently so calls_user_id_fkey is satisfied without fabricating body data
-        await pool.query(
-          `INSERT INTO profiles (id, height_cm)
-           VALUES ($1, NULL)
-           ON CONFLICT (id) DO NOTHING;`,
-          [user.id]
-        );
+    // Record call via shared CallService (Rule H4: decouple call recording from LiveKit)
+    const callRes = await CallService.createOrGetCall({
+      callId,
+      userId: user.id,
+      channel: params.callType === 'pstn_outbound' ? 'phone' : 'app',
+      purpose: params.purpose || 'checkin',
+      scheduledCallId: params.scheduledCallId || null,
+    });
 
-        // 2. Insert call record
-        await pool.query(
-          `INSERT INTO calls (id, user_id, channel, purpose, scheduled_call_id, status, started_at)
-           VALUES ($1, $2, $3, $4, $5, 'initiating', NOW())
-           ON CONFLICT (id) DO UPDATE SET status = 'initiating', updated_at = NOW();`,
-          [
-            callId,
-            user.id,
-            params.callType === 'pstn_outbound' ? 'phone' : 'app',
-            params.purpose || 'checkin',
-            params.scheduledCallId || null,
-          ]
-        );
-      } catch (err: any) {
-        callInsertFailureCounter++;
-        console.error(
-          `[LiveKitTokenService] Call insert failure #${callInsertFailureCounter} (callId: ${callId}, code: ${err.code || 'UNKNOWN'}): ${err.message}`
-        );
-        return {
-          success: false,
-          errorCode: 'CALL_RECORD_CREATION_FAILED',
-          errorMessage: 'Failed to record call session in database',
-        };
-      }
+    if (!callRes.success) {
+      callInsertFailureCounter++;
+      return {
+        success: false,
+        errorCode: 'CALL_RECORD_CREATION_FAILED',
+        errorMessage: 'Failed to record call session in database',
+      };
     }
 
     return {

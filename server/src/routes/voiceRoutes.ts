@@ -19,6 +19,7 @@ import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/a
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { SentenceLimiter } from '../coach/promptFragments.js';
 import { CallLimitEnforcer } from '../coach/callLimitEnforcer.js';
+import { CallService } from '../services/callService.js';
 
 let geminiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI {
@@ -127,6 +128,30 @@ voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Reque
     res.json(result.data);
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Server error creating session' });
+  }
+});
+
+// 1a-1. Coach Configuration (Rule H5: half-duplex and idle prompt settings)
+voiceRouter.get('/config/coach', (_req: Request, res: Response) => {
+  res.json({
+    half_duplex_enabled: process.env.COACH_HALF_DUPLEX !== 'false',
+    idle_prompt_seconds: parseInt(process.env.COACH_IDLE_PROMPT_SECONDS || '20', 10),
+  });
+});
+
+// 1a-2. Conclude Call Session (Rule H4: marks status=completed and triggers extraction)
+voiceRouter.post('/session/end', authenticateSupabaseToken as any, async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const { callId, reason = 'client_ended' } = req.body;
+    if (!callId) {
+      res.status(400).json({ error: 'callId is required' });
+      return;
+    }
+    const result = await CallService.endCall({ callId, userId, reason });
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Error ending call session' });
   }
 });
 
@@ -1040,7 +1065,15 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
     const isCrisis = Boolean(req.body.isCrisis || (req.body.conditions && req.body.conditions.includes('crisis')));
     let callStartedAt: Date = new Date();
     let isAlreadyEnded = false;
-    let completedCallsCount = 0;
+
+    if (callId) {
+      await CallService.createOrGetCall({
+        callId,
+        userId,
+        channel: 'app',
+        purpose: 'audio_turn',
+      });
+    }
 
     const memSession = callId ? db.getCallSession(callId) : undefined;
     if (memSession?.startedAt) {
@@ -1050,27 +1083,19 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
       }
     }
 
-    if (pool && userId) {
+    if (pool && userId && callId) {
       try {
-        if (callId) {
-          const callRow = await pool.query('SELECT started_at, status FROM calls WHERE id = $1 LIMIT 1;', [callId]);
-          if (callRow.rows[0]?.started_at) {
-            callStartedAt = new Date(callRow.rows[0].started_at);
-            if (callRow.rows[0].status === 'completed') {
-              isAlreadyEnded = true;
-            }
+        const callRow = await pool.query('SELECT started_at, status FROM calls WHERE id = $1 LIMIT 1;', [callId]);
+        if (callRow.rows[0]?.started_at) {
+          callStartedAt = new Date(callRow.rows[0].started_at);
+          if (callRow.rows[0].status === 'completed') {
+            isAlreadyEnded = true;
           }
         }
-        const countRes = await pool.query("SELECT COUNT(*)::int AS count FROM calls WHERE user_id = $1 AND status = 'completed';", [userId]);
-        completedCallsCount = countRes.rows[0]?.count || 0;
       } catch {}
-    } else if (userId) {
-      for (const s of (db as any).callSessions.values()) {
-        if (s.userId === userId && s.status === 'completed') {
-          completedCallsCount++;
-        }
-      }
     }
+
+    const completedCallsCount = await CallService.getCompletedCallsCount(userId);
 
     const limitDecision = CallLimitEnforcer.evaluateLimits({
       callStartedAt,
@@ -1091,12 +1116,7 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
     }
 
     if (limitDecision.end && callId) {
-      if (memSession) {
-        db.updateCallSession(callId, { status: 'completed', endedAt: new Date().toISOString() });
-      }
-      if (pool) {
-        pool.query("UPDATE calls SET status = 'completed', ended_at = NOW() WHERE id = $1;", [callId]).catch(() => {});
-      }
+      await CallService.endCall({ callId, userId, reason: 'hard_limit' });
     }
 
     const audioBuffer = Buffer.from(audioBase64, 'base64');
@@ -1110,6 +1130,15 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
 
     userTranscript = (userTranscript || '').trim();
     console.log(`[VoiceRoutes/AudioTurn] Transcribed text in ${Date.now() - turnStart}ms: "${userTranscript}"`);
+
+    if (callId && userTranscript) {
+      await CallService.recordTurn({
+        callId,
+        userId,
+        role: 'user',
+        text: userTranscript,
+      });
+    }
 
     // 2. Silence or Empty Transcript Check
     if (!userTranscript) {
@@ -1271,6 +1300,15 @@ Rules:
         coachReply: '',
       });
       return;
+    }
+
+    if (callId && coachReply) {
+      await CallService.recordTurn({
+        callId,
+        userId,
+        role: 'agent',
+        text: coachReply,
+      });
     }
 
     // 9. Neural Speech Synthesis via Sarvam Bulbul (Shubh)

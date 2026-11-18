@@ -99,6 +99,7 @@ export class VoiceClientService {
   private halfDuplexEnabled: boolean = true;
   private idleSilenceTimer: any = null;
   private consecutiveIdleSilences: number = 0;
+  private idleSilenceDurationMs: number = 20000;
 
   public setHalfDuplexEnabled(enabled: boolean): void {
     this.halfDuplexEnabled = enabled;
@@ -140,7 +141,7 @@ export class VoiceClientService {
           this.endSession();
         });
       }
-    }, 20000);
+    }, this.idleSilenceDurationMs);
   }
 
   private clearIdleSilenceTimer(): void {
@@ -1363,6 +1364,25 @@ export class VoiceClientService {
       (backendUrl.includes('localhost') || backendUrl.includes('127.0.0.1'));
 
     if (!isLocalhostOnNative) {
+      // Query server coach configuration (half-duplex, idle silence prompt timing) with short timeout
+      try {
+        const configController = new AbortController();
+        const configTimeout = setTimeout(() => configController.abort(), 2000);
+        const configRes = await fetch(`${backendUrl}/api/config/coach`, {
+          signal: configController.signal,
+        });
+        clearTimeout(configTimeout);
+        if (configRes.ok) {
+          const cfg = await configRes.json();
+          if (typeof cfg.half_duplex_enabled === 'boolean') {
+            this.halfDuplexEnabled = cfg.half_duplex_enabled;
+          }
+          if (typeof cfg.idle_prompt_seconds === 'number' && cfg.idle_prompt_seconds > 0) {
+            this.idleSilenceDurationMs = cfg.idle_prompt_seconds * 1000;
+          }
+        }
+      } catch {}
+
       try {
         const res = await fetchWithAuth(`${backendUrl}/api/voice/session`, {
           method: 'POST',
@@ -1514,6 +1534,19 @@ export class VoiceClientService {
     try {
       Speech.stop().catch(() => {});
     } catch {}
+
+    // Conclude call session on backend (Rule H4: marks status=completed and enqueues extraction)
+    if (this.callId) {
+      const cId = this.callId;
+      try {
+        const backendUrl = getBackendBaseUrl();
+        fetchWithAuth(`${backendUrl}/api/voice/session/end`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ callId: cId, reason: 'client_ended' }),
+        }).catch(() => {});
+      } catch {}
+    }
 
     // Stop console transcript polling and host agent process (Development only)
     if (__DEV__) {
