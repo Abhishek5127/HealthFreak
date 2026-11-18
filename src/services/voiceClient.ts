@@ -95,6 +95,61 @@ export class VoiceClientService {
   private isPlayingChunkQueue: boolean = false;
   private currentStreamAbortController: AbortController | null = null;
 
+  // Half-Duplex Audio & Idle Silence Monitoring
+  private halfDuplexEnabled: boolean = true;
+  private idleSilenceTimer: any = null;
+  private consecutiveIdleSilences: number = 0;
+
+  public setHalfDuplexEnabled(enabled: boolean): void {
+    this.halfDuplexEnabled = enabled;
+  }
+
+  public isHalfDuplexEnabled(): boolean {
+    return this.halfDuplexEnabled;
+  }
+
+  private resetIdleSilenceTimer(): void {
+    if (this.idleSilenceTimer) {
+      clearTimeout(this.idleSilenceTimer);
+      this.idleSilenceTimer = null;
+    }
+    if (this.isDisconnected() || this.status !== 'listening' || this.isMuted) return;
+
+    this.idleSilenceTimer = setTimeout(async () => {
+      if (this.isDisconnected() || this.status !== 'listening' || this.isMuted) return;
+
+      this.consecutiveIdleSilences++;
+      if (this.consecutiveIdleSilences === 1) {
+        console.log('[VoiceClient] Idle silence detected (~20s). Prompting user once.');
+        const promptText = 'Kya aap sun rahe hain? Main yahan hoon agar aapko koi sawaal poochna ho.';
+        this.status = 'speaking';
+        this.notify();
+        this.speakAloud(promptText, () => {
+          if (!this.isDisconnected()) {
+            this.status = 'listening';
+            this.notify();
+            this.startListening();
+          }
+        });
+      } else if (this.consecutiveIdleSilences >= 2) {
+        console.log('[VoiceClient] Second idle silence detected (~20s). Ending call.');
+        const goodbyeText = 'Lagta hai aap busy hain. Main call end kar raha hoon, take care!';
+        this.status = 'speaking';
+        this.notify();
+        this.speakAloud(goodbyeText, () => {
+          this.endSession();
+        });
+      }
+    }, 20000);
+  }
+
+  private clearIdleSilenceTimer(): void {
+    if (this.idleSilenceTimer) {
+      clearTimeout(this.idleSilenceTimer);
+      this.idleSilenceTimer = null;
+    }
+  }
+
   constructor() {
     this.initAvailableVoices();
   }
@@ -218,7 +273,16 @@ export class VoiceClientService {
       if (this.status === 'speaking' || this.status === 'connecting') {
         this.status = 'listening';
         this.notify();
-        this.startListening();
+        if (this.halfDuplexEnabled) {
+          // Half-duplex: resume microphone ~300ms after audio playback ends
+          setTimeout(() => {
+            if (this.status === 'listening' && !this.isDisconnected()) {
+              this.startListening();
+            }
+          }, 300);
+        } else {
+          this.startListening();
+        }
       }
     }
   }
@@ -797,9 +861,44 @@ export class VoiceClientService {
         this.currentUserName || 'Abhishek',
         ['patellofemoral_knee_pain'],
         this.lastCoachReply,
-        this.currentUserId || ''
+        this.currentUserId || '',
+        this.callId || ''
       );
       console.log(`[VoiceClient] Turn response received from backend in ${Date.now() - turnStartTime}ms`);
+
+      // Server-Enforced Call End (Hard Limit Reached)
+      if (result.end) {
+        console.log('[VoiceClient] Server signaled call end (end: true)');
+        const cleanReply = cleanCoachReplyOnly(result.coachReply);
+        this.lastCoachReply = cleanReply;
+        this.userTranscript = result.userTranscript;
+        this.coachTranscript = cleanReply;
+        this.status = 'speaking';
+        this.isProcessingTurn = false;
+        this.notify();
+
+        if (cleanReply) {
+          if (result.audioUrl || result.audioBase64) {
+            await this.playGeneratedAudio(
+              result.audioBase64,
+              result.audioMime || 'audio/wav',
+              cleanReply,
+              result.audioUrl,
+              false,
+              () => {
+                this.endSession();
+              }
+            );
+          } else {
+            this.speakAloud(cleanReply, () => {
+              this.endSession();
+            });
+          }
+        } else {
+          this.endSession();
+        }
+        return;
+      }
 
       // Anti-Echo Guard: If result is an echo of Coach's previous utterance, suppress it!
       if (
@@ -848,6 +947,7 @@ export class VoiceClientService {
     }
     this.status = 'listening';
     this.notify();
+    this.resetIdleSilenceTimer();
 
     if (this.isMuted) return;
 
@@ -1062,6 +1162,7 @@ export class VoiceClientService {
    * Stops listening to microphone and triggers processing immediately.
    */
   public async stopListening() {
+    this.clearIdleSilenceTimer();
     if (this.silenceTimer) {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = null;
@@ -1230,10 +1331,14 @@ export class VoiceClientService {
   public async startSession(
     userId = '',
     customGreeting?: string,
-    userName = 'Abhishek'
+    userName = 'Abhishek',
+    callId?: string
   ): Promise<void> {
     this.currentUserId = userId;
     this.currentUserName = userName;
+    if (callId) {
+      this.callId = callId;
+    }
     this.status = 'connecting';
     this.errorMessage = null;
     this.durationSeconds = 0;
@@ -1390,6 +1495,8 @@ export class VoiceClientService {
   }
 
   public endSession(): void {
+    this.clearIdleSilenceTimer();
+    this.consecutiveIdleSilences = 0;
     this.status = 'disconnected';
     this.isProcessingTurn = false;
     this.isPlayingChunkQueue = false;

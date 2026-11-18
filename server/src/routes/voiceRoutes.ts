@@ -18,6 +18,7 @@ import { PendingOpsManager } from '../coach/memory/pendingOpsManager.js';
 import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { SentenceLimiter } from '../coach/promptFragments.js';
+import { CallLimitEnforcer } from '../coach/callLimitEnforcer.js';
 
 let geminiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI {
@@ -1035,6 +1036,69 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
       return;
     }
 
+    // Call Limit Enforcement keyed on calls.started_at
+    const isCrisis = Boolean(req.body.isCrisis || (req.body.conditions && req.body.conditions.includes('crisis')));
+    let callStartedAt: Date = new Date();
+    let isAlreadyEnded = false;
+    let completedCallsCount = 0;
+
+    const memSession = callId ? db.getCallSession(callId) : undefined;
+    if (memSession?.startedAt) {
+      callStartedAt = new Date(memSession.startedAt);
+      if (memSession.status === 'completed') {
+        isAlreadyEnded = true;
+      }
+    }
+
+    if (pool && userId) {
+      try {
+        if (callId) {
+          const callRow = await pool.query('SELECT started_at, status FROM calls WHERE id = $1 LIMIT 1;', [callId]);
+          if (callRow.rows[0]?.started_at) {
+            callStartedAt = new Date(callRow.rows[0].started_at);
+            if (callRow.rows[0].status === 'completed') {
+              isAlreadyEnded = true;
+            }
+          }
+        }
+        const countRes = await pool.query("SELECT COUNT(*)::int AS count FROM calls WHERE user_id = $1 AND status = 'completed';", [userId]);
+        completedCallsCount = countRes.rows[0]?.count || 0;
+      } catch {}
+    } else if (userId) {
+      for (const s of (db as any).callSessions.values()) {
+        if (s.userId === userId && s.status === 'completed') {
+          completedCallsCount++;
+        }
+      }
+    }
+
+    const limitDecision = CallLimitEnforcer.evaluateLimits({
+      callStartedAt,
+      completedCallsCount,
+      isCrisis,
+      isAlreadyEnded,
+    });
+
+    if (!limitDecision.allowed) {
+      res.status(410).json({
+        error: limitDecision.errorMessage || 'Call duration limit exceeded. This call session has ended.',
+        wrap_up: true,
+        end: true,
+        userTranscript: '',
+        coachReply: '',
+      });
+      return;
+    }
+
+    if (limitDecision.end && callId) {
+      if (memSession) {
+        db.updateCallSession(callId, { status: 'completed', endedAt: new Date().toISOString() });
+      }
+      if (pool) {
+        pool.query("UPDATE calls SET status = 'completed', ended_at = NOW() WHERE id = $1;", [callId]).catch(() => {});
+      }
+    }
+
     const audioBuffer = Buffer.from(audioBase64, 'base64');
     console.log(`[VoiceRoutes/AudioTurn] Received audio chunk (${audioBuffer.length} bytes, ${mimeType})`);
 
@@ -1054,6 +1118,8 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
         coachReply: '',
         isEcho: false,
         provider: 'sarvam',
+        wrap_up: limitDecision.wrap_up,
+        end: limitDecision.end,
       });
       return;
     }
@@ -1066,6 +1132,8 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
         coachReply: '',
         isEcho: true,
         provider: 'sarvam',
+        wrap_up: limitDecision.wrap_up,
+        end: limitDecision.end,
       });
       return;
     }
@@ -1098,6 +1166,8 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
         audioMime: 'audio/wav',
         provider: 'safety_guard',
         isEcho: false,
+        wrap_up: limitDecision.wrap_up,
+        end: limitDecision.end,
       });
       return;
     }
@@ -1127,11 +1197,16 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
     let coachReply = '';
 
     if (SarvamService.isConfigured()) {
+      const memorySnippetWithLimits = [
+        healthContext.promptSnippet,
+        limitDecision.promptInstruction,
+      ].filter(Boolean).join('\n');
+
       const sarvamResult = await SarvamService.generateChatReply({
         message: userTranscript,
         userName,
         conditions: user?.knownConditions || [],
-        memorySnippet: healthContext.promptSnippet,
+        memorySnippet: memorySnippetWithLimits,
         synthesizeVoice: false,
         sessionId: sessionKey,
         history: cleanHistory,
@@ -1147,6 +1222,7 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
         const ai = getGeminiClient();
         const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}
+${limitDecision.promptInstruction ? `\n[CALL DURATION INSTRUCTION]: ${limitDecision.promptInstruction}` : ''}
 Rules:
 1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
 2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'.
@@ -1222,6 +1298,8 @@ Rules:
       audioMime: 'audio/wav',
       provider: 'sarvam',
       isEcho: false,
+      wrap_up: limitDecision.wrap_up,
+      end: limitDecision.end,
     });
   } catch (err: any) {
     console.error('[VoiceRoutes/AudioTurn Error]:', err?.message || err);

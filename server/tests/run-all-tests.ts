@@ -22,6 +22,7 @@ import { runMealScannerSecurityTests } from './meal-scanner-security.test.js';
 import { runDevConsoleEndpointsTests } from './dev-console-endpoints.test.js';
 import { runMigrationsPreflightTests } from './migrations-preflight.test.js';
 import { runLiveKitToggleTests } from './livekit-toggle.test.js';
+import { runCallLimitsTests } from './call-limits-enforcement.test.js';
 
 interface TestResult {
   name: string;
@@ -677,6 +678,25 @@ async function runTestSuite() {
       'LiveKit Ghost Architecture Toggle & Token Suppression (3 Scenarios)',
       false,
       err?.message || 'LiveKit toggle test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 17: Call Limits & Duration Enforcement (Fix #6 Option B)
+  // --------------------------------------------------------------------------
+  try {
+    const limitsPassed = await runCallLimitsTests();
+    recordTest(
+      'Server-Enforced Call Limits, Soft Wrap, Hard End & Crisis Exemption (6 Scenarios)',
+      limitsPassed,
+      'Validates 360s soft wrap, 480s hard end, 600s/720s first call limits, +300s crisis exemption, and turn rejection.',
+      'Call Limits Enforcement: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Server-Enforced Call Limits, Soft Wrap, Hard End & Crisis Exemption (6 Scenarios)',
+      false,
+      err?.message || 'Call limits test suite failed'
     );
   }
 

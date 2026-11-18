@@ -397,14 +397,27 @@ export function cleanCoachReplyOnly(text: string): string {
   return cleaned;
 }
 
+export interface AudioTurnResponse {
+  userTranscript: string;
+  coachReply: string;
+  audioBase64?: string;
+  audioMime?: string;
+  audioUrl?: string;
+  isEcho?: boolean;
+  wrap_up?: boolean;
+  end?: boolean;
+}
+
 export async function transcribeAndReplyAudio(
   base64Audio: string,
   mimeType = 'audio/webm',
   userName = 'Friend',
   conditions: string[] = [],
   lastCoachReply = '',
-  userId = ''
-): Promise<{ userTranscript: string; coachReply: string; audioBase64?: string; audioMime?: string; audioUrl?: string; isEcho?: boolean }> {
+  userId = '',
+  callId = '',
+  isCrisis = false
+): Promise<AudioTurnResponse> {
   const backendUrl = getBackendBaseUrl();
 
   try {
@@ -420,6 +433,8 @@ export async function transcribeAndReplyAudio(
         mimeType,
         userName,
         lastCoachReply,
+        callId,
+        isCrisis,
       }),
       signal: controller.signal,
     });
@@ -434,6 +449,17 @@ export async function transcribeAndReplyAudio(
         audioMime: data.audioMime,
         audioUrl: data.audioUrl,
         isEcho: data.isEcho || false,
+        wrap_up: Boolean(data.wrap_up),
+        end: Boolean(data.end),
+      };
+    } else if (res.status === 410) {
+      const data = await res.json().catch(() => ({}));
+      return {
+        userTranscript: '',
+        coachReply: data.coachReply || '',
+        isEcho: false,
+        wrap_up: true,
+        end: true,
       };
     }
   } catch (err: any) {
@@ -444,5 +470,7 @@ export async function transcribeAndReplyAudio(
     userTranscript: '',
     coachReply: '',
     isEcho: false,
+    wrap_up: false,
+    end: false,
   };
 }
