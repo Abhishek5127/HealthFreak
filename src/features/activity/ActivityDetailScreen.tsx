@@ -53,7 +53,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [isCompleted, setIsCompleted] = useState<boolean>(false);
 
-  const steps = featuredWorkout.steps;
+  const steps = featuredWorkout?.steps || [];
   const currentStep = steps[currentStepIndex] || steps[0];
 
   useEffect(() => {
@@ -90,7 +90,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
       setIsCompleted(true);
       const workoutIdToComplete =
         activityId ||
-        featuredWorkout.id ||
+        featuredWorkout?.id ||
         activities.find((a) => a.category === 'movement')?.id ||
         'act_3';
       toggleActivityCompletion(workoutIdToComplete);
@@ -221,6 +221,30 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
             size="md"
             onPress={handleNextStep}
             style={styles.nextStepBtn}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  if (!featuredWorkout) {
+    return (
+      <View style={[styles.root, { paddingTop: Math.max(insets.top, 14), paddingBottom: insets.bottom }]}>
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingBottom: 16 }}>
+          <Pressable style={styles.closeCircleBtn} onPress={handleDismiss}>
+            <X size={18} color={Colors.textPrimary} />
+          </Pressable>
+        </View>
+        <View style={[styles.bottomMetaContainer, { justifyContent: 'center', alignItems: 'center', flex: 1, paddingHorizontal: 24 }]}>
+          <Text style={[styles.activityTitle, { textAlign: 'center' }]}>No plan yet</Text>
+          <Text style={[styles.metaText, { textAlign: 'center', marginTop: 8, marginBottom: 24 }]}>
+            You haven&apos;t generated a workout plan yet. Ask Coach Mack to create a customized routine.
+          </Text>
+          <PrimaryButton
+            title="Create Plan with Coach Mack"
+            variant="coral"
+            size="md"
+            onPress={handleDismiss}
           />
         </View>
       </View>

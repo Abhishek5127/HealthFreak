@@ -803,7 +803,33 @@ export const DashboardScreen: React.FC = () => {
             />
           </View>
         </View>
-      ) : null}
+      ) : (
+        <View style={styles.focusWorkoutCard}>
+          <View style={styles.focusWorkoutTop}>
+            <View style={styles.focusIconBadge}>
+              <Dumbbell size={22} color={Colors.coralCTA} />
+            </View>
+            <View style={styles.focusInfoCol}>
+              <Text style={styles.focusTitleText}>No plan yet</Text>
+              <Text style={styles.focusMetaText}>
+                Ask Coach Mack to create a tailored workout and nutrition plan.
+              </Text>
+            </View>
+          </View>
+          <View style={styles.focusActionsRow}>
+            <GlassButton
+              title="Generate with Coach Mack"
+              titleColor="#FFFFFF"
+              icon={<Zap size={14} color="#FFFFFF" />}
+              size="sm"
+              height={38}
+              borderRadius={12}
+              style={{ flex: 1 }}
+              onPress={() => setActiveTab('coach')}
+            />
+          </View>
+        </View>
+      )}
       <WaterTargetModal
         visible={showWaterTargetModal}
         currentTargetMl={effectiveTargetMl}

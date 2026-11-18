@@ -24,6 +24,7 @@ import { runMigrationsPreflightTests } from './migrations-preflight.test.js';
 import { runLiveKitToggleTests } from './livekit-toggle.test.js';
 import { runCallLimitsTests } from './call-limits-enforcement.test.js';
 import { runPromptEnginesAuditTests } from './prompt-engines-audit.test.js';
+import { runMockDataMaskingTests } from './mock-data-masking.test.js';
 
 interface TestResult {
   name: string;
@@ -717,6 +718,25 @@ async function runTestSuite() {
       'Prompt Engines Architecture Audit & Client AI Eradication (2 Scenarios)',
       false,
       err?.message || 'Prompt engines audit test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 19: Mock Data Masking & Explicit State Sanitization (Fix #13)
+  // --------------------------------------------------------------------------
+  try {
+    const mockMaskingPassed = await runMockDataMaskingTests();
+    recordTest(
+      'Mock Data Masking, Empty State & Active Plan Integration (4 Scenarios)',
+      mockMaskingPassed,
+      'Verifies initial empty/null state with loading status, error on network failure without mocks, and /api/plans/active mapping.',
+      'Mock Data Masking: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Mock Data Masking, Empty State & Active Plan Integration (4 Scenarios)',
+      false,
+      err?.message || 'Mock data masking test suite failed'
     );
   }
 

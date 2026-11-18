@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
+import React, { createContext, useContext, useState, useMemo, useEffect, useCallback } from 'react';
 import { AppState } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import {
@@ -12,14 +12,10 @@ import {
   ActivitySession,
   UserSurveyAssessment,
 } from '../types';
-import {
-  initialUserProfile,
-  mockDailyActivities,
-  mockFeaturedWorkout,
-} from '../mock-data/healthData';
-import { getActivitiesForGoal } from '../mock-data/goalActivities';
+import { initialUserProfile } from '../mock-data/healthData';
 import { initialCoachMessages } from '../mock-data/coachChat';
-import { streamHealthCoachAI, askHealthCoachAI } from '../services/aiChatService';
+import { streamHealthCoachAI, askHealthCoachAI, getBackendBaseUrl } from '../services/aiChatService';
+import { fetchWithAuth } from '../services/apiClient';
 import { voiceClient } from '../services/voiceClient';
 import { livekitVoiceClient } from '../services/livekitVoiceClient';
 import * as Speech from 'expo-speech';
@@ -118,6 +114,8 @@ export interface DailyNutritionState {
   mealsCount: number;
 }
 
+export type DataSyncStatus = 'loading' | 'ready' | 'error';
+
 interface AppContextType {
   // Navigation
   activeTab: TabType;
@@ -133,11 +131,15 @@ interface AppContextType {
 
   // Plan & Activities
   activities: DailyActivityItem[];
+  activitiesStatus: DataSyncStatus;
   toggleActivityCompletion: (id: string) => void;
-  featuredWorkout: ActivitySession;
+  featuredWorkout: ActivitySession | null;
+  featuredWorkoutStatus: DataSyncStatus;
 
   // Metrics
   metrics: ProgressMetric[];
+  metricsStatus: DataSyncStatus;
+  fetchActivePlan: () => Promise<void>;
   openActivityDetail: () => void;
 
   // Meal Scanner & Nutrition Diary
@@ -251,15 +253,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       : {}),
   }), [userProfileState, authProfile]);
-  const [activities, setActivities] = useState<DailyActivityItem[]>(mockDailyActivities);
+  const [activities, setActivities] = useState<DailyActivityItem[]>([]);
+  const [activitiesStatus, setActivitiesStatus] = useState<DataSyncStatus>('loading');
+  const [featuredWorkout, setFeaturedWorkout] = useState<ActivitySession | null>(null);
+  const [featuredWorkoutStatus, setFeaturedWorkoutStatus] = useState<DataSyncStatus>('loading');
   const [pedometerState, setPedometerState] = useState<PedometerState>(() => pedometerService.getState());
   const [sleepSession, setSleepSession] = useState<SleepSession>(() => sleepService.getSession());
   const [sleepHistory, setSleepHistory] = useState<SleepHistoryItem[]>(() => sleepService.getHistory());
   const [autoSleepPrompt, setAutoSleepPrompt] = useState<AutoSleepPrompt | null>(() => sleepService.getAutoSleepPrompt());
   const [weeklySteps, setWeeklySteps] = useState<number[]>([0, 0, 0, 0, 0, 0, 0]);
   const [metrics, setMetrics] = useState<ProgressMetric[]>(() =>
-    computeProgressMetrics(pedometerService.getState().steps, mockDailyActivities)
+    computeProgressMetrics(pedometerService.getState().steps, [])
   );
+  const [metricsStatus, setMetricsStatus] = useState<DataSyncStatus>('loading');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initialCoachMessages);
   const [isCoachTyping, setIsCoachTyping] = useState<boolean>(false);
   const [isVoiceActive, setIsVoiceActiveState] = useState<boolean>(false);
@@ -535,10 +541,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', '0');
     } catch {}
 
-    // Update daily activities according to the new goal
-    const goalActivities = getActivitiesForGoal(assessment.goal);
-    setActivities(goalActivities);
-    setMetrics(computeProgressMetrics(pedometerState.steps, goalActivities));
+    // Fetch real plan from backend /api/plans/active
+    fetchActivePlan().catch(() => {});
 
     // Persist assessment to secure storage
     try {
@@ -551,9 +555,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Restore saved survey assessment on startup
+  const fetchActivePlan = useCallback(async () => {
+    setActivitiesStatus('loading');
+    setFeaturedWorkoutStatus('loading');
+    setMetricsStatus('loading');
+    try {
+      const backendUrl = getBackendBaseUrl();
+      const res = await fetchWithAuth(`${backendUrl}/api/plans/active`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.plan) {
+          const plan = data.plan;
+          const todayWorkout = plan.planDetails?.days?.[0]?.workout;
+          if (todayWorkout) {
+            const session: ActivitySession = {
+              id: `workout_${plan.id}_today`,
+              title: todayWorkout.title || 'Today’s Workout',
+              subtitle: 'Tailored for your goal',
+              timeSlot: 'Morning',
+              durationMinutes: todayWorkout.duration_minutes || 30,
+              intensity: 'Moderate',
+              trainerName: 'Coach Mack',
+              tags: todayWorkout.tags || ['Strength', 'Core'],
+              steps: (todayWorkout.exercises || []).map((ex: any) => ({
+                title: ex.name,
+                durationSeconds: 180,
+                instructions: ex.sets_and_reps || `${ex.sets || 3} sets of ${ex.reps || 10} reps`,
+                postureTip: 'Maintain steady breathing and keep your core braced.',
+              })),
+            };
+            setFeaturedWorkout(session);
+
+            const planActivity: DailyActivityItem = {
+              id: `activity_plan_${plan.id}`,
+              title: todayWorkout.title || 'Daily Workout Routine',
+              category: 'movement',
+              description: 'Customized daily routine prescribed by Coach Mack',
+              iconName: 'dumbbell',
+              duration: `${todayWorkout.duration_minutes || 30} min`,
+              calories: todayWorkout.estimated_calories || 250,
+              completed: false,
+              time: '08:00 AM',
+              tags: todayWorkout.tags || ['Strength'],
+            };
+            setActivities([planActivity]);
+            setMetrics(computeProgressMetrics(pedometerService.getState().steps, [planActivity]));
+          } else {
+            setActivities([]);
+            setFeaturedWorkout(null);
+            setMetrics(computeProgressMetrics(pedometerService.getState().steps, []));
+          }
+          setActivitiesStatus('ready');
+          setFeaturedWorkoutStatus('ready');
+          setMetricsStatus('ready');
+          return;
+        }
+      }
+      setActivities([]);
+      setFeaturedWorkout(null);
+      setMetrics(computeProgressMetrics(pedometerService.getState().steps, []));
+      setActivitiesStatus('ready');
+      setFeaturedWorkoutStatus('ready');
+      setMetricsStatus('ready');
+    } catch (err) {
+      console.warn('[AppContext] Failed to fetch active plan:', err);
+      setActivities([]);
+      setFeaturedWorkout(null);
+      setMetrics(computeProgressMetrics(pedometerService.getState().steps, []));
+      setActivitiesStatus('error');
+      setFeaturedWorkoutStatus('error');
+      setMetricsStatus('error');
+    }
+  }, []);
+
+  // Restore saved survey assessment and active plan on startup
   useEffect(() => {
     async function loadSavedAssessment() {
+      // Load active plan from backend
+      fetchActivePlan().catch(() => {});
+
       try {
         const raw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_SURVEY_ASSESSMENT');
         if (raw) {
@@ -587,10 +667,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               fatTarget: parsed.calculatedPlan.fatGrams,
               fiberTarget: parsed.calculatedPlan.fiberGrams,
             });
-
-            const savedGoalActivities = getActivitiesForGoal(parsed.goal);
-            setActivities(savedGoalActivities);
-            setMetrics(computeProgressMetrics(pedometerService.getState().steps, savedGoalActivities));
 
             // Restore stored hydration metrics (synchronized with desktop widget storage & daily reset)
             try {
@@ -874,8 +950,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
     setUserProfileState(initialUserProfile);
     setRecentMeals([]);
-    setActivities(mockDailyActivities);
-    setMetrics(computeProgressMetrics(0, mockDailyActivities));
+    setActivities([]);
+    setFeaturedWorkout(null);
+    setMetrics(computeProgressMetrics(0, []));
+    setActivitiesStatus('ready');
+    setFeaturedWorkoutStatus('ready');
+    setMetricsStatus('ready');
     setChatMessages([]);
     setActiveTabState('home');
     setActiveModalState(null);
@@ -1189,9 +1269,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateUserProfile,
         setUserMood,
         activities,
+        activitiesStatus,
         toggleActivityCompletion,
-        featuredWorkout: mockFeaturedWorkout,
+        featuredWorkout,
+        featuredWorkoutStatus,
         metrics,
+        metricsStatus,
+        fetchActivePlan,
         openActivityDetail: () => setActiveModal('activity_detail'),
         todaysNutrition,
         recentMeals,
