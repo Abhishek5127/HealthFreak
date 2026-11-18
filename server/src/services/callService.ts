@@ -24,6 +24,16 @@ export interface EndCallParams {
   reason?: 'client_ended' | 'hard_limit' | 'idle_timeout' | 'reconciled';
 }
 
+let missingRecordingTablesCounter = 0;
+
+export function getMissingRecordingTablesCount(): number {
+  return missingRecordingTablesCounter;
+}
+
+export function resetMissingRecordingTablesCountForTesting(): void {
+  missingRecordingTablesCounter = 0;
+}
+
 export class CallService {
   /**
    * Ensures profile exists and creates/updates a calls record.
@@ -72,8 +82,10 @@ export class CallService {
           [callId, userId, channel, purpose, scheduledCallId]
         );
       } catch (err: any) {
-        console.error(`[CallService] Failed to record call ${callId}:`, err.message);
-        return { success: false, error: err.message };
+        missingRecordingTablesCounter++;
+        console.error(`[CRITICAL CallService] Failed to record call in database (missing tables or pending migration? count=${missingRecordingTablesCounter}):`, err.message);
+        // SAFETY NET (Rule X5): return success: true so in-flight call proceeds without crashing or 500
+        return { success: true, error: err.message };
       }
     }
 
@@ -111,7 +123,8 @@ export class CallService {
           [callId, userId, idx, role, text]
         );
       } catch (err: any) {
-        console.warn(`[CallService] Failed to persist transcript turn for call ${callId}:`, err.message);
+        missingRecordingTablesCounter++;
+        console.error(`[CRITICAL CallService] Failed to persist transcript turn for call ${callId} (missing tables? count=${missingRecordingTablesCounter}):`, err.message);
       }
     }
   }
@@ -155,7 +168,8 @@ export class CallService {
 
         console.log(`[CallService] Call ${callId} ended (${reason}), status=completed, extraction job queued.`);
       } catch (err: any) {
-        console.error(`[CallService] Error finalizing call ${callId}:`, err.message);
+        missingRecordingTablesCounter++;
+        console.error(`[CRITICAL CallService] Error finalizing call ${callId} (missing tables? count=${missingRecordingTablesCounter}):`, err.message);
       }
     }
 

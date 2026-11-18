@@ -109,8 +109,8 @@ voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Reque
       let statusCode = 400;
       if (result.errorCode === 'CONCURRENCY_LIMIT' || result.errorCode === 'DAILY_QUOTA_EXCEEDED') {
         statusCode = 429;
-      } else if (result.errorCode === 'CALL_RECORD_CREATION_FAILED') {
-        statusCode = 500;
+      } else {
+        statusCode = 400;
       }
       res.status(statusCode).json({ error: result.errorMessage, code: result.errorCode });
       return;

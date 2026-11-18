@@ -187,11 +187,7 @@ export class LiveKitTokenService {
 
     if (!callRes.success) {
       callInsertFailureCounter++;
-      return {
-        success: false,
-        errorCode: 'CALL_RECORD_CREATION_FAILED',
-        errorMessage: 'Failed to record call session in database',
-      };
+      console.error(`[CRITICAL TokenService] Call record creation failed (missing tables?), proceeding with session: ${callRes.error}`);
     }
 
     return {

@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { CallService } from '../src/services/callService.js';
+import { CallService, getMissingRecordingTablesCount, resetMissingRecordingTablesCountForTesting } from '../src/services/callService.js';
 import { SupabaseDb } from '../src/db/supabaseClient.js';
 import { config } from '../src/config/index.js';
 
@@ -204,6 +204,54 @@ export async function runCallServiceE2ETests(): Promise<boolean> {
       const jobRow = (await db.query(`SELECT status FROM call_extraction_jobs WHERE call_id = $1`, [staleCallId])).rows[0] as any;
       assert.ok(jobRow);
       assert.strictEqual(jobRow.status, 'pending');
+    });
+
+    // 7. Safety Net: With 005-009 NOT applied (unapplied migrations), CallService logs critical and does not fail
+    await test('7. Resilience: With migrations 005-009 unapplied, CallService logs critical and gracefully serves calls', async () => {
+      resetMissingRecordingTablesCountForTesting();
+      // Create a db with only 001-004
+      const unappliedDb = new PGlite();
+      await unappliedDb.exec(`
+        CREATE SCHEMA IF NOT EXISTS auth;
+        CREATE TABLE IF NOT EXISTS auth.users (id UUID PRIMARY KEY);
+        CREATE OR REPLACE FUNCTION auth.uid() RETURNS UUID AS $$ SELECT '00000000-0000-0000-0000-000000000000'::uuid; $$ LANGUAGE sql;
+      `);
+      for (const f of ['001_health_memory_and_food_diary.sql', '002_daily_activity.sql', '003_google_auth_and_rls.sql', '004_coach_memory_and_daily_snapshots.sql']) {
+        await unappliedDb.exec(fs.readFileSync(path.join(migDir, f), 'utf8'));
+      }
+
+      SupabaseDb.setPoolForTesting(unappliedDb);
+
+      const unappliedUserId = 'usr_unapplied_schema_user';
+      const unappliedCallId = `call_unapplied_${Date.now()}`;
+
+      // createOrGetCall should not fail or throw
+      const createRes = await CallService.createOrGetCall({
+        callId: unappliedCallId,
+        userId: unappliedUserId,
+        channel: 'app',
+        purpose: 'checkin',
+      });
+      assert.strictEqual(createRes.success, true, 'createOrGetCall must succeed best-effort');
+
+      // recordTurn should not throw
+      await CallService.recordTurn({
+        callId: unappliedCallId,
+        userId: unappliedUserId,
+        role: 'user',
+        text: 'Hello coach with unapplied tables',
+      });
+
+      // endCall should not throw
+      const endRes = await CallService.endCall({
+        callId: unappliedCallId,
+        userId: unappliedUserId,
+        reason: 'client_ended',
+      });
+      assert.strictEqual(endRes.success, true, 'endCall must return success best-effort');
+
+      // Verify missing tables counter incremented
+      assert.ok(getMissingRecordingTablesCount() > 0, 'missingRecordingTablesCounter must be incremented on missing tables');
     });
 
   } finally {
