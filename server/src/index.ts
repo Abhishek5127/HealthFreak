@@ -78,14 +78,29 @@ app.use('/assets', express.static(path.resolve(__dirname, '../../../assets')));
 // Health Check
 app.get('/health', async (req, res) => {
   const migStatus = await SupabaseDb.checkMigrations().catch(() => ({ migrations_ok: false, missing: ['check_failed'] }));
-  
-  // Side fix: /health exposes only boolean migrations_ok publicly; missing-table details go behind internal auth
+  const secretValidation = validateProductionSecrets();
+  const isHealthy = migStatus.migrations_ok && secretValidation.valid;
+
+  // Internal admin key check
   const internalSecret = getCoachHmacSecret();
   const adminKey = req.headers['x-internal-admin-key'] as string;
   const isInternal = safeCompareSecrets(adminKey, internalSecret);
 
-  const responsePayload: Record<string, any> = {
-    status: 'healthy',
+  // Return HTTP 503 when migrations are not ok or secrets are invalid
+  const statusCode = isHealthy ? 200 : 503;
+
+  if (!isInternal) {
+    // Public body is ONLY { status, version, migrations_ok } (Rule X4)
+    return res.status(statusCode).json({
+      status: isHealthy ? 'healthy' : 'unhealthy',
+      version: '1.1.0',
+      migrations_ok: migStatus.migrations_ok,
+    });
+  }
+
+  // Internal detailed payload behind admin key
+  return res.status(statusCode).json({
+    status: isHealthy ? 'healthy' : 'unhealthy',
     service: 'healthfreak-voice-ai-coach',
     version: '1.1.0',
     prompt_version: PROMPT_VERSION,
@@ -93,16 +108,12 @@ app.get('/health', async (req, res) => {
     syntheticMode: config.privacy.syntheticDataMode,
     voiceAgent: VoiceAgentProcess.getStatus(),
     migrations_ok: migStatus.migrations_ok,
+    secret_validation: secretValidation,
+    missing: migStatus.missing,
     client_versions: clientVersionCounts,
     legacy_meal_json_uses: getLegacyMealJsonCount(),
     timestamp: new Date().toISOString(),
-  };
-
-  if (isInternal) {
-    responsePayload.missing = migStatus.missing;
-  }
-
-  res.json(responsePayload);
+  });
 });
 
 // OAuth Redirect Bridge for Mobile & Web Clients

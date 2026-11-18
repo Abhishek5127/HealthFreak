@@ -12,6 +12,7 @@ import { voiceRouter } from '../src/routes/voiceRoutes.js';
 import { PROMPT_VERSION } from '../src/config/version.js';
 import { config } from '../src/config/index.js';
 import { VoiceAgentProcess } from '../src/services/voiceAgentProcess.js';
+import { getCoachHmacSecret, safeCompareSecrets, validateProductionSecrets } from '../src/config/secrets.js';
 import { spawn } from 'child_process';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -99,10 +100,31 @@ export async function runSmokeTestHarness(): Promise<boolean> {
   app.use(express.json({ limit: '25mb' }));
   app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
-  app.get('/health', async (_req, res) => {
-    const migStatus = await SupabaseDb.checkMigrations().catch(() => ({ migrations_ok: false, missing: ['check_failed'] }));
-    res.json({
-      status: 'healthy',
+  let overrideMigrationsOk: boolean | null = null;
+
+  app.get('/health', async (req, res) => {
+    const migStatus = overrideMigrationsOk !== null
+      ? { migrations_ok: overrideMigrationsOk, missing: ['mock_missing_test'] }
+      : await SupabaseDb.checkMigrations().catch(() => ({ migrations_ok: false, missing: ['check_failed'] }));
+    const secretValidation = validateProductionSecrets();
+    const isHealthy = migStatus.migrations_ok && secretValidation.valid;
+
+    const internalSecret = getCoachHmacSecret();
+    const adminKey = req.headers['x-internal-admin-key'] as string;
+    const isInternal = safeCompareSecrets(adminKey, internalSecret);
+
+    const statusCode = isHealthy ? 200 : 503;
+
+    if (!isInternal) {
+      return res.status(statusCode).json({
+        status: isHealthy ? 'healthy' : 'unhealthy',
+        version: '1.1.0',
+        migrations_ok: migStatus.migrations_ok,
+      });
+    }
+
+    res.status(statusCode).json({
+      status: isHealthy ? 'healthy' : 'unhealthy',
       service: 'healthfreak-voice-ai-coach',
       version: '1.1.0',
       prompt_version: PROMPT_VERSION,
@@ -110,6 +132,8 @@ export async function runSmokeTestHarness(): Promise<boolean> {
       syntheticMode: config.privacy.syntheticDataMode,
       voiceAgent: VoiceAgentProcess.getStatus(),
       migrations_ok: migStatus.migrations_ok,
+      secret_validation: secretValidation,
+      missing: migStatus.missing,
       client_versions: clientVersionCounts,
       legacy_meal_json_uses: getLegacyMealJsonCount(),
       timestamp: new Date().toISOString(),
@@ -153,16 +177,39 @@ export async function runSmokeTestHarness(): Promise<boolean> {
       assert.ok(stdout.includes('SMOKE TEST RESULTS: 3/3 PASSED'), 'Expected 3/3 passed in smoke output');
     });
 
-    // Test 2: Verify X-App-Version header telemetry in /health
-    await test('2. Client request with X-App-Version header is recorded in /health telemetry', async () => {
+    // Test 2: Verify public /health body contains ONLY {status, version, migrations_ok} and admin key reveals telemetry
+    await test('2. Public /health returns only minimal body; admin key reveals telemetry and client version counts', async () => {
       const testVersion = '1.1.0';
       await fetch(`${baseUrl}/health`, {
         headers: { 'X-App-Version': testVersion },
       });
 
+      // Public call
+      const pubRes = await fetch(`${baseUrl}/health`);
+      assert.strictEqual(pubRes.status, 200);
+      const pubData = await pubRes.json();
+      assert.deepStrictEqual(Object.keys(pubData).sort(), ['migrations_ok', 'status', 'version']);
+      assert.strictEqual(pubData.client_versions, undefined);
+      assert.strictEqual(pubData.legacy_meal_json_uses, undefined);
+
+      // Authenticated admin call
+      const adminRes = await fetch(`${baseUrl}/health`, {
+        headers: { 'x-internal-admin-key': getCoachHmacSecret() },
+      });
+      assert.strictEqual(adminRes.status, 200);
+      const adminData = await adminRes.json();
+      assert.ok(adminData.client_versions[testVersion] >= 1, `Expected version ${testVersion} count >= 1`);
+    });
+
+    // Test 3: /health returns HTTP 503 when migrations_ok is false (Rule X4)
+    await test('3. /health returns HTTP 503 when migrations_ok is false', async () => {
+      overrideMigrationsOk = false;
       const res = await fetch(`${baseUrl}/health`);
-      const healthData = await res.json();
-      assert.ok(healthData.client_versions[testVersion] >= 1, `Expected version ${testVersion} count >= 1`);
+      assert.strictEqual(res.status, 503, `Expected 503 Service Unavailable, got ${res.status}`);
+      const data = await res.json();
+      assert.strictEqual(data.status, 'unhealthy');
+      assert.strictEqual(data.migrations_ok, false);
+      overrideMigrationsOk = null;
     });
 
   } finally {

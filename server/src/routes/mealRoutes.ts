@@ -10,6 +10,7 @@ import { MealEntity, MealItemEntity } from '../types/healthMemory.js';
 import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
 import { isValidImageMagicBytes } from '../nutrition/imageValidator.js';
 import { mealAnalysisLimiter } from '../nutrition/mealRateLimiter.js';
+import { getCoachHmacSecret, safeCompareSecrets } from '../config/secrets.js';
 
 export const mealRouter = Router();
 
@@ -26,9 +27,15 @@ export function resetLegacyMealJsonCountForTesting(): void {
 
 /**
  * GET /api/meals/legacy-stats
- * Returns telemetry on legacy JSON base64 upload usage
+ * Returns telemetry on legacy JSON base64 upload usage (Internal admin key only, Rule X4)
  */
-mealRouter.get('/legacy-stats', (_req: Request, res: Response) => {
+mealRouter.get('/legacy-stats', (req: Request, res: Response) => {
+  const internalSecret = getCoachHmacSecret();
+  const adminKey = req.headers['x-internal-admin-key'] as string;
+  if (!safeCompareSecrets(adminKey, internalSecret)) {
+    return res.status(401).json({ success: false, error: 'Unauthorized: internal admin key required' });
+  }
+
   res.json({
     legacy_uses: legacyMealJsonUsageCounter,
     allow_legacy: process.env.ALLOW_LEGACY_MEAL_JSON !== 'false',

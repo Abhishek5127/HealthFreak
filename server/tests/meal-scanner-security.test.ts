@@ -4,6 +4,7 @@ import http from 'http';
 import { isValidImageMagicBytes } from '../src/nutrition/imageValidator.js';
 import { MealAnalysisLimiter, mealAnalysisLimiter } from '../src/nutrition/mealRateLimiter.js';
 import { mealRouter, getLegacyMealJsonCount, resetLegacyMealJsonCountForTesting } from '../src/routes/mealRoutes.js';
+import { getCoachHmacSecret } from '../src/config/secrets.js';
 
 /**
  * MEAL SCANNER SECURITY TEST SUITE (Fix #3, #14, #15)
@@ -238,8 +239,14 @@ export async function runMealScannerSecurityTests(): Promise<boolean> {
       // The count should have incremented
       assert.strictEqual(getLegacyMealJsonCount(), 1);
 
-      // Check stats endpoint
-      const statsRes = await fetch(`${baseUrl}/api/meals/legacy-stats`);
+      // Check stats endpoint without admin key -> 401
+      const unauthStatsRes = await fetch(`${baseUrl}/api/meals/legacy-stats`);
+      assert.strictEqual(unauthStatsRes.status, 401);
+
+      // Check stats endpoint with admin key -> 200
+      const statsRes = await fetch(`${baseUrl}/api/meals/legacy-stats`, {
+        headers: { 'x-internal-admin-key': getCoachHmacSecret() },
+      });
       assert.strictEqual(statsRes.status, 200);
       const statsData = await statsRes.json();
       assert.strictEqual(statsData.legacy_uses, 1);
