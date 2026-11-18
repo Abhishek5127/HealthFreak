@@ -86,6 +86,7 @@ export class SupabaseDb {
         'call_transcript_turns', // 005
         'call_extraction_jobs',   // 005
         'issue_history',         // 006
+        'user_commitments',      // 008
       ];
 
       const tableRes = await p.query(
@@ -100,8 +101,10 @@ export class SupabaseDb {
         }
       }
 
-      // Check migration 006 specific columns
+      // Check migration 005 and 006 specific columns
       const requiredColumns = [
+        { table: 'calls', column: 'summary' },
+        { table: 'calls', column: 'key_takeaways' },
         { table: 'scheduled_followups', column: 'issue_id' },
         { table: 'health_conditions', column: 'source_issue_id' },
         { table: 'exercise_plans', column: 'constraint_issue_ids' },
@@ -110,6 +113,8 @@ export class SupabaseDb {
 
       const colRes = await p.query(
         `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND (table_name, column_name) IN (
+          ('calls', 'summary'),
+          ('calls', 'key_takeaways'),
           ('scheduled_followups', 'issue_id'),
           ('health_conditions', 'source_issue_id'),
           ('exercise_plans', 'constraint_issue_ids'),
@@ -122,6 +127,30 @@ export class SupabaseDb {
         if (!existingCols.has(`${req.table}.${req.column}`)) {
           missing.push(`column:${req.table}.${req.column}`);
         }
+      }
+
+      // Check migration 009 profile column state (Rule H2: name nullable, height_cm default removed)
+      const profColRes = await p.query(
+        `SELECT column_name, is_nullable, column_default FROM information_schema.columns 
+         WHERE table_schema = 'public' AND table_name = 'profiles' AND column_name IN ('name', 'height_cm')`
+      );
+      for (const row of profColRes.rows) {
+        if (row.column_name === 'name' && row.is_nullable !== 'YES') {
+          missing.push('constraint:profiles.name_is_not_nullable');
+        }
+        if (row.column_name === 'height_cm' && row.column_default !== null) {
+          missing.push('constraint:profiles.height_cm_has_default');
+        }
+      }
+
+      // Check migration 007 security policies (zero synthetic alex backdoor policies)
+      const backdoorPattern = `%${['usr', 'synthetic', 'alex'].join('_')}%`;
+      const polRes = await p.query(
+        `SELECT count(*)::int as count FROM pg_policies WHERE qual LIKE $1 OR with_check LIKE $1`,
+        [backdoorPattern]
+      );
+      if (polRes.rows[0]?.count > 0) {
+        missing.push(`security:backdoor_policies_detected(${polRes.rows[0].count})`);
       }
 
       return {

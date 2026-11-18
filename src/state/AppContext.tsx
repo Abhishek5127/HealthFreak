@@ -853,7 +853,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         todaySummary = null;
       }
 
-      const activeName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
+      const activeName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
       const effectiveUserId = userProfile.id || '';
 
       await streamHealthCoachAI({
@@ -899,7 +899,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     } catch (err) {
       console.error('[sendChatMessage error]', err);
-      const firstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
+      const firstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
       let fallbackText = accumulatedCoachText;
       let fallbackSuggestions = ['Help me plan my day', 'Check workout routine', 'Suggest a balanced dinner'];
 
@@ -995,11 +995,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSleepSession(sess);
 
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userFirstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
+    const userFirstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
     const bedtimeMsg: ChatMessage = {
       id: `msg_sleep_${Date.now()}`,
       sender: 'coach',
-      text: `Good night ${userFirstName}! Bedtime logged at ${nowStr}. Rest well.`,
+      text: userFirstName
+        ? `Good night ${userFirstName}! Bedtime logged at ${nowStr}. Rest well.`
+        : `Good night! Bedtime logged at ${nowStr}. Rest well.`,
       timestamp: nowStr,
       suggestions: ['Sleep meditation', 'Set wake-up goal'],
     };
@@ -1016,11 +1018,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSleepSession(sess);
 
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userFirstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
+    const userFirstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
     const wakeupMsg: ChatMessage = {
       id: `msg_wake_${Date.now()}`,
       sender: 'coach',
-      text: `Good morning ${userFirstName}! You completed ${summaryText}. Sleep recovery recorded.`,
+      text: userFirstName
+        ? `Good morning ${userFirstName}! You completed ${summaryText}. Sleep recovery recorded.`
+        : `Good morning! You completed ${summaryText}. Sleep recovery recorded.`,
       timestamp: nowStr,
       suggestions: ['Log 350ml water', 'View morning routine', 'Plan breakfast'],
     };

@@ -60,7 +60,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     isMountedRef.current = true;
     voiceClient.unlockAudio();
 
-    const userName = userProfile?.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
+    const userName = userProfile?.name?.trim() ? userProfile.name.trim().split(' ')[0] : '';
     const effectiveUserId = call.userId || userProfile?.id || '';
 
     // Allow dynamic time-aware Hinglish greeting when greeting prop is not explicitly passed

@@ -47,7 +47,7 @@ authRouter.post(
               authProvider: row.auth_provider || 'google',
               dateOfBirth: row.date_of_birth,
               age: row.age,
-              heightCm: parseFloat(row.height_cm || '170.0'),
+              heightCm: row.height_cm ? parseFloat(row.height_cm) : null,
               biologicalSex: row.biological_sex,
               preferredLanguage: row.preferred_language || 'hinglish',
               timezone: row.timezone || 'Asia/Kolkata',
@@ -62,7 +62,7 @@ authRouter.post(
             const insertResult = await pool.query(
               `INSERT INTO profiles (
                 id, name, email, avatar_url, onboarding_completed, auth_provider, height_cm, created_at, updated_at
-              ) VALUES ($1, $2, $3, $4, FALSE, 'google', 170.0, NOW(), NOW())
+              ) VALUES ($1, $2, $3, $4, FALSE, 'google', NULL, NOW(), NOW())
               ON CONFLICT (id) DO UPDATE SET
                 email = COALESCE(profiles.email, EXCLUDED.email),
                 avatar_url = COALESCE(profiles.avatar_url, EXCLUDED.avatar_url),
@@ -79,7 +79,7 @@ authRouter.post(
               avatarUrl: newRow.avatar_url,
               onboardingCompleted: Boolean(newRow.onboarding_completed),
               authProvider: newRow.auth_provider || 'google',
-              heightCm: parseFloat(newRow.height_cm || '170.0'),
+              heightCm: newRow.height_cm ? parseFloat(newRow.height_cm) : null,
               preferredLanguage: newRow.preferred_language || 'hinglish',
               timezone: newRow.timezone || 'Asia/Kolkata',
               createdAt: newRow.created_at?.toISOString?.() || new Date().toISOString(),
@@ -101,7 +101,7 @@ authRouter.post(
           avatarUrl: googleAvatar,
           onboardingCompleted: false,
           authProvider: 'google',
-          heightCm: 170.0,
+          heightCm: null,
           preferredLanguage: 'hinglish',
           timezone: 'Asia/Kolkata',
           createdAt: new Date().toISOString(),

@@ -30,14 +30,14 @@ export type LanguageCode = 'en' | 'hi' | 'hinglish';
 
 export interface UserProfileEntity {
   id: string; // User ID
-  name: string;
+  name?: string | null;
   email?: string;
   avatarUrl?: string;
   onboardingCompleted?: boolean;
   authProvider?: string;
   dateOfBirth?: string; // YYYY-MM-DD
   age?: number;
-  heightCm: number;
+  heightCm?: number | null;
   biologicalSex?: 'male' | 'female' | 'other' | 'prefer_not_to_say';
   preferredLanguage: LanguageCode;
   timezone: string; // e.g. 'Asia/Kolkata'

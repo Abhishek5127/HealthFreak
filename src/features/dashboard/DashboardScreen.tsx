@@ -108,7 +108,7 @@ export const DashboardScreen: React.FC = () => {
 
   // Goal-specific styling and details
   let goalTitle = 'Weight Gain & Muscle Phase';
-  let goalSub = 'Target: 65 kg → 72 kg (+7.0 kg) • High Hypertrophy';
+  let goalSub = 'Target configured in onboarding';
   let goalBadge = 'Lean Mass Surplus';
   let goalColor = Colors.forestGreenLight;
   let goalIcon = <Dumbbell size={20} color={Colors.forestGreenLight} />;
@@ -120,9 +120,9 @@ export const DashboardScreen: React.FC = () => {
   if (currentGoal === 'weight_gain') {
     isSurplus = true;
     goalTitle = assessment?.calculatedPlan?.headline || 'Weight Gain & Muscle Phase';
-    goalSub = assessment
+    goalSub = (assessment?.currentWeightKg && assessment?.targetWeightKg)
       ? `Current: ${assessment.currentWeightKg} kg → Goal: ${assessment.targetWeightKg} kg (+${(assessment.targetWeightKg - assessment.currentWeightKg).toFixed(1)} kg)`
-      : 'Current: 65 kg → Goal: 72 kg (+7.0 kg) • 2.0g/kg Protein';
+      : 'Target configured in onboarding';
     goalBadge = 'Surplus (+450 kcal)';
     goalColor = Colors.forestGreenLight;
     goalIcon = <Dumbbell size={20} color={Colors.forestGreenLight} />;
@@ -130,9 +130,9 @@ export const DashboardScreen: React.FC = () => {
   } else if (currentGoal === 'weight_loss') {
     isDeficit = true;
     goalTitle = assessment?.calculatedPlan?.headline || 'Fat Loss & Caloric Deficit Phase';
-    goalSub = assessment
+    goalSub = (assessment?.currentWeightKg && assessment?.targetWeightKg)
       ? `Current: ${assessment.currentWeightKg} kg → Goal: ${assessment.targetWeightKg} kg (-${(assessment.currentWeightKg - assessment.targetWeightKg).toFixed(1)} kg)`
-      : 'Current: 82 kg → Goal: 74 kg (-8.0 kg) • Fat Burn Focus';
+      : 'Target configured in onboarding';
     goalBadge = 'Deficit (-500 kcal)';
     goalColor = Colors.coralCTA;
     goalIcon = <Flame size={20} color={Colors.coralCTA} />;
@@ -251,8 +251,8 @@ export const DashboardScreen: React.FC = () => {
         </Pressable>
 
         <View style={styles.greetingContainer}>
-          <Text style={styles.welcomeLabel}>Welcome back</Text>
-          <Text style={styles.userNameText}>{userProfile.name}</Text>
+          <Text style={styles.welcomeLabel}>{userProfile.name?.trim() ? 'Welcome back' : 'Welcome to HealthFreak'}</Text>
+          {userProfile.name?.trim() ? <Text style={styles.userNameText}>{userProfile.name}</Text> : null}
         </View>
 
         <View style={styles.headerActions}>

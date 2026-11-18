@@ -7,7 +7,7 @@ export const DEVANAGARI_MAX_OUTPUT_TOKENS = 220;
 
 export interface ContextPackInput {
   profile: {
-    first_name: string;
+    first_name?: string;
     gender?: 'male' | 'female' | 'other';
     age?: number;
     height_cm?: number;
@@ -240,14 +240,19 @@ export class PromptFragmentsBuilder {
   /**
    * Computes Mifflin-St Jeor BMR and adjusted targets in code.
    * Constants marked: TODO: review by a qualified dietitian/trainer.
+   * Requires verified biometrics: returns null if height, weight, gender or age is missing.
    */
   public static computeNutritionalTargets(
-    gender: 'male' | 'female' | 'other' = 'male',
-    age: number = 28,
-    height_cm: number = 170,
-    weight_kg: number = 70,
+    gender?: 'male' | 'female' | 'other' | null,
+    age?: number | null,
+    height_cm?: number | null,
+    weight_kg?: number | null,
     goal: string = 'weight_loss_fat_reduction'
-  ) {
+  ): { bmr: number; calorieTarget: number; proteinTarget: number } | null {
+    if (!gender || age === undefined || age === null || !height_cm || !weight_kg) {
+      return null;
+    }
+
     // Mifflin-St Jeor BMR: 10*weight + 6.25*height - 5*age + s (male: +5, female: -161, other: -78)
     const s = gender === 'female' ? -161 : gender === 'male' ? 5 : -78;
     const bmr = 10 * weight_kg + 6.25 * height_cm - 5 * age + s;
@@ -279,13 +284,14 @@ export class PromptFragmentsBuilder {
     const { profile, metrics, active_plan, open_issues, commitments, already_covered_topics } = input;
     const lines: string[] = ['[USER CONTEXT FACTS]'];
 
-    // Identity
+    // Identity (Null-safe: omit name if absent; never invent 'Friend')
     const gender = profile.gender || 'unknown';
-    const age = profile.age !== undefined ? profile.age : 'unknown';
+    const age = profile.age !== undefined && profile.age !== null ? profile.age : 'unknown';
     const height = profile.height_cm ? `${profile.height_cm} cm` : 'unknown';
     const weight = profile.weight_kg ? `${profile.weight_kg} kg` : 'unknown';
     const trend = profile.weight_trend_4w || 'unknown';
-    lines.push(`- Identity: ${profile.first_name || 'Friend'}, gender: ${gender}, age: ${age}, height: ${height}, weight: ${weight} (4w trend: ${trend})`);
+    const namePart = profile.first_name?.trim() ? `Name: ${profile.first_name.trim()}, ` : '';
+    lines.push(`- Identity: ${namePart}gender: ${gender}, age: ${age}, height: ${height}, weight: ${weight} (4w trend: ${trend})`);
 
     // Goal & Goal Lens
     const goalKey = (profile.primary_goal || 'none') as GoalType;
@@ -302,14 +308,14 @@ export class PromptFragmentsBuilder {
     lines.push(`- Hard Constraints: Diet: ${profile.diet_type || 'unspecified'}. Allergies: ${allergies.join(', ') || 'None'}. Conditions/Meds: ${conditions.join(', ') || 'None reported'}. Pregnant/Nursing: ${profile.pregnancy_or_breastfeeding ? 'YES (STRICT NO DEFICIT)' : 'No'}`);
 
     // Computed Targets (Strictly require verified weight, height, gender, and age - NEVER compute from defaults)
-    if (profile.weight_kg && profile.height_cm && profile.gender && profile.age) {
-      const targets = this.computeNutritionalTargets(
-        profile.gender,
-        profile.age,
-        profile.height_cm,
-        profile.weight_kg,
-        profile.primary_goal
-      );
+    const targets = this.computeNutritionalTargets(
+      profile.gender,
+      profile.age,
+      profile.height_cm,
+      profile.weight_kg,
+      profile.primary_goal
+    );
+    if (targets) {
       lines.push(`- Targets (Code-Computed): Calories: ~${targets.calorieTarget} kcal/day, Protein: ~${targets.proteinTarget}g/day`);
     } else {
       lines.push(`- Targets: Calorie/macro targets unknown (requires verified height, weight, gender, and age)`);
@@ -404,12 +410,15 @@ ${scriptRule}`;
 - Crisis Protocol: If self-harm or despair is mentioned, respond with care and provide Tele-MANAS (14416 / 1-800-891-4416) or 112.`;
 
     // 4. Style & Length (Max 4 sentences, 2 exercises/turn)
+    const nameOpenerHint = input.profile.first_name?.trim()
+      ? `with user's first name (${input.profile.first_name.trim()})`
+      : 'without a name (name unknown)';
     const section4 = `### STYLE & LENGTH RULES
 - Maximum ${MAX_COACH_SENTENCES} sentences per reply, target 2 to 3 sentences. No lists, bullet points, asterisks, hashtags or emojis.
 - Exercise requests: Prescribe at most 2 exercises per turn with exact sets and reps or duration, home-only, within the 4-sentence cap.
 - Noisy STT: If the user transcript looks garbled, ambiguous, or clipped, ask one short clarifying question instead of guessing.
 - Honest Missing Data: If data or meal is not logged, say so in one clause and advise logging it; never invent fictitious numbers.
-- Opener Budget: Start directly with the answer. You may open with user's first name (${input.profile.first_name || 'Friend'}) only rarely. Recently used opener: ${recentOpener}.`;
+- Opener Budget: Start directly with the answer. You may open ${nameOpenerHint} only rarely. Recently used opener: ${recentOpener}.`;
 
     // 5. User Context Fact Lines
     const section5 = this.renderCompactContextLines(input, userMessage);

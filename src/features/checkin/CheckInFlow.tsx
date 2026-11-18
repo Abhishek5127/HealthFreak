@@ -115,7 +115,7 @@ export const CheckInFlow: React.FC = () => {
     transform: [{ scale: characterScale.value }],
   }));
 
-  const firstName = userProfile.name ? userProfile.name.split(' ')[0] : 'George';
+  const firstName = userProfile.name?.trim() ? userProfile.name.trim().split(' ')[0] : '';
 
   return (
     <View style={[styles.root, { backgroundColor: Colors.background }]}>
@@ -144,7 +144,7 @@ export const CheckInFlow: React.FC = () => {
         {/* Editorial Question */}
         <View style={styles.questionContainer}>
           <Text style={styles.questionText}>
-            {firstName}, how do you{' '}
+            {firstName ? `${firstName}, how do you ` : 'How do you '}
             <Text style={styles.questionItalic}>feel right</Text>
             {'\n'}now?
           </Text>

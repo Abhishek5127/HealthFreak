@@ -26,6 +26,7 @@ import { runCallLimitsTests } from './call-limits-enforcement.test.js';
 import { runPromptEnginesAuditTests } from './prompt-engines-audit.test.js';
 import { runMockDataMaskingTests } from './mock-data-masking.test.js';
 import { runPollingSchedulerTests } from './polling-scheduler.test.js';
+import { runNullProfileSafetyTests } from './null-profile-safety.test.js';
 
 interface TestResult {
   name: string;
@@ -757,6 +758,25 @@ async function runTestSuite() {
       'Foreground Polling Optimization & Windowed Scheduled Check (7 Scenarios)',
       false,
       err?.message || 'Polling scheduler test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 21: Null Profile Safety & Sanitization (Rule H2)
+  // --------------------------------------------------------------------------
+  try {
+    const nullSafetyPassed = await runNullProfileSafetyTests();
+    recordTest(
+      'Null Profile Safety, Zero Invented Data & Target Suppression (5 Scenarios)',
+      nullSafetyPassed,
+      'Validates all-null profile handling: no invented names (Friend/George), no calorie math from defaults, and 009 schema compliance.',
+      'Null Profile Safety: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Null Profile Safety, Zero Invented Data & Target Suppression (5 Scenarios)',
+      false,
+      err?.message || 'Null profile safety test suite failed'
     );
   }
 

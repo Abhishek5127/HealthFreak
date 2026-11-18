@@ -24,15 +24,15 @@ export function buildCoachSystemPrompt(user: User, memoryFacts: Record<string, a
 
   const canonicalPack: CanonicalContextPack = {
     profile: {
-      first_name: user.name.split(' ')[0],
+      first_name: user?.name?.trim() ? user.name.trim().split(' ')[0] : undefined,
       gender: profile?.gender as any,
       age: profile?.age,
       height_cm: profile?.heightCm,
       weight_kg: profile?.weightKg,
-      primary_goal: user.healthGoals[0] || 'General Fitness',
+      primary_goal: user?.healthGoals?.[0] || 'General Fitness',
       diet_type: profile?.dietType,
       allergies: profile?.allergies || [],
-      conditions: user.knownConditions || [],
+      conditions: user?.knownConditions || [],
       language: lang as any,
     },
     metrics: {
@@ -40,9 +40,9 @@ export function buildCoachSystemPrompt(user: User, memoryFacts: Record<string, a
         steps: todayActivity?.steps || 0,
         step_goal: todayActivity?.stepGoal || 10000,
         calories_in: recentMeals.reduce((acc, m) => acc + (m.totalNutrients?.calories || 0), 0),
-        calorie_target: profile?.targetDailyCalories || 2000,
+        calorie_target: profile?.targetDailyCalories || 0,
         protein_g: recentMeals.reduce((acc, m) => acc + (m.totalNutrients?.protein || 0), 0),
-        protein_target: profile?.targetDailyProteinGrams || 100,
+        protein_target: profile?.targetDailyProteinGrams || 0,
         water_ml: todayActivity?.waterIntakeMl,
       },
       seven_day_summary: {

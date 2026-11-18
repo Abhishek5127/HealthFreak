@@ -66,10 +66,11 @@ export async function runMigrationsPreflightTests(): Promise<boolean> {
     '006_issue_history_and_memory_hygiene.sql',
     '007_remove_synthetic_alex_rls_backdoor.sql',
     '008_structured_user_commitments.sql',
+    '009_relax_profile_constraints.sql',
   ];
 
-  // 1. Run all migrations 001 - 008 in order
-  await test('1. Applies migrations 001 - 008 in strict sequential order on disposable DB', async () => {
+  // 1. Run all migrations 001 - 009 in order
+  await test('1. Applies migrations 001 - 009 in strict sequential order on disposable DB', async () => {
     for (const file of migrationFiles) {
       const sqlPath = path.join(migrationsDir, file);
       assert.ok(fs.existsSync(sqlPath), `Migration file ${file} must exist`);
@@ -91,9 +92,10 @@ export async function runMigrationsPreflightTests(): Promise<boolean> {
     assert.ok(tables.includes('user_commitments'), 'user_commitments table must exist');
   });
 
-  // 2. Test Rollbacks for 008, 007, 006, 005
-  await test('2. Executes rollback scripts in reverse order (008, 007, 006, 005)', async () => {
+  // 2. Test Rollbacks for 009, 008, 007, 006, 005
+  await test('2. Executes rollback scripts in reverse order (009, 008, 007, 006, 005)', async () => {
     const rollbackFiles = [
+      '009_rollback_relax_profile_constraints.sql',
       '008_rollback_structured_user_commitments.sql',
       '007_rollback_remove_synthetic_alex_rls_backdoor.sql',
       '006_rollback_issue_history.sql',

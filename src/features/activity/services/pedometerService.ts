@@ -45,6 +45,7 @@ export class PedometerService {
   private maxStepsSeenToday: number = 0;
   private isNativeTrackingActive: boolean = false;
 
+  // Default step-length baseline estimate when user profile height is unset (Rule H7)
   private userHeightCm: number = 170;
   private userWeightKg: number = 70;
   private userSex: string = 'other';

@@ -37,7 +37,7 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({ onClose }) => {
   // Subscribe to voice client
   useEffect(() => {
     voiceClient.unlockAudio();
-    const firstName = userProfile?.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
+    const firstName = userProfile?.name?.trim() ? userProfile.name.trim().split(' ')[0] : '';
     voiceClient.startSession(userProfile?.id || '', undefined, firstName);
     const unsubscribe = voiceClient.subscribe((state) => {
       setSessionState(state);
