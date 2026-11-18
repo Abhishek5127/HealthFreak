@@ -89,22 +89,6 @@ export function getBackendBaseUrl(): string {
   return 'https://healthfreak-1.onrender.com';
 }
 
-/**
- * Direct client-side Gemini fallback.
- * Guarantees Coach Mack answers dynamically and intelligently in warm Hinglish
- * even when the local backend server is not running or unreachable from the phone.
- */
-export async function askGeminiDirect(
-  _message: string,
-  _userName = 'Friend',
-  _history?: { role: string; content?: string; text?: string }[]
-): Promise<{ text: string; suggestions: string[] }> {
-  return {
-    text: 'Coach Mack is temporarily unreachable. Please check your network connection or try again shortly.',
-    suggestions: ['Try asking again', 'Check connection'],
-  };
-}
-
 export async function askHealthCoachAI(
   message: string,
   userName = 'Friend',
@@ -119,7 +103,7 @@ export async function askHealthCoachAI(
   userId: string = '',
   history?: { role: string; content?: string; text?: string }[],
   sessionId?: string
-): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string }> {
+): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string; isError?: boolean }> {
   const backendUrl = getBackendBaseUrl();
 
   if (__DEV__) {
@@ -163,13 +147,16 @@ export async function askHealthCoachAI(
     }
   } catch (err: any) {
     if (__DEV__) {
-      console.warn('[aiChatService] Backend request failed, falling back to direct Gemini:', err?.message || err);
+      console.warn('[aiChatService] Backend request failed:', err?.message || err);
     }
   }
 
-  // Graceful direct client fallback ensures user never experiences a broken chat
-  const directFallback = await askGeminiDirect(message, userName, history);
-  return directFallback;
+  // When backend server is unreachable, strictly return error with retry suggestions — never call a client AI provider
+  return {
+    text: 'Coach Mack is temporarily unreachable. Please check your network connection and try again.',
+    suggestions: ['Try asking again', 'Check connection'],
+    isError: true,
+  };
 }
 
 /**

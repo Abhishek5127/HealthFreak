@@ -23,6 +23,7 @@ import { runDevConsoleEndpointsTests } from './dev-console-endpoints.test.js';
 import { runMigrationsPreflightTests } from './migrations-preflight.test.js';
 import { runLiveKitToggleTests } from './livekit-toggle.test.js';
 import { runCallLimitsTests } from './call-limits-enforcement.test.js';
+import { runPromptEnginesAuditTests } from './prompt-engines-audit.test.js';
 
 interface TestResult {
   name: string;
@@ -697,6 +698,25 @@ async function runTestSuite() {
       'Server-Enforced Call Limits, Soft Wrap, Hard End & Crisis Exemption (6 Scenarios)',
       false,
       err?.message || 'Call limits test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 18: Prompt Engines Audit & Zero Client AI Fallback (Fix #7)
+  // --------------------------------------------------------------------------
+  try {
+    const promptAuditPassed = await runPromptEnginesAuditTests();
+    recordTest(
+      'Prompt Engines Architecture Audit & Client AI Eradication (2 Scenarios)',
+      promptAuditPassed,
+      'Verifies zero direct LLM callers on client and documents all 4 server prompt engines.',
+      'Prompt Engines Audit: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Prompt Engines Architecture Audit & Client AI Eradication (2 Scenarios)',
+      false,
+      err?.message || 'Prompt engines audit test suite failed'
     );
   }
 
