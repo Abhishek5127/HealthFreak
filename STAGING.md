@@ -86,6 +86,7 @@ WHERE qual LIKE '%usr_synthetic_alex%' OR with_check LIKE '%usr_synthetic_alex%'
    - **Build Command**: `npm install && npm run build`
    - **Start Command**: `npm start`
    - **Instance Type**: Free / Starter
+   - **Health Check Path**: `/health` (Strict zero-downtime gating: deploy aborts and rolls back if migrations are not applied)
 4. Configure Environment Variables in Render:
    | Variable | Value | Notes |
    |:---|:---|:---|
@@ -98,6 +99,11 @@ WHERE qual LIKE '%usr_synthetic_alex%' OR with_check LIKE '%usr_synthetic_alex%'
    | `SYNTHETIC_DATA_MODE` | `false` | Must be false in staging |
    | `ENABLE_DEV_ENDPOINTS` | `false` | Console endpoints disabled |
    | `COACH_LIVEKIT_ENABLED` | `false` | Suppresses WebRTC dispatch |
+   | `CALL_SOFT_WRAP_SECONDS` | `60` | Fast staging test: wrap-up after 1 min |
+   | `CALL_HARD_END_SECONDS` | `90` | Fast staging test: hard end after 1.5 min |
+   | `CALL_FIRST_SOFT_WRAP_SECONDS` | `60` | Fast staging test: first call soft wrap at 1 min |
+   | `CALL_FIRST_HARD_END_SECONDS` | `90` | Fast staging test: first call hard end at 1.5 min |
+   | `COACH_IDLE_PROMPT_SECONDS` | `10` | Fast staging test: silence prompt after 10s |
 
 ---
 

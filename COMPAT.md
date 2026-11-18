@@ -176,3 +176,34 @@ WHERE table_schema = 'public'
 -- 5. Verify backend health endpoint reports migrations_ok: true
 -- curl -s https://<backend-domain>/health | grep '"migrations_ok":true'
 ```
+
+---
+
+## 8. Health Gating & Render Zero-Downtime Deployment (Rule X4)
+
+### 8.1 /health Endpoint Gating
+- **HTTP 200**: Returned when `migrations_ok = true` AND all production secret checks pass.
+- **HTTP 503 Service Unavailable**: Returned if any database migration (005-009) is missing or unapplied, or if required production secrets fail validation.
+- **Public vs Internal Payload**:
+  - **Public (no auth)**: Minimal response `{ status: "healthy" | "unhealthy", version: "1.1.0", migrations_ok: boolean }`.
+  - **Internal Admin (`x-internal-admin-key: <COACH_HMAC_SECRET>`)**: Full diagnostics including missing tables, client version telemetry, legacy meal usage, and secret validation details.
+
+### 8.2 Render Zero-Downtime Configuration
+Configure the Render Web Service settings as follows:
+- **Health Check Path**: `/health`
+- **Behavior**: Render executes a health check against the newly deployed container prior to shifting live traffic. If the new deploy starts against a database where migrations are unapplied, `/health` returns `503`, causing Render to fail the deploy immediately and **keep the existing healthy backend container serving user traffic without downtime**.
+
+---
+
+## 9. Voice Call Limits & Staging Fast Testing Configurations (Rule X6)
+
+The duration limits for Coach Mack voice calls and conversational silence timeouts are fully environment-configurable:
+
+| Environment Variable | Description | Production Default | Staging Fast-Test Value |
+|:---|:---|:---:|:---:|
+| `CALL_SOFT_WRAP_SECONDS` | Seconds before coach begins closing conversation (returning users) | `360` (6m) | `60` (1m) |
+| `CALL_HARD_END_SECONDS` | Hard cutoff and session completion (returning users) | `480` (8m) | `90` (1.5m) |
+| `CALL_FIRST_SOFT_WRAP_SECONDS` | Soft wrap for user's first-ever completed call | `600` (10m) | `60` (1m) |
+| `CALL_FIRST_HARD_END_SECONDS` | Hard cutoff for user's first-ever completed call | `720` (12m) | `90` (1.5m) |
+| `COACH_IDLE_PROMPT_SECONDS` | Seconds of silence before coach prompts user | `20` | `10` |
+| `CALL_CRISIS_EXTENSION_SECONDS` | Additional seconds granted during crisis mode | `300` (+5m) | `30` (+30s) |
