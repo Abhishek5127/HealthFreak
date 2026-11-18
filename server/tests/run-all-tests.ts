@@ -28,6 +28,7 @@ import { runMockDataMaskingTests } from './mock-data-masking.test.js';
 import { runPollingSchedulerTests } from './polling-scheduler.test.js';
 import { runNullProfileSafetyTests } from './null-profile-safety.test.js';
 import { runCallServiceE2ETests } from './call-service-e2e.test.js';
+import { runSmokeTestHarness } from './smoke-test-runner.test.js';
 
 interface TestResult {
   name: string;
@@ -797,6 +798,22 @@ async function runTestSuite() {
       'Call Recording, Turn Persistence & Extraction Lifecycle (6 Scenarios)',
       false,
       err?.message || 'Call service E2E test suite failed'
+    );
+  }
+
+  try {
+    const smokePassed = await runSmokeTestHarness();
+    recordTest(
+      'Automated Smoke Test Runner & Staging Pre-Flight (2 Scenarios)',
+      smokePassed,
+      'Validates /health, unauth 401s, >4MB payload rejection, and X-App-Version header telemetry.',
+      'Smoke Test: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Automated Smoke Test Runner & Staging Pre-Flight (2 Scenarios)',
+      false,
+      err?.message || 'Smoke test runner failed'
     );
   }
 
