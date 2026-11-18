@@ -25,6 +25,7 @@ import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
 import { useAuth } from './AuthContext';
 import { ScheduledAICall, LiveKitTokenData, AICallService } from '../services/aiCallService';
 import { NotificationService } from '../services/notificationService';
+import { PollingScheduler } from '../services/pollingScheduler';
 import { pedometerService, PedometerState } from '../features/activity/services/pedometerService';
 import { streakService } from '../services/streakService';
 import { sleepService, SleepSession, SleepHistoryItem, AutoSleepPrompt } from '../services/sleepService';
@@ -1194,18 +1195,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       triggerIncomingCallScreen(incoming);
     });
 
-    const intervalId = setInterval(async () => {
-      if (!activeIncomingCall && !activeLiveKitCall) {
+    // 1. Check incoming call immediately on foreground
+    const checkIncomingCallNow = async () => {
+      if (activeIncomingCall || activeLiveKitCall || !effectiveUserId) return;
+      try {
         const res = await AICallService.checkActiveIncomingCall(effectiveUserId);
         if (res.hasIncomingCall && res.call) {
           triggerIncomingCallScreen(res.call);
         }
+      } catch (err) {
+        console.warn('[AppContext] Incoming call check error:', err);
       }
-    }, 2500);
+    };
+
+    if (AppState.currentState === 'active') {
+      checkIncomingCallNow();
+    }
+
+    // 2. Listen to app foreground transition
+    const appStateSub = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        checkIncomingCallNow();
+      }
+    });
+
+    // 3. Windowed polling: 10s short poll in [-2m, +3m], 30s slow poll in [-10m, -2m], zero in background/idle
+    let activePollTimer: any = null;
+
+    const runScheduledPollLoop = async () => {
+      if (activeIncomingCall || activeLiveKitCall || !effectiveUserId) return;
+
+      let nextCallTime: string | null = null;
+      try {
+        const scheduledCalls = await AICallService.getUpcomingCalls(effectiveUserId);
+        const upcoming = scheduledCalls.find((c: ScheduledAICall) => c.status === 'scheduled');
+        if (upcoming?.scheduledTime) {
+          nextCallTime = upcoming.scheduledTime;
+        }
+      } catch {}
+
+      const decision = PollingScheduler.evaluate({
+        appState: AppState.currentState as 'active' | 'background' | 'inactive',
+        scheduledCallTime: nextCallTime,
+      });
+
+      if (decision.shouldPoll && decision.intervalMs) {
+        await checkIncomingCallNow();
+        activePollTimer = setTimeout(runScheduledPollLoop, decision.intervalMs);
+      } else {
+        // Check schedule periodically every 60s while foregrounded to see if call entered window
+        activePollTimer = setTimeout(runScheduledPollLoop, 60000);
+      }
+    };
+
+    runScheduledPollLoop();
 
     return () => {
       unsubscribe();
-      clearInterval(intervalId);
+      appStateSub.remove();
+      if (activePollTimer) {
+        clearTimeout(activePollTimer);
+        activePollTimer = null;
+      }
     };
   }, [userProfile.id, activeIncomingCall, activeLiveKitCall]);
 

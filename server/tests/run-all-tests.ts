@@ -25,6 +25,7 @@ import { runLiveKitToggleTests } from './livekit-toggle.test.js';
 import { runCallLimitsTests } from './call-limits-enforcement.test.js';
 import { runPromptEnginesAuditTests } from './prompt-engines-audit.test.js';
 import { runMockDataMaskingTests } from './mock-data-masking.test.js';
+import { runPollingSchedulerTests } from './polling-scheduler.test.js';
 
 interface TestResult {
   name: string;
@@ -737,6 +738,25 @@ async function runTestSuite() {
       'Mock Data Masking, Empty State & Active Plan Integration (4 Scenarios)',
       false,
       err?.message || 'Mock data masking test suite failed'
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 20: Foreground Polling Scheduler (Fix #4)
+  // --------------------------------------------------------------------------
+  try {
+    const pollingPassed = await runPollingSchedulerTests();
+    recordTest(
+      'Foreground Polling Optimization & Windowed Scheduled Check (7 Scenarios)',
+      pollingPassed,
+      'Validates zero background polling, 10s short poll in [-2m, +3m], 30s slow poll in [-10m, -2m], and draft_device_tokens.sql.',
+      'Foreground Polling: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Foreground Polling Optimization & Windowed Scheduled Check (7 Scenarios)',
+      false,
+      err?.message || 'Polling scheduler test suite failed'
     );
   }
 
