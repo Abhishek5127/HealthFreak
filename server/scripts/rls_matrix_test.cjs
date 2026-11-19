@@ -89,6 +89,12 @@ async function runRlsMatrixTest() {
     { name: 'call_transcript_turns', key: 'user_id' },
     { name: 'call_extraction_jobs', key: 'user_id' },
     { name: 'issue_history', key: 'user_id' },
+    { name: 'daily_activity', key: 'user_id' },
+    { name: 'app_messages', key: 'user_id' },
+    { name: 'daily_checkins', key: 'user_id' },
+    { name: 'follow_ups', key: 'user_id' },
+    { name: 'scheduled_calls', key: 'user_id' },
+    { name: 'user_goals', key: 'user_id' },
   ];
 
   async function asUser(role, userId, fn) {
@@ -172,6 +178,24 @@ async function runRlsMatrixTest() {
           aInsert = true;
         } else if (t.name === 'issue_history') {
           await db.exec(`INSERT INTO issue_history (id, user_id, category) VALUES (gen_random_uuid(), '${userA}', 'pain')`);
+          aInsert = true;
+        } else if (t.name === 'daily_activity') {
+          await db.exec(`INSERT INTO daily_activity (user_id, activity_date) VALUES ('${userA}', CURRENT_DATE)`);
+          aInsert = true;
+        } else if (t.name === 'app_messages') {
+          await db.exec(`INSERT INTO app_messages (id, user_id, kind, body) VALUES (gen_random_uuid(), '${userA}', 'reminder', 'Drink water')`);
+          aInsert = true;
+        } else if (t.name === 'daily_checkins') {
+          await db.exec(`INSERT INTO daily_checkins (id, user_id, local_date, mood) VALUES ('${rowId}', '${userA}', CURRENT_DATE, 'energetic')`);
+          aInsert = true;
+        } else if (t.name === 'follow_ups') {
+          await db.exec(`INSERT INTO follow_ups (id, user_id, question, ask_after) VALUES (gen_random_uuid(), '${userA}', 'How is your knee?', NOW())`);
+          aInsert = true;
+        } else if (t.name === 'scheduled_calls') {
+          await db.exec(`INSERT INTO scheduled_calls (id, user_id, scheduled_for) VALUES (gen_random_uuid(), '${userA}', NOW())`);
+          aInsert = true;
+        } else if (t.name === 'user_goals') {
+          await db.exec(`INSERT INTO user_goals (id, user_id, goal_category, target_description) VALUES ('${rowId}', '${userA}', 'fitness', 'Run 5k')`);
           aInsert = true;
         }
       });

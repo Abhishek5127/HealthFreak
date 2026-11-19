@@ -25,10 +25,11 @@ DO $$
 DECLARE
   tbl TEXT;
   tables_with_user_id TEXT[] := ARRAY[
-    'daily_activity_logs', 'meals', 'meal_items', 'user_preferences',
+    'daily_activity', 'daily_activity_logs', 'meals', 'meal_items', 'user_preferences',
     'user_consents', 'calls', 'call_notes', 'user_issues', 'daily_health_snapshots',
     'health_conditions', 'exercise_plans', 'scheduled_followups',
-    'call_transcript_turns', 'call_extraction_jobs', 'issue_history'
+    'call_transcript_turns', 'call_extraction_jobs', 'issue_history',
+    'app_messages', 'daily_checkins', 'follow_ups', 'scheduled_calls', 'user_goals'
   ];
 BEGIN
   FOREACH tbl IN ARRAY tables_with_user_id
