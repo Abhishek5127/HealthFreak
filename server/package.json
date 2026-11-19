@@ -13,6 +13,7 @@
     "test": "tsx tests/run-all-tests.ts",
     "smoke": "node scripts/smoke_test.cjs",
     "migrate:apply": "node scripts/migrate_apply.cjs",
+    "staging:bootstrap": "node scripts/staging_bootstrap.cjs",
     "check:env": "node scripts/check_env.cjs",
     "coach:style-report": "tsx scripts/coach_style_report.ts",
     "retention:audit": "tsx scripts/retention_keep_last_n_audit.ts",
