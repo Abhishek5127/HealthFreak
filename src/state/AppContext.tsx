@@ -23,6 +23,7 @@ import { MealAnalysisResult } from '../types/meal';
 import { MealScannerService } from '../services/mealScannerService';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
 import { AppStorage } from '../storage';
+import { NavigationManager } from '../navigation/navigationManager';
 import { useAuth } from './AuthContext';
 import { ScheduledAICall, LiveKitTokenData, AICallService } from '../services/aiCallService';
 import { NotificationService } from '../services/notificationService';
@@ -222,11 +223,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeTab, setActiveTabState] = useState<TabType>('home');
   const [activeModal, setActiveModalState] = useState<ModalType>(null);
 
-  interface NavigationEntry {
-    tab: TabType;
-    modal: ModalType;
-  }
-  const navStackRef = React.useRef<NavigationEntry[]>([{ tab: 'home', modal: null }]);
+  const navManagerRef = React.useRef<NavigationManager>(new NavigationManager());
   const [userProfileState, setUserProfileState] = useState<UserProfile>(initialUserProfile);
   const [waterLoggedMl, setWaterLoggedMl] = useState<number>(0);
   const [waterTargetMl, setWaterTargetMl] = useState<number>(3200);
@@ -409,16 +406,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       voiceClient.endSession();
       setIsVoiceActiveState(false);
     }
-    const top = navStackRef.current[navStackRef.current.length - 1];
-    if (top && top.tab === tab && top.modal === null && activeTab === tab && activeModal === null) {
+    const changed = navManagerRef.current.pushTab(tab, activeTab, activeModal);
+    if (!changed) {
       return;
     }
     if (activeModal !== null) {
       setActiveModalState(null);
-    }
-    navStackRef.current.push({ tab, modal: null });
-    if (navStackRef.current.length > 50) {
-      navStackRef.current.splice(0, navStackRef.current.length - 50);
     }
     setActiveTabState(tab);
   };
@@ -430,18 +423,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         voiceClient.endSession();
         setIsVoiceActiveState(false);
       }
-      const top = navStackRef.current[navStackRef.current.length - 1];
-      if (!top || top.tab !== activeTab || top.modal !== modal) {
-        navStackRef.current.push({ tab: activeTab, modal });
-        if (navStackRef.current.length > 50) {
-          navStackRef.current.splice(0, navStackRef.current.length - 50);
-        }
-      }
+      navManagerRef.current.pushModal(modal, activeTab);
       setActiveModalState(modal);
     } else {
-      while (navStackRef.current.length > 1 && navStackRef.current[navStackRef.current.length - 1].modal !== null) {
-        navStackRef.current.pop();
-      }
+      navManagerRef.current.dismissAllModals();
       setActiveModalState(null);
     }
   };
@@ -1101,9 +1086,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     voiceClient.unlockAudio();
     const res = await AICallService.acceptCall(call.id);
     setActiveIncomingCall(null);
-    while (navStackRef.current.length > 1 && navStackRef.current[navStackRef.current.length - 1].modal === 'incoming_call') {
-      navStackRef.current.pop();
-    }
+    navManagerRef.current.removeModalFromStack('incoming_call');
     setActiveLiveKitCall({ call, livekit: res.livekit, greeting: res.greeting });
     setActiveModal('livekit_call');
   };
@@ -1111,10 +1094,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const declineIncomingCall = async (callId: string) => {
     await AICallService.declineCall(callId);
     setActiveIncomingCall(null);
-    while (navStackRef.current.length > 1 && navStackRef.current[navStackRef.current.length - 1].modal === 'incoming_call') {
-      navStackRef.current.pop();
-    }
-    const currentTop = navStackRef.current[navStackRef.current.length - 1] || { tab: 'home', modal: null };
+    navManagerRef.current.removeModalFromStack('incoming_call');
+    const currentTop = navManagerRef.current.getTopEntry();
     setActiveTabState(currentTop.tab);
     setActiveModalState(currentTop.modal);
   };
@@ -1126,10 +1107,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       Speech.stop().catch(() => {});
     } catch {}
     setActiveLiveKitCall(null);
-    while (navStackRef.current.length > 1 && navStackRef.current[navStackRef.current.length - 1].modal === 'livekit_call') {
-      navStackRef.current.pop();
-    }
-    const currentTop = navStackRef.current[navStackRef.current.length - 1] || { tab: 'home', modal: null };
+    navManagerRef.current.removeModalFromStack('livekit_call');
+    const currentTop = navManagerRef.current.getTopEntry();
     setActiveTabState(currentTop.tab);
     setActiveModalState(currentTop.modal);
   };
@@ -1148,32 +1127,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     }
 
-    while (navStackRef.current.length > 1) {
-      const top = navStackRef.current[navStackRef.current.length - 1];
-      if (top.tab === activeTab && top.modal === activeModal) {
-        navStackRef.current.pop();
-      } else {
-        break;
-      }
-    }
-
-    if (navStackRef.current.length > 0) {
-      const target = navStackRef.current[navStackRef.current.length - 1];
-      if (target.tab !== activeTab || target.modal !== activeModal) {
-        setActiveTabState(target.tab);
-        setActiveModalState(target.modal);
-        return true;
-      }
-    }
-
-    if (activeModal !== null) {
-      setActiveModalState(null);
-      return true;
-    }
-
-    if (activeTab !== 'home') {
-      setActiveTabState('home');
-      navStackRef.current = [{ tab: 'home', modal: null }];
+    const res = navManagerRef.current.handleBackPress(activeTab, activeModal);
+    if (res.handled) {
+      setActiveTabState(res.nextTab);
+      setActiveModalState(res.nextModal);
       return true;
     }
 

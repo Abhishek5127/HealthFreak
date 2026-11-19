@@ -34,6 +34,7 @@ import { runChatListPerfTests } from './chat-list-perf.test.js';
 import { runWidgetMidnightTests } from './widget-midnight.test.js';
 import { runStepFallbackTests } from './step-fallback.test.js';
 import { runVoiceReachabilityTests } from './voice-screen-reachability.test.js';
+import { runModalBackHandlerTests } from './modal-back-handler.test.js';
 
 interface TestResult {
   name: string;
@@ -895,6 +896,23 @@ async function runTestSuite() {
       'Voice Screens Reachability & Dead-Code Removal',
       false,
       err?.message || 'Voice reachability test failed'
+    );
+  }
+
+  // TEST 35: Modal Android Hardware Back Button Handling
+  try {
+    await runModalBackHandlerTests();
+    recordTest(
+      'Modal Android Hardware Back Handler & Stack Suite (5 Scenarios)',
+      true,
+      'Hardware back dismisses active modal; nested pop supported; root home exits app',
+      'Modal Back Handler: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Modal Android Hardware Back Handler & Stack Suite (5 Scenarios)',
+      false,
+      err?.message || 'Modal back handler test failed'
     );
   }
 
