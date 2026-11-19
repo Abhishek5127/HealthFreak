@@ -22,6 +22,7 @@ import * as Speech from 'expo-speech';
 import { MealAnalysisResult } from '../types/meal';
 import { MealScannerService } from '../services/mealScannerService';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
+import { AppStorage } from '../storage';
 import { useAuth } from './AuthContext';
 import { ScheduledAICall, LiveKitTokenData, AICallService } from '../services/aiCallService';
 import { NotificationService } from '../services/notificationService';
@@ -339,7 +340,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...totals,
       }));
 
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_TODAYS_MEALS', JSON.stringify(nextMeals)).catch(() => {});
+      AppStorage.setTodaysMeals(nextMeals).catch(() => {});
       return nextMeals;
     });
 
@@ -358,7 +359,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...totals,
       }));
 
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_TODAYS_MEALS', JSON.stringify(nextMeals)).catch(() => {});
+      AppStorage.setTodaysMeals(nextMeals).catch(() => {});
       return nextMeals;
     });
 
@@ -632,6 +633,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Restore saved survey assessment and active plan on startup
   useEffect(() => {
     async function loadSavedAssessment() {
+      // Run one-time idempotent migration (SecureStore -> AsyncStorage)
+      await AppStorage.runOneTimeMigration().catch(() => {});
+
       // Load active plan from backend
       fetchActivePlan().catch(() => {});
 
@@ -651,10 +655,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             // Restore saved meals if any exist
             let restoredMeals: MealAnalysisResult[] = [];
             try {
-              const savedMealsRaw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_TODAYS_MEALS');
-              if (savedMealsRaw) {
-                restoredMeals = JSON.parse(savedMealsRaw);
-              }
+              restoredMeals = await AppStorage.getTodaysMeals<MealAnalysisResult>([]);
             } catch {}
 
             setRecentMeals(restoredMeals);
@@ -722,14 +723,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         } catch {}
 
-        // Restore saved chat messages from storage
+        // Restore saved chat messages from storage (capped at 100)
         try {
-          const savedChatsRaw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_CHAT_MESSAGES');
-          if (savedChatsRaw) {
-            const parsedChats: ChatMessage[] = JSON.parse(savedChatsRaw);
-            if (Array.isArray(parsedChats) && parsedChats.length > 0) {
-              setChatMessages(parsedChats);
-            }
+          const parsedChats = await AppStorage.getChatMessages<ChatMessage>([]);
+          if (Array.isArray(parsedChats) && parsedChats.length > 0) {
+            setChatMessages(parsedChats);
           }
         } catch {}
       } catch (err: any) {
@@ -828,7 +826,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setChatMessages((prev) => {
       const next = [...prev, userMsg];
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+      AppStorage.setChatMessages(next).catch(() => {});
       return next;
     });
     setIsCoachTyping(true);
@@ -890,7 +888,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   }
                 : m
             );
-            expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+            AppStorage.setChatMessages(next).catch(() => {});
             return next;
           });
           setIsCoachTyping(false);
@@ -927,7 +925,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
             : m
         );
-        expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+        AppStorage.setChatMessages(next).catch(() => {});
         return next;
       });
       setIsCoachTyping(false);
@@ -942,12 +940,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     pedometerService.resetTodaySteps().catch(() => {});
     try {
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_SURVEY_ASSESSMENT');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_TODAYS_MEALS');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_WATER_LOGGED');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_WATER_LOGGED_DATE');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_CHAT_MESSAGES');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_USER_PROFILE');
+      await AppStorage.clearAllUserData();
     } catch {}
     setUserProfileState(initialUserProfile);
     setRecentMeals([]);
@@ -1007,7 +1000,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setChatMessages((prev) => {
       const next = [...prev, bedtimeMsg];
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+      AppStorage.setChatMessages(next).catch(() => {});
       return next;
     });
   };
@@ -1030,7 +1023,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setChatMessages((prev) => {
       const next = [...prev, wakeupMsg];
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+      AppStorage.setChatMessages(next).catch(() => {});
       return next;
     });
   };

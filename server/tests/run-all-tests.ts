@@ -29,6 +29,7 @@ import { runPollingSchedulerTests } from './polling-scheduler.test.js';
 import { runNullProfileSafetyTests } from './null-profile-safety.test.js';
 import { runCallServiceE2ETests } from './call-service-e2e.test.js';
 import { runSmokeTestHarness } from './smoke-test-runner.test.js';
+import { runAppStorageTests } from './app-storage.test.js';
 
 interface TestResult {
   name: string;
@@ -814,6 +815,22 @@ async function runTestSuite() {
       'Automated Smoke Test Runner & Staging Pre-Flight (2 Scenarios)',
       false,
       err?.message || 'Smoke test runner failed'
+    );
+  }
+
+  try {
+    const storagePassed = await runAppStorageTests();
+    recordTest(
+      'App Storage & Idempotent Migration Suite (5 Scenarios)',
+      storagePassed,
+      'Validates schema versioning, 100-msg capping, SecureStore->AsyncStorage migration, and clearAllUserData.',
+      'App Storage: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'App Storage & Idempotent Migration Suite (5 Scenarios)',
+      false,
+      err?.message || 'App storage test suite failed'
     );
   }
 
