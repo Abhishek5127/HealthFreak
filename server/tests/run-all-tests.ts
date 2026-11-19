@@ -32,6 +32,7 @@ import { runSmokeTestHarness } from './smoke-test-runner.test.js';
 import { runAppStorageTests } from './app-storage.test.js';
 import { runChatListPerfTests } from './chat-list-perf.test.js';
 import { runWidgetMidnightTests } from './widget-midnight.test.js';
+import { runStepFallbackTests } from './step-fallback.test.js';
 
 interface TestResult {
   name: string;
@@ -865,6 +866,22 @@ async function runTestSuite() {
       'Widget Midnight Rollover & Increment Queuing Suite (6 Scenarios)',
       false,
       err?.message || 'Widget midnight test failed'
+    );
+  }
+
+  try {
+    const stepFallbackPassed = await runStepFallbackTests();
+    recordTest(
+      'Step Sensor Fallback & Gating Suite (4 Scenarios)',
+      stepFallbackPassed,
+      'Validates STEP_FALLBACK_ACCEL=false default, unsupported banner, 10Hz cap, and foreground gating.',
+      'Step Fallback: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Step Sensor Fallback & Gating Suite (4 Scenarios)',
+      false,
+      err?.message || 'Step fallback test failed'
     );
   }
 

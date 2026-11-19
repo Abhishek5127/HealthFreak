@@ -69,6 +69,7 @@ export const DashboardScreen: React.FC = () => {
     setCustomWaterTarget,
     resetWaterLogged,
     pedometerState,
+    addSimulatedSteps,
     sleepSession,
     autoSleepPrompt,
     startSleep,
@@ -659,6 +660,22 @@ export const DashboardScreen: React.FC = () => {
             <Text style={styles.dbMetricSub}>
               {Math.round((pedometerState.steps / Math.max(1, pedometerState.stepGoal)) * 100)}% of {pedometerState.stepGoal.toLocaleString()} goal
             </Text>
+
+            {/* Without step sensor banner & manual entry (Rule #9) */}
+            {!pedometerState.isSensorSupported && (
+              <View style={styles.sensorFallbackBox}>
+                <Text style={styles.sensorFallbackText}>
+                  Step counting isn&apos;t supported on this device
+                </Text>
+                <Pressable
+                  style={styles.manualStepBtn}
+                  onPress={() => addSimulatedSteps(500)}
+                  hitSlop={6}
+                >
+                  <Text style={styles.manualStepBtnText}>+ Log 500 Steps</Text>
+                </Pressable>
+              </View>
+            )}
           </View>
 
           {/* Water */}
@@ -1664,5 +1681,30 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansRegular,
     fontSize: 10,
     color: Colors.textSecondary,
+  },
+  sensorFallbackBox: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  sensorFallbackText: {
+    fontFamily: Typography.fontFamilies.sansRegular,
+    fontSize: 10,
+    color: Colors.coralCTA,
+    marginBottom: 6,
+    lineHeight: 13,
+  },
+  manualStepBtn: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+  },
+  manualStepBtnText: {
+    fontFamily: Typography.fontFamilies.sansMedium,
+    fontSize: 10,
+    color: Colors.textPrimary,
   },
 });

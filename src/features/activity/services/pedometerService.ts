@@ -35,6 +35,8 @@ export class PedometerService {
   private isTrackingActive: boolean = false;
   private trackingEngine: 'hardware' | 'motion' | 'idle' = 'idle';
   private appStateSubscription: { remove: () => void } | null = null;
+  // Rule #9: JS Accelerometer fallback OFF by default
+  private stepFallbackAccelEnabled: boolean = process.env.EXPO_PUBLIC_STEP_FALLBACK_ACCEL === 'true';
 
   // Accelerometer step detector state
   private lastStepTimestamp: number = 0;
@@ -106,6 +108,7 @@ export class PedometerService {
       permissionStatus: this.permissionState,
       hasPermission: this.permissionState === 'granted',
       isAvailable: this.isAvailable ?? (Platform.OS !== 'web'),
+      isSensorSupported: (this.isAvailable !== false && Platform.OS !== 'web') || this.stepFallbackAccelEnabled,
       isTracking: this.isTrackingActive,
       trackingEngine: this.trackingEngine,
       history: [],
@@ -115,6 +118,18 @@ export class PedometerService {
       source: 'device',
       updatedAt: new Date().toISOString(),
     };
+  }
+
+  public isStepFallbackAccelEnabled(): boolean {
+    return this.stepFallbackAccelEnabled;
+  }
+
+  public setStepFallbackAccelEnabled(enabled: boolean): void {
+    this.stepFallbackAccelEnabled = enabled;
+  }
+
+  public async logManualSteps(count: number): Promise<PedometerState> {
+    return this.addSimulatedSteps(count);
   }
 
   /**
@@ -214,8 +229,10 @@ export class PedometerService {
     if (perm !== 'granted') {
       const requested = await this.requestPermissions();
       if (requested !== 'granted') {
-        // Even without hardware pedometer permission, attempt accelerometer tracking if available
-        this.startAccelerometerTracking();
+        // Fallback to accelerometer only if explicitly enabled (Rule #9)
+        if (this.stepFallbackAccelEnabled) {
+          this.startAccelerometerTracking();
+        }
         return false;
       }
     }
@@ -278,7 +295,9 @@ export class PedometerService {
     // (This eliminates the erratic oscillation bug between NativeStepCounter total steps and watchStepCount delta steps!)
     if (!nativeActive) {
       this.registerHardwareListener();
-      this.startAccelerometerTracking();
+      if (this.stepFallbackAccelEnabled) {
+        this.startAccelerometerTracking();
+      }
     }
 
     // Broadcast current state to all subscribers
@@ -354,6 +373,7 @@ export class PedometerService {
       hasPermission: this.permissionState === 'granted',
       permissionStatus: this.permissionState,
       isAvailable: this.isAvailable ?? (Platform.OS !== 'web'),
+      isSensorSupported: (this.isAvailable !== false && Platform.OS !== 'web') || this.stepFallbackAccelEnabled,
       history: [],
       lastSyncedAt: null,
       updatedAt: new Date().toISOString(),
@@ -546,6 +566,16 @@ export class PedometerService {
   }
 
   private startAccelerometerTracking(): void {
+    // Rule #9: JS Accelerometer fallback OFF by default
+    if (!this.stepFallbackAccelEnabled) {
+      return;
+    }
+
+    // Rule #9: Foreground only
+    if (AppState.currentState !== 'active') {
+      return;
+    }
+
     if (this.accelSubscription) {
       try {
         this.accelSubscription.remove();
@@ -554,8 +584,8 @@ export class PedometerService {
     }
 
     try {
-      // 50ms interval = 20Hz sampling rate (optimal for walking cadence without battery drain)
-      Accelerometer.setUpdateInterval(50);
+      // Rule #9: At most 10 Hz sampling rate (100ms interval)
+      Accelerometer.setUpdateInterval(100);
 
       this.accelSubscription = Accelerometer.addListener(async ({ x, y, z }) => {
         if (!this.isTrackingActive) return;
@@ -754,8 +784,20 @@ export class PedometerService {
 
           const summary = await this.getCurrentTodaySummary();
           this.notifyListeners(summary);
+
+          // Resume foreground-only accelerometer if fallback is active
+          if (this.stepFallbackAccelEnabled && this.isTrackingActive && this.trackingEngine === 'motion') {
+            this.startAccelerometerTracking();
+          }
         } else if (nextAppState === 'background' || nextAppState === 'inactive') {
-          // App backgrounded: commit accumulated session steps
+          // App backgrounded: rule #9 requires accelerometer to be foreground-only
+          if (this.accelSubscription) {
+            try {
+              this.accelSubscription.remove();
+            } catch {}
+            this.accelSubscription = null;
+          }
+          // Commit accumulated session steps
           await this.persistCurrentState();
         }
       }

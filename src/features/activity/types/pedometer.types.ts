@@ -31,6 +31,7 @@ export interface PedometerState extends StepSummary {
   permissionStatus: PedometerPermissionState;
   hasPermission: boolean;
   isAvailable: boolean;
+  isSensorSupported: boolean;
   isTracking: boolean;
   trackingEngine: 'hardware' | 'motion' | 'idle';
   history: StepSummary[];
