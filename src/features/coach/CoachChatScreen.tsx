@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useMemo, memo } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   TextInput,
   Pressable,
   ScrollView,
+  FlatList,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
@@ -19,11 +20,86 @@ import {
   Calendar,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
+import { ChatMessage } from '../../types';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
 import { HealthFreakLogo } from '../../components/common/HealthFreakLogo';
-import { voiceClient } from '../../services/voiceClient';
+
+interface ChatBubbleItemProps {
+  msg: ChatMessage;
+  onActionLink: (type: string) => void;
+}
+
+const ChatBubbleItem = memo<ChatBubbleItemProps>(
+  ({ msg, onActionLink }) => {
+    const isUser = msg.sender === 'user';
+
+    return (
+      <View
+        style={[
+          styles.messageRow,
+          isUser ? styles.messageRowUser : styles.messageRowCoach,
+        ]}
+      >
+        {!isUser && (
+          <View style={styles.bubbleMiniAvatar}>
+            <Sparkles size={14} color={Colors.softYellow} />
+          </View>
+        )}
+
+        <View
+          style={[
+            styles.bubbleContainer,
+            isUser ? styles.bubbleUser : styles.bubbleCoach,
+          ]}
+        >
+          <Text
+            style={[
+              styles.messageText,
+              isUser ? styles.messageTextUser : styles.messageTextCoach,
+            ]}
+          >
+            {msg.text}
+          </Text>
+
+          {msg.actionLink && (
+            <Pressable
+              style={styles.actionLinkButton}
+              onPress={() => onActionLink(msg.actionLink!.type)}
+            >
+              <Text style={styles.actionLinkLabel}>
+                {msg.actionLink.label}
+              </Text>
+              <ArrowUpRight size={14} color={Colors.coralCTA} />
+            </Pressable>
+          )}
+
+          <View style={styles.bubbleFooterRow}>
+            <Text
+              style={[
+                styles.timestampText,
+                isUser ? styles.timestampUser : styles.timestampCoach,
+              ]}
+            >
+              {msg.timestamp}
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  },
+  (prev, next) => {
+    return (
+      prev.msg.id === next.msg.id &&
+      prev.msg.text === next.msg.text &&
+      prev.msg.timestamp === next.msg.timestamp &&
+      prev.msg.actionLink?.type === next.msg.actionLink?.type &&
+      prev.msg.actionLink?.label === next.msg.actionLink?.label
+    );
+  }
+);
+ChatBubbleItem.displayName = 'ChatBubbleItem';
 
 export const CoachChatScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -38,14 +114,10 @@ export const CoachChatScreen: React.FC = () => {
   } = useApp();
 
   const [inputText, setInputText] = useState<string>('');
-  const scrollViewRef = useRef<any>(null);
 
-  useEffect(() => {
-    // Scroll to bottom when messages change
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 150);
-  }, [chatMessages, isCoachTyping]);
+  const invertedMessages = useMemo(() => {
+    return [...chatMessages].reverse();
+  }, [chatMessages]);
 
   const handleSend = () => {
     if (!inputText.trim()) return;
@@ -66,6 +138,47 @@ export const CoachChatScreen: React.FC = () => {
       setActiveModal('checkin');
     }
   };
+
+  const renderItem = ({ item }: { item: ChatMessage }) => (
+    <ChatBubbleItem msg={item} onActionLink={handleActionLink} />
+  );
+
+  const renderListHeader = () => (
+    <View>
+      {/* Animated Typing Indicator */}
+      {isCoachTyping && (
+        <View style={[styles.messageRow, styles.messageRowCoach]}>
+          <View style={styles.bubbleMiniAvatar}>
+            <Sparkles size={14} color={Colors.softYellow} />
+          </View>
+          <View style={[styles.bubbleContainer, styles.bubbleCoach, styles.typingBubble]}>
+            <View style={styles.typingDot} />
+            <View style={[styles.typingDot, styles.typingDotDelay1]} />
+            <View style={[styles.typingDot, styles.typingDotDelay2]} />
+          </View>
+        </View>
+      )}
+
+      {/* Suggested Quick Reply Chips (Rendered as header in inverted list, so visually at bottom) */}
+      {chatMessages.length > 0 &&
+        chatMessages[chatMessages.length - 1].suggestions && (
+          <View style={styles.suggestionsContainer}>
+            <Text style={styles.suggestionsTitle}>Suggested Prompts</Text>
+            <View style={styles.chipsRow}>
+              {chatMessages[chatMessages.length - 1].suggestions!.map((prompt, idx) => (
+                <Pressable
+                  key={idx}
+                  style={styles.suggestionChip}
+                  onPress={() => handleSuggestionPress(prompt)}
+                >
+                  <Text style={styles.chipText}>{prompt}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
+    </View>
+  );
 
   return (
     <KeyboardAvoidingView
@@ -110,17 +223,16 @@ export const CoachChatScreen: React.FC = () => {
       </View>
 
       {/* 2. Messages List */}
-      <ScrollView
-        ref={scrollViewRef}
-        style={styles.messagesScrollView}
-        contentContainerStyle={[
-          styles.messagesContent,
-          chatMessages.length === 0 && styles.messagesContentEmpty,
-          { paddingBottom: Spacing.layout.tabBarHeight + 70 },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        {chatMessages.length === 0 ? (
+      {chatMessages.length === 0 ? (
+        <ScrollView
+          style={styles.messagesScrollView}
+          contentContainerStyle={[
+            styles.messagesContent,
+            styles.messagesContentEmpty,
+            { paddingBottom: Spacing.layout.tabBarHeight + 70 },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
           <View style={styles.emptyContainer}>
             <View style={styles.emptyAvatar}>
               <HealthFreakLogo size={52} animated={false} />
@@ -145,100 +257,29 @@ export const CoachChatScreen: React.FC = () => {
               ))}
             </View>
           </View>
-        ) : (
-          chatMessages.map((msg) => {
-          const isUser = msg.sender === 'user';
-
-          return (
-            <View
-              key={msg.id}
-              style={[
-                styles.messageRow,
-                isUser ? styles.messageRowUser : styles.messageRowCoach,
-              ]}
-            >
-              {!isUser && (
-                <View style={styles.bubbleMiniAvatar}>
-                  <Sparkles size={14} color={Colors.softYellow} />
-                </View>
-              )}
-
-              <View
-                style={[
-                  styles.bubbleContainer,
-                  isUser ? styles.bubbleUser : styles.bubbleCoach,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.messageText,
-                    isUser ? styles.messageTextUser : styles.messageTextCoach,
-                  ]}
-                >
-                  {msg.text}
-                </Text>
-
-                {/* Optional Action Link inside message */}
-                {msg.actionLink && (
-                  <Pressable
-                    style={styles.actionLinkButton}
-                    onPress={() => handleActionLink(msg.actionLink!.type)}
-                  >
-                    <Text style={styles.actionLinkLabel}>
-                      {msg.actionLink.label}
-                    </Text>
-                    <ArrowUpRight size={14} color={Colors.coralCTA} />
-                  </Pressable>
-                )}
-
-                <View style={styles.bubbleFooterRow}>
-                  <Text
-                    style={[
-                      styles.timestampText,
-                      isUser ? styles.timestampUser : styles.timestampCoach,
-                    ]}
-                  >
-                    {msg.timestamp}
-                  </Text>
-                </View>
-              </View>
-            </View>
-          );
-        }))}
-
-        {/* Animated Typing Indicator */}
-        {isCoachTyping && (
-          <View style={[styles.messageRow, styles.messageRowCoach]}>
-            <View style={styles.bubbleMiniAvatar}>
-              <Sparkles size={14} color={Colors.softYellow} />
-            </View>
-            <View style={[styles.bubbleContainer, styles.bubbleCoach, styles.typingBubble]}>
-              <View style={styles.typingDot} />
-              <View style={[styles.typingDot, styles.typingDotDelay1]} />
-              <View style={[styles.typingDot, styles.typingDotDelay2]} />
-            </View>
-          </View>
-        )}
-
-        {/* Suggested Quick Reply Chips */}
-        {chatMessages.length > 0 &&
-          chatMessages[chatMessages.length - 1].suggestions && (
-            <View style={styles.suggestionsContainer}>
-              <Text style={styles.suggestionsTitle}>Suggested Prompts</Text>
-              <View style={styles.chipsRow}>
-                {chatMessages[chatMessages.length - 1].suggestions!.map((prompt, idx) => (
-                  <Pressable
-                    key={idx}
-                    style={styles.suggestionChip}
-                    onPress={() => handleSuggestionPress(prompt)}
-                  >
-                    <Text style={styles.chipText}>{prompt}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          )}
-      </ScrollView>
+        </ScrollView>
+      ) : (
+        <FlatList
+          data={invertedMessages}
+          inverted={true}
+          renderItem={renderItem}
+          keyExtractor={(item) => item.id}
+          ListHeaderComponent={renderListHeader}
+          initialNumToRender={15}
+          maxToRenderPerBatch={10}
+          windowSize={11}
+          removeClippedSubviews={Platform.OS === 'android'}
+          showsVerticalScrollIndicator={false}
+          style={styles.messagesScrollView}
+          contentContainerStyle={[
+            styles.messagesContent,
+            {
+              paddingTop: Spacing.layout.tabBarHeight + 70,
+              paddingBottom: 16,
+            },
+          ]}
+        />
+      )}
 
       {/* 3. Input Toolbar anchored above bottom tab bar */}
       <View

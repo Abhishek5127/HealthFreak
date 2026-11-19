@@ -30,6 +30,7 @@ import { runNullProfileSafetyTests } from './null-profile-safety.test.js';
 import { runCallServiceE2ETests } from './call-service-e2e.test.js';
 import { runSmokeTestHarness } from './smoke-test-runner.test.js';
 import { runAppStorageTests } from './app-storage.test.js';
+import { runChatListPerfTests } from './chat-list-perf.test.js';
 
 interface TestResult {
   name: string;
@@ -831,6 +832,22 @@ async function runTestSuite() {
       'App Storage & Idempotent Migration Suite (5 Scenarios)',
       false,
       err?.message || 'App storage test suite failed'
+    );
+  }
+
+  try {
+    const chatListPassed = await runChatListPerfTests();
+    recordTest(
+      'Chat List 500-Message Virtualization & Memoization Benchmark (3 Scenarios)',
+      chatListPassed,
+      'Measures inverted array transformation, memoized bubble comparator throughput, and footer placement.',
+      'Chat List Perf: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Chat List 500-Message Virtualization & Memoization Benchmark (3 Scenarios)',
+      false,
+      err?.message || 'Chat list performance test failed'
     );
   }
 
