@@ -3,10 +3,17 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requestWidgetUpdate } from 'react-native-android-widget';
 import { WaterBottleWidget } from './WaterBottleWidget';
+import {
+  getDeviceLocalDate,
+  WidgetStateManager,
+  WIDGET_STORAGE_KEYS,
+  WidgetData,
+  PendingIncrement,
+} from './widgetStateManager';
 
-export const ASYNC_STORAGE_WATER_LOGGED_KEY = 'HEALTHFREAK_WATER_LOGGED';
-export const ASYNC_STORAGE_WATER_TARGET_KEY = 'HEALTHFREAK_WATER_TARGET_ML';
-export const ASYNC_STORAGE_WATER_LOGGED_DATE_KEY = 'HEALTHFREAK_WATER_LOGGED_DATE';
+export const ASYNC_STORAGE_WATER_LOGGED_KEY = WIDGET_STORAGE_KEYS.LEGACY_LOGGED;
+export const ASYNC_STORAGE_WATER_TARGET_KEY = WIDGET_STORAGE_KEYS.WATER_TARGET;
+export const ASYNC_STORAGE_WATER_LOGGED_DATE_KEY = WIDGET_STORAGE_KEYS.LEGACY_DATE;
 
 export interface WaterWidgetState {
   waterLoggedMl: number;
@@ -16,61 +23,44 @@ export interface WaterWidgetState {
   date: string;
 }
 
-function getLocalDateString(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 /**
  * Retrieves the current water hydration state from local storage for the widget.
- * Automatically checks for midnight rollover: if the day has changed, resets water to 0ml!
+ * Rule #18: A stale date renders 0ml immediately upon date rollover!
  */
-export async function getWaterWidgetState(): Promise<WaterWidgetState> {
-  const todayStr = getLocalDateString();
+export async function getWaterWidgetState(now: Date = new Date()): Promise<WaterWidgetState> {
+  const todayStr = getDeviceLocalDate(now);
   try {
-    const [loggedRaw, targetRaw, dateRaw] = await Promise.all([
-      AsyncStorage.getItem(ASYNC_STORAGE_WATER_LOGGED_KEY),
-      AsyncStorage.getItem(ASYNC_STORAGE_WATER_TARGET_KEY),
-      AsyncStorage.getItem(ASYNC_STORAGE_WATER_LOGGED_DATE_KEY),
+    const [dataRaw, targetRaw, legacyLogged, legacyDate] = await Promise.all([
+      AsyncStorage.getItem(WIDGET_STORAGE_KEYS.WIDGET_DATA),
+      AsyncStorage.getItem(WIDGET_STORAGE_KEYS.WATER_TARGET),
+      AsyncStorage.getItem(WIDGET_STORAGE_KEYS.LEGACY_LOGGED),
+      AsyncStorage.getItem(WIDGET_STORAGE_KEYS.LEGACY_DATE),
     ]);
 
-    const waterTargetMl = targetRaw ? Math.max(500, parseInt(targetRaw, 10) || 3200) : 3200;
-
-    // Midnight Rollover Check: Reset daily water bottle to 0ml each new calendar day
-    if (dateRaw && dateRaw !== todayStr) {
-      const prevAmount = loggedRaw ? parseInt(loggedRaw, 10) || 0 : 0;
-      if (prevAmount > 0) {
-        await AsyncStorage.setItem(`HEALTHFREAK_WATER_HISTORY_${dateRaw}`, prevAmount.toString()).catch(() => {});
-      }
-      await AsyncStorage.setItem(ASYNC_STORAGE_WATER_LOGGED_KEY, '0');
-      await AsyncStorage.setItem(ASYNC_STORAGE_WATER_LOGGED_DATE_KEY, todayStr);
-
-      return {
-        waterLoggedMl: 0,
-        waterTargetMl,
-        percentage: 0,
-        isGoalReached: false,
-        date: todayStr,
+    let stored: WidgetData | null = null;
+    if (dataRaw) {
+      try {
+        stored = JSON.parse(dataRaw);
+      } catch {}
+    } else if (legacyDate) {
+      stored = {
+        date: legacyDate,
+        ml: parseInt(legacyLogged || '0', 10) || 0,
       };
     }
 
-    if (!dateRaw) {
-      await AsyncStorage.setItem(ASYNC_STORAGE_WATER_LOGGED_DATE_KEY, todayStr);
-    }
+    const waterTargetMl = targetRaw ? Math.max(500, parseInt(targetRaw, 10) || 3200) : 3200;
+    const evaluated = WidgetStateManager.evaluateRenderState(stored, waterTargetMl, now);
 
-    const waterLoggedMl = loggedRaw ? Math.max(0, parseInt(loggedRaw, 10) || 0) : 0;
-    const percentage = Math.round((waterLoggedMl / waterTargetMl) * 100);
-    const isGoalReached = waterLoggedMl >= waterTargetMl;
+    const percentage = Math.round((evaluated.waterLoggedMl / evaluated.waterTargetMl) * 100);
+    const isGoalReached = evaluated.waterLoggedMl >= evaluated.waterTargetMl;
 
     return {
-      waterLoggedMl,
-      waterTargetMl,
+      waterLoggedMl: evaluated.waterLoggedMl,
+      waterTargetMl: evaluated.waterTargetMl,
       percentage,
       isGoalReached,
-      date: todayStr,
+      date: evaluated.date,
     };
   } catch (error) {
     console.warn('[WaterWidgetStorage] Error reading widget state:', error);
@@ -85,51 +75,99 @@ export async function getWaterWidgetState(): Promise<WaterWidgetState> {
 }
 
 /**
- * Increments water consumption by the specified amount (defaults to 150ml)
- * and returns the updated state.
+ * Increments water consumption from the widget.
+ * Rule #18: If date != today, resets to 0 first, then adds amount.
+ * Appends increment to pending queue for in-app synchronization.
  */
-export async function addWaterFromWidget(amountMl: number = 150): Promise<WaterWidgetState> {
-  const current = await getWaterWidgetState();
-  const todayStr = getLocalDateString();
-  const nextLogged = current.waterLoggedMl + amountMl;
+export async function addWaterFromWidget(
+  amountMl: number = 150,
+  now: Date = new Date()
+): Promise<WaterWidgetState> {
+  const todayStr = getDeviceLocalDate(now);
 
   try {
-    await AsyncStorage.setItem(ASYNC_STORAGE_WATER_LOGGED_KEY, nextLogged.toString());
-    await AsyncStorage.setItem(ASYNC_STORAGE_WATER_LOGGED_DATE_KEY, todayStr);
+    const [dataRaw, queueRaw, targetRaw] = await Promise.all([
+      AsyncStorage.getItem(WIDGET_STORAGE_KEYS.WIDGET_DATA),
+      AsyncStorage.getItem(WIDGET_STORAGE_KEYS.PENDING_INCREMENTS),
+      AsyncStorage.getItem(WIDGET_STORAGE_KEYS.WATER_TARGET),
+    ]);
+
+    let stored: WidgetData | null = null;
+    if (dataRaw) {
+      try {
+        stored = JSON.parse(dataRaw);
+      } catch {}
+    }
+
+    let existingQueue: PendingIncrement[] = [];
+    if (queueRaw) {
+      try {
+        existingQueue = JSON.parse(queueRaw);
+      } catch {}
+    }
+
+    const { nextData, nextQueue } = WidgetStateManager.computeIncrement(
+      stored,
+      amountMl,
+      existingQueue,
+      now
+    );
+
+    const waterTargetMl = targetRaw ? Math.max(500, parseInt(targetRaw, 10) || 3200) : 3200;
+
+    await Promise.all([
+      AsyncStorage.setItem(WIDGET_STORAGE_KEYS.WIDGET_DATA, JSON.stringify(nextData)),
+      AsyncStorage.setItem(WIDGET_STORAGE_KEYS.PENDING_INCREMENTS, JSON.stringify(nextQueue)),
+      // Maintain legacy keys for compatibility
+      AsyncStorage.setItem(WIDGET_STORAGE_KEYS.LEGACY_LOGGED, nextData.ml.toString()),
+      AsyncStorage.setItem(WIDGET_STORAGE_KEYS.LEGACY_DATE, nextData.date),
+    ]);
+
+    const percentage = Math.round((nextData.ml / waterTargetMl) * 100);
+    const isGoalReached = nextData.ml >= waterTargetMl;
+
+    return {
+      waterLoggedMl: nextData.ml,
+      waterTargetMl,
+      percentage,
+      isGoalReached,
+      date: todayStr,
+    };
   } catch (error) {
-    console.warn('[WaterWidgetStorage] Error persisting incremented water:', error);
+    console.warn('[WaterWidgetStorage] Error adding water from widget:', error);
+    return {
+      waterLoggedMl: amountMl,
+      waterTargetMl: 3200,
+      percentage: Math.round((amountMl / 3200) * 100),
+      isGoalReached: false,
+      date: todayStr,
+    };
   }
-
-  const percentage = Math.round((nextLogged / current.waterTargetMl) * 100);
-  const isGoalReached = nextLogged >= current.waterTargetMl;
-
-  return {
-    waterLoggedMl: nextLogged,
-    waterTargetMl: current.waterTargetMl,
-    percentage,
-    isGoalReached,
-    date: todayStr,
-  };
 }
 
 /**
- * Saves given values to storage and broadcasts an immediate update
- * to all instances of the WaterBottleWidget on the Android home screen.
+ * Saves in-app values to storage and broadcasts an update to the home screen widget.
  */
 export async function syncWidgetStateToHomeScreen(
   waterLoggedMl: number,
   waterTargetMl: number,
-  lastAddedAmount?: number
+  lastAddedAmountOrNow?: number | Date
 ): Promise<void> {
   try {
-    const todayStr = getLocalDateString();
+    const now = lastAddedAmountOrNow instanceof Date ? lastAddedAmountOrNow : new Date();
+    const todayStr = getDeviceLocalDate(now);
+    const widgetData: WidgetData = {
+      date: todayStr,
+      ml: waterLoggedMl,
+    };
+
     await Promise.all([
-      AsyncStorage.setItem(ASYNC_STORAGE_WATER_LOGGED_KEY, waterLoggedMl.toString()),
-      AsyncStorage.setItem(ASYNC_STORAGE_WATER_TARGET_KEY, waterTargetMl.toString()),
-      AsyncStorage.setItem(ASYNC_STORAGE_WATER_LOGGED_DATE_KEY, todayStr),
+      AsyncStorage.setItem(WIDGET_STORAGE_KEYS.WIDGET_DATA, JSON.stringify(widgetData)),
+      AsyncStorage.setItem(WIDGET_STORAGE_KEYS.WATER_TARGET, waterTargetMl.toString()),
+      AsyncStorage.setItem(WIDGET_STORAGE_KEYS.LEGACY_LOGGED, waterLoggedMl.toString()),
+      AsyncStorage.setItem(WIDGET_STORAGE_KEYS.LEGACY_DATE, todayStr),
     ]);
 
-    // Request the native Android launcher to redraw the widget
     if (Platform.OS === 'android') {
       requestWidgetUpdate({
         widgetName: 'WaterBottleWidget',
@@ -141,13 +179,25 @@ export async function syncWidgetStateToHomeScreen(
             widgetHeight={widgetInfo?.height}
           />
         ),
-        widgetNotFound: () => {
-          // Widget is not currently pinned on home screen; safe no-op
-        },
+        widgetNotFound: () => {},
       });
     }
   } catch (error: any) {
-    // Native modules might be unavailable on web or Expo Go
     console.warn('[WaterWidgetStorage] syncWidgetStateToHomeScreen note:', error?.message || error);
+  }
+}
+
+/**
+ * Drains and returns any pending widget increments queued while the app was closed.
+ */
+export async function drainPendingWidgetIncrements(): Promise<PendingIncrement[]> {
+  try {
+    const queueRaw = await AsyncStorage.getItem(WIDGET_STORAGE_KEYS.PENDING_INCREMENTS);
+    if (!queueRaw) return [];
+    const queue: PendingIncrement[] = JSON.parse(queueRaw);
+    await AsyncStorage.removeItem(WIDGET_STORAGE_KEYS.PENDING_INCREMENTS);
+    return Array.isArray(queue) ? queue : [];
+  } catch {
+    return [];
   }
 }

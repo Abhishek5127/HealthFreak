@@ -31,6 +31,7 @@ import { runCallServiceE2ETests } from './call-service-e2e.test.js';
 import { runSmokeTestHarness } from './smoke-test-runner.test.js';
 import { runAppStorageTests } from './app-storage.test.js';
 import { runChatListPerfTests } from './chat-list-perf.test.js';
+import { runWidgetMidnightTests } from './widget-midnight.test.js';
 
 interface TestResult {
   name: string;
@@ -848,6 +849,22 @@ async function runTestSuite() {
       'Chat List 500-Message Virtualization & Memoization Benchmark (3 Scenarios)',
       false,
       err?.message || 'Chat list performance test failed'
+    );
+  }
+
+  try {
+    const widgetMidnightPassed = await runWidgetMidnightTests();
+    recordTest(
+      'Widget Midnight Rollover & Increment Queuing Suite (6 Scenarios)',
+      widgetMidnightPassed,
+      'Validates {date, ml} storage, stale date 0ml render, midnight reset on increment, and app reconciliation.',
+      'Widget Midnight: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Widget Midnight Rollover & Increment Queuing Suite (6 Scenarios)',
+      false,
+      err?.message || 'Widget midnight test failed'
     );
   }
 

@@ -30,7 +30,12 @@ import { PollingScheduler } from '../services/pollingScheduler';
 import { pedometerService, PedometerState } from '../features/activity/services/pedometerService';
 import { streakService } from '../services/streakService';
 import { sleepService, SleepSession, SleepHistoryItem, AutoSleepPrompt } from '../services/sleepService';
-import { syncWidgetStateToHomeScreen, getWaterWidgetState } from '../widgets/widgetStorage';
+import {
+  syncWidgetStateToHomeScreen,
+  getWaterWidgetState,
+  drainPendingWidgetIncrements,
+} from '../widgets/widgetStorage';
+import { WidgetStateManager } from '../widgets/widgetStateManager';
 import { ActivitySyncService } from '../features/activity/services/activitySyncService';
 import { getLocalDateString } from '../features/activity/utils/stepDateUtils';
 import { HealthSyncService } from '../services/healthSyncService';
@@ -683,18 +688,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 syncWidgetStateToHomeScreen(0, waterTargetMl).catch(() => {});
               } else {
                 const widgetState = await getWaterWidgetState();
-                if (typeof widgetState.waterLoggedMl === 'number' && widgetState.waterLoggedMl > 0) {
-                  setWaterLoggedMl(widgetState.waterLoggedMl);
-                } else {
-                  const savedWaterRaw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED');
-                  if (savedWaterRaw) {
-                    const pWater = parseInt(savedWaterRaw, 10);
-                    if (!isNaN(pWater) && pWater >= 0) {
-                      setWaterLoggedMl(pWater);
-                      syncWidgetStateToHomeScreen(pWater, waterTargetMl).catch(() => {});
-                    }
-                  }
+                const pendingIncrements = await drainPendingWidgetIncrements();
+                let effectiveWater = widgetState.waterLoggedMl;
+                if (pendingIncrements.length > 0) {
+                  const reconciled = WidgetStateManager.reconcilePendingIncrements(
+                    effectiveWater,
+                    pendingIncrements
+                  );
+                  effectiveWater = reconciled.reconciledWaterMl;
+                  syncWidgetStateToHomeScreen(effectiveWater, waterTargetMl).catch(() => {});
                 }
+                setWaterLoggedMl(effectiveWater);
 
                 if (widgetState.waterTargetMl && widgetState.waterTargetMl > 0) {
                   setWaterTargetMl(widgetState.waterTargetMl);
@@ -757,9 +761,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             syncWidgetStateToHomeScreen(0, waterTargetMl).catch(() => {});
           } else {
             const widgetState = await getWaterWidgetState();
-            if (typeof widgetState.waterLoggedMl === 'number') {
+            const pendingIncrements = await drainPendingWidgetIncrements();
+            let effectiveWater = widgetState.waterLoggedMl;
+            if (pendingIncrements.length > 0) {
+              const reconciled = WidgetStateManager.reconcilePendingIncrements(
+                effectiveWater,
+                pendingIncrements
+              );
+              effectiveWater = reconciled.reconciledWaterMl;
+              syncWidgetStateToHomeScreen(effectiveWater, waterTargetMl).catch(() => {});
+            }
+            if (typeof effectiveWater === 'number') {
               setWaterLoggedMl((prev) =>
-                prev !== widgetState.waterLoggedMl ? widgetState.waterLoggedMl : prev
+                prev !== effectiveWater ? effectiveWater : prev
               );
             }
             if (widgetState.waterTargetMl && widgetState.waterTargetMl > 0) {
