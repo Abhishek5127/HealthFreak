@@ -1147,15 +1147,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return true;
     }
-    if (activeModal === 'voice_overlay') {
-      voiceClient.endSession();
-      livekitVoiceClient.disconnect();
-      try {
-        Speech.stop().catch(() => {});
-      } catch {}
-      setActiveModal(null);
-      return true;
-    }
 
     while (navStackRef.current.length > 1) {
       const top = navStackRef.current[navStackRef.current.length - 1];

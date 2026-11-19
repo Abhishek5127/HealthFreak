@@ -33,6 +33,7 @@ import { runAppStorageTests } from './app-storage.test.js';
 import { runChatListPerfTests } from './chat-list-perf.test.js';
 import { runWidgetMidnightTests } from './widget-midnight.test.js';
 import { runStepFallbackTests } from './step-fallback.test.js';
+import { runVoiceReachabilityTests } from './voice-screen-reachability.test.js';
 
 interface TestResult {
   name: string;
@@ -882,6 +883,18 @@ async function runTestSuite() {
       'Step Sensor Fallback & Gating Suite (4 Scenarios)',
       false,
       err?.message || 'Step fallback test failed'
+    );
+  }
+
+  // TEST 34: Voice Screens Reachability & Consolidation
+  try {
+    const voiceRes = await runVoiceReachabilityTests();
+    recordTest('Voice Screens Reachability & Dead-Code Removal', voiceRes.passed, voiceRes.details);
+  } catch (err: any) {
+    recordTest(
+      'Voice Screens Reachability & Dead-Code Removal',
+      false,
+      err?.message || 'Voice reachability test failed'
     );
   }
 

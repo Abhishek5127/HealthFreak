@@ -7,7 +7,6 @@ export type ModalType =
   | 'checkin'
   | 'activity_session'
   | 'lab_report'
-  | 'voice_overlay'
   | 'meal_scanner'
   | 'meal_result'
   | 'schedule_call'
