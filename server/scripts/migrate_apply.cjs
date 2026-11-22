@@ -217,6 +217,11 @@ async function main() {
       rollback: '009_rollback_relax_profile_constraints.sql',
       description: 'Relax profiles.name not-null and height_cm default',
     },
+    {
+      file: '010_enable_rls_all_public_tables.sql',
+      rollback: '010_rollback_enable_rls_all_public_tables.sql',
+      description: 'Enable RLS and strict owner/catalog policies on all remaining public tables',
+    },
   ];
 
   console.log(`\n[STEP 2: PLANNED MIGRATIONS INVENTORY]`);

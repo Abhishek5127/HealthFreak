@@ -108,6 +108,7 @@ async function runStagingBootstrap() {
     console.log('   - 007_remove_synthetic_alex_rls_backdoor.sql');
     console.log('   - 008_structured_user_commitments.sql');
     console.log('   - 009_relax_profile_constraints.sql');
+    console.log('   - 010_enable_rls_all_public_tables.sql');
     console.log('5. Execute post-migration verification queries:');
     console.log('   - Policies with qual/with_check LIKE "%usr_synthetic_alex%" == 0');
     console.log('   - Expected new tables exist: call_transcript_turns, call_extraction_jobs, issue_history, user_commitments');
@@ -163,10 +164,11 @@ async function runStagingBootstrap() {
       '006_issue_history_and_memory_hygiene.sql',
       '007_remove_synthetic_alex_rls_backdoor.sql',
       '008_structured_user_commitments.sql',
-      '009_relax_profile_constraints.sql'
+      '009_relax_profile_constraints.sql',
+      '010_enable_rls_all_public_tables.sql'
     ];
 
-    console.log('\n--- Transactionally Applying Migrations 005 - 009 ---');
+    console.log('\n--- Transactionally Applying Migrations 005 - 010 ---');
     const client = await pool.connect();
     try {
       await client.query('BEGIN');

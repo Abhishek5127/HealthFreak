@@ -53,9 +53,12 @@ node server/scripts/rls_matrix_test.cjs
 ```
 
 ### Step 2.3: Staging Rollback Procedure (If Migration Fails)
-If staging schema fails verification, roll back migrations 009 through 005 sequentially:
+If staging schema fails verification, roll back migrations 010 through 005 sequentially:
 
 ```powershell
+# Rollback 010 (disable RLS on newly covered tables)
+psql "$env:STAGING_DATABASE_URL" -f server/src/db/migrations/010_rollback_enable_rls_all_public_tables.sql
+
 # Rollback 009 (restore NOT NULL on profiles name/height if zero null rows)
 psql "$env:STAGING_DATABASE_URL" -f server/src/db/migrations/009_rollback_relax_profile_constraints.sql
 
@@ -126,7 +129,7 @@ $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
 pg_dump "$env:PRODUCTION_DATABASE_URL" --schema-only -f "server/backups/production_pre_005_schema_$timestamp.sql"
 ```
 
-### Step 5.2: Apply Migrations 005 - 009 to Production
+### Step 5.2: Apply Migrations 005 - 010 to Production
 ```powershell
 # Dry run verification on production target
 npm --prefix server run migrate:apply -- --target production
@@ -155,6 +158,7 @@ WHERE table_schema = 'public' AND table_name IN ('call_transcript_turns', 'call_
 ### Step 5.4: Production Database Rollback Procedure
 If any verification check fails, apply rollbacks in strict reverse order:
 ```powershell
+psql "$env:PRODUCTION_DATABASE_URL" -f server/src/db/migrations/010_rollback_enable_rls_all_public_tables.sql
 psql "$env:PRODUCTION_DATABASE_URL" -f server/src/db/migrations/009_rollback_relax_profile_constraints.sql
 psql "$env:PRODUCTION_DATABASE_URL" -f server/src/db/migrations/008_rollback_structured_user_commitments.sql
 psql "$env:PRODUCTION_DATABASE_URL" -f server/src/db/migrations/007_rollback_remove_synthetic_alex_rls_backdoor.sql

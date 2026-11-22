@@ -51,6 +51,7 @@ async function runRlsMatrixTest() {
     '007_remove_synthetic_alex_rls_backdoor.sql',
     '008_structured_user_commitments.sql',
     '009_relax_profile_constraints.sql',
+    '010_enable_rls_all_public_tables.sql',
   ];
 
   for (const f of migrationFiles) {
@@ -297,6 +298,7 @@ async function runRlsMatrixTest() {
     '007_remove_synthetic_alex_rls_backdoor.sql',
     '008_structured_user_commitments.sql',
     '009_relax_profile_constraints.sql',
+    '010_enable_rls_all_public_tables.sql',
   ];
   for (const ap of reApplies) {
     const apSql = fs.readFileSync(path.join(migDir, ap), 'utf8');
