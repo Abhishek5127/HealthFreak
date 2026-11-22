@@ -131,11 +131,12 @@ voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Reque
   }
 });
 
-// 1a-1. Coach Configuration (Rule H5: half-duplex and idle prompt settings)
+// 1a-1. Coach Configuration (Rule H5: half-duplex and idle prompt settings, Rule #9 step fallback)
 voiceRouter.get('/config/coach', (_req: Request, res: Response) => {
   res.json({
     half_duplex_enabled: process.env.COACH_HALF_DUPLEX !== 'false',
     idle_prompt_seconds: parseInt(process.env.COACH_IDLE_PROMPT_SECONDS || '20', 10),
+    step_fallback_accel: process.env.STEP_FALLBACK_ACCEL === 'true',
   });
 });
 

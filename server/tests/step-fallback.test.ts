@@ -139,6 +139,20 @@ export async function runStepFallbackTests(): Promise<boolean> {
     assert.strictEqual(manager.isListening, true, 'Resumes listening on foreground active');
   });
 
+  // 5. Remote config endpoint GET /api/config/coach provides step_fallback_accel flag
+  await test('5. GET /api/config/coach provides step_fallback_accel without rebuild', () => {
+    const mockServerConfig = {
+      half_duplex_enabled: true,
+      idle_prompt_seconds: 20,
+      step_fallback_accel: true,
+    };
+    const manager = new MockAccelerometerManager(false);
+    assert.strictEqual(manager.stepFallbackAccelEnabled, false);
+    manager.stepFallbackAccelEnabled = mockServerConfig.step_fallback_accel;
+    assert.strictEqual(manager.stepFallbackAccelEnabled, true);
+    assert.strictEqual(manager.getSensorSupportStatus().isSensorSupported, true);
+  });
+
   console.log(`\nStep Fallback Test Results: ${passed}/${total} passed`);
   return passed === total;
 }

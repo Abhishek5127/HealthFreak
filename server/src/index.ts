@@ -301,6 +301,15 @@ app.get('/api/auth/latest-session', (_req, res) => {
   res.status(404).json({ error: 'Session not found or expired' });
 });
 
+// Coach configuration endpoint for app-level flags (Rule H5 & Rule #9)
+app.get('/api/config/coach', (_req, res) => {
+  res.json({
+    half_duplex_enabled: process.env.COACH_HALF_DUPLEX !== 'false',
+    idle_prompt_seconds: parseInt(process.env.COACH_IDLE_PROMPT_SECONDS || '20', 10),
+    step_fallback_accel: process.env.STEP_FALLBACK_ACCEL === 'true',
+  });
+});
+
 // Voice AI Routes
 app.use('/api/voice', voiceRouter);
 app.use('/api/ai-calls', aiCallRouter);

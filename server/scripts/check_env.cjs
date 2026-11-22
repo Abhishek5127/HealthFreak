@@ -95,6 +95,27 @@ function validateEnv() {
     console.log('✅ PASS: SUPABASE_URL is configured');
   }
 
+  // 8. Call Limits & Coach Configuration in Effect
+  console.log('---------------------------------------------------------------');
+  console.log('CALL LIMITS & COACH CONFIGURATION (IN EFFECT):');
+  const softWrap = parseInt(process.env.CALL_SOFT_WRAP_SECONDS || '360', 10);
+  const hardEnd = parseInt(process.env.CALL_HARD_END_SECONDS || '480', 10);
+  const firstSoftWrap = parseInt(process.env.CALL_FIRST_SOFT_WRAP_SECONDS || '600', 10);
+  const firstHardEnd = parseInt(process.env.CALL_FIRST_HARD_END_SECONDS || '720', 10);
+  const crisisExt = parseInt(process.env.CALL_CRISIS_EXTENSION_SECONDS || '300', 10);
+  const idlePrompt = parseInt(process.env.COACH_IDLE_PROMPT_SECONDS || '20', 10);
+  const halfDuplex = process.env.COACH_HALF_DUPLEX !== 'false';
+  const stepFallback = process.env.STEP_FALLBACK_ACCEL === 'true';
+
+  console.log(`- CALL_SOFT_WRAP_SECONDS: ${softWrap}s (${(softWrap / 60).toFixed(1)}m) [source: ${process.env.CALL_SOFT_WRAP_SECONDS ? 'env' : 'default'}]`);
+  console.log(`- CALL_HARD_END_SECONDS: ${hardEnd}s (${(hardEnd / 60).toFixed(1)}m) [source: ${process.env.CALL_HARD_END_SECONDS ? 'env' : 'default'}]`);
+  console.log(`- CALL_FIRST_SOFT_WRAP_SECONDS: ${firstSoftWrap}s (${(firstSoftWrap / 60).toFixed(1)}m) [source: ${process.env.CALL_FIRST_SOFT_WRAP_SECONDS ? 'env' : 'default'}]`);
+  console.log(`- CALL_FIRST_HARD_END_SECONDS: ${firstHardEnd}s (${(firstHardEnd / 60).toFixed(1)}m) [source: ${process.env.CALL_FIRST_HARD_END_SECONDS ? 'env' : 'default'}]`);
+  console.log(`- CALL_CRISIS_EXTENSION_SECONDS: ${crisisExt}s (${(crisisExt / 60).toFixed(1)}m) [source: ${process.env.CALL_CRISIS_EXTENSION_SECONDS ? 'env' : 'default'}]`);
+  console.log(`- COACH_IDLE_PROMPT_SECONDS: ${idlePrompt}s [source: ${process.env.COACH_IDLE_PROMPT_SECONDS ? 'env' : 'default'}]`);
+  console.log(`- COACH_HALF_DUPLEX: ${halfDuplex} [source: ${process.env.COACH_HALF_DUPLEX !== undefined ? 'env' : 'default'}]`);
+  console.log(`- STEP_FALLBACK_ACCEL: ${stepFallback} [source: ${process.env.STEP_FALLBACK_ACCEL ? 'env' : 'default'}]`);
+
   console.log('---------------------------------------------------------------');
   if (warnings.length > 0) {
     console.log('⚠️  WARNINGS:');

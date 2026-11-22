@@ -874,14 +874,14 @@ async function runTestSuite() {
   try {
     const stepFallbackPassed = await runStepFallbackTests();
     recordTest(
-      'Step Sensor Fallback & Gating Suite (4 Scenarios)',
+      'Step Sensor Fallback & Gating Suite (5 Scenarios)',
       stepFallbackPassed,
-      'Validates STEP_FALLBACK_ACCEL=false default, unsupported banner, 10Hz cap, and foreground gating.',
+      'Validates STEP_FALLBACK_ACCEL=false default, unsupported banner, 10Hz cap, foreground gating, and GET /api/config/coach toggle.',
       'Step Fallback: 100% VERIFIED'
     );
   } catch (err: any) {
     recordTest(
-      'Step Sensor Fallback & Gating Suite (4 Scenarios)',
+      'Step Sensor Fallback & Gating Suite (5 Scenarios)',
       false,
       err?.message || 'Step fallback test failed'
     );

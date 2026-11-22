@@ -71,6 +71,7 @@ export class PedometerService {
       return this.getState();
     }
     this.isInitialized = true;
+    await this.fetchRemoteCoachConfig().catch(() => {});
     this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
 
     if (Platform.OS === 'web') {
@@ -443,6 +444,27 @@ export class PedometerService {
     }
 
     return weeklyData;
+  }
+
+  public async fetchRemoteCoachConfig(): Promise<void> {
+    try {
+      const backendUrl = process.env.EXPO_PUBLIC_BACKEND_URL;
+      if (!backendUrl) return;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2000);
+      const res = await fetch(`${backendUrl}/api/config/coach`, {
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data?.step_fallback_accel === 'boolean') {
+          this.stepFallbackAccelEnabled = data.step_fallback_accel;
+        }
+      }
+    } catch {
+      // Non-blocking fallback to local default
+    }
   }
 
   /**
