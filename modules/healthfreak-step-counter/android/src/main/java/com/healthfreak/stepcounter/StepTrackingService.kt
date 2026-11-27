@@ -11,12 +11,16 @@ import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
+import android.hardware.SensorEventListener2
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import java.text.NumberFormat
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 class StepTrackingService : Service(), SensorEventListener {
 
@@ -37,6 +41,81 @@ class StepTrackingService : Service(), SensorEventListener {
           s.sensorManager.flush(s)
         }
       } catch (_: Exception) {}
+    }
+
+    /**
+     * Actively synchronizes hardware step counter readings on-demand.
+     * Flushes the hardware sensor FIFO and invokes the callback with today's authoritative steps.
+     * Works even if the background service was killed or sleeping.
+     */
+    fun syncHardwareSensor(context: Context, onComplete: ((Long) -> Unit)? = null) {
+      val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+      val stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
+        ?: sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+
+      if (sensorManager == null || stepSensor == null) {
+        onComplete?.invoke(StepStorage.getTodaySteps(context))
+        return
+      }
+
+      val resolved = AtomicBoolean(false)
+      val handler = Handler(Looper.getMainLooper())
+      var listener: SensorEventListener2? = null
+
+      fun finishWithSteps(steps: Long) {
+        if (resolved.compareAndSet(false, true)) {
+          listener?.let {
+            try {
+              sensorManager.unregisterListener(it)
+            } catch (_: Exception) {}
+          }
+          onComplete?.invoke(steps)
+        }
+      }
+
+      listener = object : SensorEventListener2 {
+        override fun onSensorChanged(event: SensorEvent?) {
+          if (event != null && event.values.isNotEmpty()) {
+            val raw = event.values[0].toLong()
+            val computed = StepStorage.onRawSensorReading(context, raw)
+            // Update active service notification if running
+            instance?.let { s ->
+              try {
+                s.notificationManager.notify(NOTIFICATION_ID, s.buildNotification(computed))
+              } catch (_: Exception) {}
+            }
+            HealthfreakStepCounterModule.notifyStepUpdate(computed)
+            finishWithSteps(computed)
+          }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+        override fun onFlushCompleted(sensor: Sensor?) {
+          // Hardware FIFO flush completed
+          finishWithSteps(StepStorage.getTodaySteps(context))
+        }
+      }
+
+      val registered = sensorManager.registerListener(
+        listener,
+        stepSensor,
+        SensorManager.SENSOR_DELAY_FASTEST
+      )
+
+      if (!registered) {
+        finishWithSteps(StepStorage.getTodaySteps(context))
+      } else {
+        // Flush immediately to pull batched hardware sensor readings
+        try {
+          sensorManager.flush(listener)
+        } catch (_: Exception) {}
+
+        // Fallback safety timeout (2.5 seconds)
+        handler.postDelayed({
+          finishWithSteps(StepStorage.getTodaySteps(context))
+        }, 2500)
+      }
     }
 
     fun start(context: Context) {
@@ -67,14 +146,17 @@ class StepTrackingService : Service(), SensorEventListener {
     createNotificationChannel()
 
     if (stepSensor != null) {
-      // 30-second batching latency balances CPU sleep with responsive step updates
+      // 10-second batching latency balances CPU sleep with responsive step updates
       sensorManager.registerListener(
         this,
         stepSensor,
         SensorManager.SENSOR_DELAY_NORMAL,
-        30_000_000
+        10_000_000
       )
     }
+
+    // Schedule periodic background watchdog via JobScheduler
+    StepJobScheduler.schedulePeriodicSync(applicationContext)
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -89,6 +171,11 @@ class StepTrackingService : Service(), SensorEventListener {
       )
     } else {
       startForeground(NOTIFICATION_ID, notification)
+    }
+
+    // If restarting after being killed by OS, immediately flush hardware sensor
+    if (intent == null) {
+      flush()
     }
 
     return START_STICKY
@@ -112,21 +199,12 @@ class StepTrackingService : Service(), SensorEventListener {
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     super.onTaskRemoved(rootIntent)
-    // Keep foreground step counter service running even if user swipes app away from recents
+    // Keep foreground step counter service running even if user swipes app away from recents.
+    // Use JobScheduler for immediate recovery and periodic watchdog, which is exempt from
+    // Android 12+ ForegroundServiceStartNotAllowedException restrictions.
     if (StepStorage.isBackgroundTrackingEnabled(this)) {
-      val restartServiceIntent = Intent(applicationContext, StepTrackingService::class.java).also {
-        it.setPackage(packageName)
-      }
-      val restartServicePendingIntent = PendingIntent.getService(
-        this, 1, restartServiceIntent,
-        PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-      )
-      val alarmService = getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager
-      alarmService?.set(
-        android.app.AlarmManager.ELAPSED_REALTIME,
-        android.os.SystemClock.elapsedRealtime() + 1500,
-        restartServicePendingIntent
-      )
+      StepJobScheduler.scheduleImmediateRecovery(applicationContext)
+      StepJobScheduler.schedulePeriodicSync(applicationContext)
     }
   }
 
@@ -159,7 +237,7 @@ class StepTrackingService : Service(), SensorEventListener {
     }
   }
 
-  private fun buildNotification(steps: Long): Notification {
+  fun buildNotification(steps: Long): Notification {
     val formattedSteps = NumberFormat.getNumberInstance(Locale.US).format(steps)
     val goal = StepStorage.getStepGoal(this)
     val formattedGoal = NumberFormat.getNumberInstance(Locale.US).format(goal)
@@ -188,4 +266,3 @@ class StepTrackingService : Service(), SensorEventListener {
       .build()
   }
 }
-

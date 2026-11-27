@@ -251,21 +251,23 @@ export class PedometerService {
     if (Platform.OS === 'android') {
       try {
         const available = await NativeStepCounter.isSensorAvailable();
-        const nativeSteps = await NativeStepCounter.getTodaySteps();
-        if (this.currentSession) {
-          this.maxStepsSeenToday = Math.max(
-            this.maxStepsSeenToday,
-            this.currentSession.accumulatedSteps || 0,
-            nativeSteps
-          );
-          this.currentSession.accumulatedSteps = this.maxStepsSeenToday;
-          this.currentSession.sessionSteps = 0;
-          await StepPersistenceService.saveCurrentSession(this.currentSession);
+        if (available) {
+          const nativeSteps = await NativeStepCounter.getTodaySteps();
+          if (this.currentSession) {
+            this.maxStepsSeenToday = Math.max(
+              this.maxStepsSeenToday,
+              this.currentSession.accumulatedSteps || 0,
+              nativeSteps
+            );
+            this.currentSession.accumulatedSteps = this.maxStepsSeenToday;
+            this.currentSession.sessionSteps = 0;
+            await StepPersistenceService.saveCurrentSession(this.currentSession);
+          }
+          await NativeStepCounter.startBackgroundService();
+          nativeActive = true;
+          this.isNativeTrackingActive = true;
+          this.trackingEngine = 'hardware';
         }
-        await NativeStepCounter.startBackgroundService();
-        nativeActive = true;
-        this.isNativeTrackingActive = true;
-        this.trackingEngine = 'hardware';
       } catch (err) {
         console.warn('[PedometerService] Native step catch-up error:', err);
       }
@@ -292,6 +294,9 @@ export class PedometerService {
       }
     }
 
+    // Start periodic foreground hardware sync watchdog
+    this.startForegroundSync();
+
     // Only register expo-sensors hardware/accelerometer listener if native foreground service is NOT active
     // (This eliminates the erratic oscillation bug between NativeStepCounter total steps and watchStepCount delta steps!)
     if (!nativeActive) {
@@ -315,6 +320,7 @@ export class PedometerService {
     this.isTrackingActive = false;
     this.isNativeTrackingActive = false;
     this.trackingEngine = 'idle';
+    this.stopForegroundSync();
 
     if (this.subscription) {
       try {
@@ -774,11 +780,41 @@ export class PedometerService {
     }
   }
 
+  private foregroundSyncTimer: any = null;
+
+  private startForegroundSync(): void {
+    if (this.foregroundSyncTimer) clearInterval(this.foregroundSyncTimer);
+    this.foregroundSyncTimer = setInterval(async () => {
+      if (AppState.currentState === 'active' && this.isTrackingActive && Platform.OS === 'android') {
+        try {
+          const liveSteps = await NativeStepCounter.getTodaySteps();
+          if (liveSteps > 0 && this.currentSession && liveSteps > this.maxStepsSeenToday) {
+            this.maxStepsSeenToday = liveSteps;
+            this.currentSession.accumulatedSteps = liveSteps;
+            this.currentSession.sessionSteps = 0;
+            const summary = await this.getCurrentTodaySummary();
+            this.notifyListeners(summary);
+            this.persistDebounced(this.currentSession, summary);
+          }
+        } catch {}
+      }
+    }, 15000);
+  }
+
+  private stopForegroundSync(): void {
+    if (this.foregroundSyncTimer) {
+      clearInterval(this.foregroundSyncTimer);
+      this.foregroundSyncTimer = null;
+    }
+  }
+
   private setupAppStateListener(): void {
     this.appStateSubscription = AppState.addEventListener(
       'change',
       async (nextAppState: AppStateStatus) => {
         if (nextAppState === 'active' && this.isTrackingActive) {
+          this.startForegroundSync();
+
           // App came back to foreground: check date and sync steps
           const today = getLocalDateString();
           if (this.currentSession && this.currentSession.date !== today) {
@@ -788,20 +824,24 @@ export class PedometerService {
           }
 
           // Authoritative hardware catch-up: credit all steps taken while app was closed!
-          try {
-            const closedSteps = await NativeStepCounter.getTodaySteps();
-            if (closedSteps > 0 && this.currentSession) {
-              this.maxStepsSeenToday = Math.max(
-                this.maxStepsSeenToday,
-                this.currentSession.accumulatedSteps || 0,
-                closedSteps
-              );
-              this.currentSession.accumulatedSteps = this.maxStepsSeenToday;
-              this.currentSession.sessionSteps = 0;
-              await StepPersistenceService.saveCurrentSession(this.currentSession);
+          if (Platform.OS === 'android') {
+            try {
+              const closedSteps = await NativeStepCounter.getTodaySteps();
+              if (closedSteps > 0 && this.currentSession) {
+                this.maxStepsSeenToday = Math.max(
+                  this.maxStepsSeenToday,
+                  this.currentSession.accumulatedSteps || 0,
+                  closedSteps
+                );
+                this.currentSession.accumulatedSteps = this.maxStepsSeenToday;
+                this.currentSession.sessionSteps = 0;
+                await StepPersistenceService.saveCurrentSession(this.currentSession);
+              }
+              // Ensure persistent background service and JobScheduler are active
+              await NativeStepCounter.startBackgroundService();
+            } catch (err) {
+              console.warn('[PedometerService] AppState active native catch-up error:', err);
             }
-          } catch (err) {
-            console.warn('[PedometerService] AppState active native catch-up error:', err);
           }
 
           const summary = await this.getCurrentTodaySummary();
@@ -812,6 +852,8 @@ export class PedometerService {
             this.startAccelerometerTracking();
           }
         } else if (nextAppState === 'background' || nextAppState === 'inactive') {
+          this.stopForegroundSync();
+
           // App backgrounded: rule #9 requires accelerometer to be foreground-only
           if (this.accelSubscription) {
             try {

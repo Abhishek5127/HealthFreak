@@ -35,6 +35,7 @@ import { runWidgetMidnightTests } from './widget-midnight.test.js';
 import { runStepFallbackTests } from './step-fallback.test.js';
 import { runVoiceReachabilityTests } from './voice-screen-reachability.test.js';
 import { runModalBackHandlerTests } from './modal-back-handler.test.js';
+import { runPedometerBackgroundCatchUpTests } from './pedometer-background-catchup.test.js';
 
 interface TestResult {
   name: string;
@@ -913,6 +914,23 @@ async function runTestSuite() {
       'Modal Android Hardware Back Handler & Stack Suite (5 Scenarios)',
       false,
       err?.message || 'Modal back handler test failed'
+    );
+  }
+
+  // TEST 36: Pedometer Background Closed Catch-Up & Midnight Rollover
+  try {
+    const passed = await runPedometerBackgroundCatchUpTests();
+    recordTest(
+      'Pedometer Background Catch-Up & Midnight Rollover Suite (6 Scenarios)',
+      passed,
+      'Hardware steps caught up after 4-5h closed; morning steps preserved across midnight rollover',
+      'Pedometer Catch-Up & Resilience: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Pedometer Background Catch-Up & Midnight Rollover Suite (6 Scenarios)',
+      false,
+      err?.message || 'Pedometer background catch-up test failed'
     );
   }
 
