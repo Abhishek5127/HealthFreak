@@ -24,9 +24,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class StepTrackingService : Service(), SensorEventListener {
 
-  private lateinit var sensorManager: SensorManager
+  private var sensorManager: SensorManager? = null
   private var stepSensor: Sensor? = null
-  private lateinit var notificationManager: NotificationManager
+  private var notificationManager: NotificationManager? = null
 
   companion object {
     const val NOTIFICATION_ID = 8841
@@ -38,9 +38,9 @@ class StepTrackingService : Service(), SensorEventListener {
     fun flush() {
       try {
         instance?.let { s ->
-          s.sensorManager.flush(s)
+          s.sensorManager?.flush(s)
         }
-      } catch (_: Exception) {}
+      } catch (e: Exception) {}
     }
 
     /**
@@ -60,20 +60,8 @@ class StepTrackingService : Service(), SensorEventListener {
 
       val resolved = AtomicBoolean(false)
       val handler = Handler(Looper.getMainLooper())
-      var listener: SensorEventListener2? = null
 
-      fun finishWithSteps(steps: Long) {
-        if (resolved.compareAndSet(false, true)) {
-          listener?.let {
-            try {
-              sensorManager.unregisterListener(it)
-            } catch (_: Exception) {}
-          }
-          onComplete?.invoke(steps)
-        }
-      }
-
-      listener = object : SensorEventListener2 {
+      val sensorListener = object : SensorEventListener2 {
         override fun onSensorChanged(event: SensorEvent?) {
           if (event != null && event.values.isNotEmpty()) {
             val raw = event.values[0].toLong()
@@ -81,11 +69,12 @@ class StepTrackingService : Service(), SensorEventListener {
             // Update active service notification if running
             instance?.let { s ->
               try {
-                s.notificationManager.notify(NOTIFICATION_ID, s.buildNotification(computed))
-              } catch (_: Exception) {}
+                val nm = s.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.notify(NOTIFICATION_ID, s.buildNotification(computed))
+              } catch (e: Exception) {}
             }
             HealthfreakStepCounterModule.notifyStepUpdate(computed)
-            finishWithSteps(computed)
+            finish(computed)
           }
         }
 
@@ -93,27 +82,43 @@ class StepTrackingService : Service(), SensorEventListener {
 
         override fun onFlushCompleted(sensor: Sensor?) {
           // Hardware FIFO flush completed
-          finishWithSteps(StepStorage.getTodaySteps(context))
+          finish(StepStorage.getTodaySteps(context))
+        }
+
+        private fun finish(steps: Long) {
+          if (resolved.compareAndSet(false, true)) {
+            try {
+              sensorManager.unregisterListener(this)
+            } catch (e: Exception) {}
+            onComplete?.invoke(steps)
+          }
         }
       }
 
       val registered = sensorManager.registerListener(
-        listener,
+        sensorListener,
         stepSensor,
         SensorManager.SENSOR_DELAY_FASTEST
       )
 
       if (!registered) {
-        finishWithSteps(StepStorage.getTodaySteps(context))
+        if (resolved.compareAndSet(false, true)) {
+          onComplete?.invoke(StepStorage.getTodaySteps(context))
+        }
       } else {
         // Flush immediately to pull batched hardware sensor readings
         try {
-          sensorManager.flush(listener)
-        } catch (_: Exception) {}
+          sensorManager.flush(sensorListener)
+        } catch (e: Exception) {}
 
         // Fallback safety timeout (2.5 seconds)
         handler.postDelayed({
-          finishWithSteps(StepStorage.getTodaySteps(context))
+          if (resolved.compareAndSet(false, true)) {
+            try {
+              sensorManager.unregisterListener(sensorListener)
+            } catch (e: Exception) {}
+            onComplete?.invoke(StepStorage.getTodaySteps(context))
+          }
         }, 2500)
       }
     }
@@ -137,19 +142,19 @@ class StepTrackingService : Service(), SensorEventListener {
     super.onCreate()
     instance = this
     isRunning = true
-    notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     // Prioritize wake-up sensor variant so steps count reliably 24/7 even in deep Doze mode
-    stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
-      ?: sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+    stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
+      ?: sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
 
     createNotificationChannel()
 
-    if (stepSensor != null) {
+    stepSensor?.let { sensor ->
       // 10-second batching latency balances CPU sleep with responsive step updates
-      sensorManager.registerListener(
+      sensorManager?.registerListener(
         this,
-        stepSensor,
+        sensor,
         SensorManager.SENSOR_DELAY_NORMAL,
         10_000_000
       )
@@ -187,7 +192,7 @@ class StepTrackingService : Service(), SensorEventListener {
     val todaySteps = StepStorage.onRawSensorReading(this, rawSteps)
 
     // Update ongoing persistent notification
-    notificationManager.notify(NOTIFICATION_ID, buildNotification(todaySteps))
+    notificationManager?.notify(NOTIFICATION_ID, buildNotification(todaySteps))
 
     // Notify any active module listener
     HealthfreakStepCounterModule.notifyStepUpdate(todaySteps)
@@ -214,8 +219,8 @@ class StepTrackingService : Service(), SensorEventListener {
     }
     isRunning = false
     try {
-      sensorManager.unregisterListener(this)
-    } catch (_: Exception) {}
+      sensorManager?.unregisterListener(this)
+    } catch (e: Exception) {}
     super.onDestroy()
   }
 
@@ -233,7 +238,7 @@ class StepTrackingService : Service(), SensorEventListener {
         description = "Shows live step count and runs background step tracking"
         setShowBadge(false)
       }
-      notificationManager.createNotificationChannel(channel)
+      notificationManager?.createNotificationChannel(channel)
     }
   }
 

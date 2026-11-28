@@ -2,7 +2,6 @@ package com.healthfreak.stepcounter
 
 import android.app.job.JobParameters
 import android.app.job.JobService
-import android.os.Build
 
 /**
  * JobService invoked periodically or on recovery by Android JobScheduler.
@@ -24,10 +23,10 @@ class StepSyncJobService : JobService() {
       if (!StepTrackingService.isRunning) {
         StepTrackingService.start(context)
       }
-    } catch (_: Exception) {}
+    } catch (e: Exception) {}
 
     // Flush and synchronize hardware step counter reading
-    StepTrackingService.syncHardwareSensor(context) {
+    StepTrackingService.syncHardwareSensor(context) { _steps ->
       jobFinished(params, false)
     }
 

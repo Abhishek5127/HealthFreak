@@ -20,7 +20,7 @@ class HealthfreakStepCounterModule : Module() {
     fun notifyStepUpdate(steps: Long) {
       try {
         instance?.sendEvent("onStepCountChange", mapOf("steps" to steps.toDouble()))
-      } catch (_: Exception) {}
+      } catch (e: Exception) {}
     }
   }
 
@@ -106,7 +106,7 @@ class HealthfreakStepCounterModule : Module() {
             if (resolved.compareAndSet(false, true)) {
               try {
                 sensorManager.unregisterListener(this)
-              } catch (_: Exception) {}
+              } catch (e: Exception) {}
               val raw = event.values[0].toLong()
               StepStorage.resetTodaySteps(context, raw)
               promise.resolve(null)
@@ -131,7 +131,7 @@ class HealthfreakStepCounterModule : Module() {
           if (resolved.compareAndSet(false, true)) {
             try {
               sensorManager.unregisterListener(listener)
-            } catch (_: Exception) {}
+            } catch (e: Exception) {}
             StepStorage.resetTodaySteps(context, StepStorage.getLastRawReading(context))
             promise.resolve(null)
           }

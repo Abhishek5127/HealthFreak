@@ -4,7 +4,6 @@ import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
-import android.os.Build
 
 object StepJobScheduler {
   private const val PERIODIC_JOB_ID = 8842
@@ -26,7 +25,7 @@ object StepJobScheduler {
         .setPersisted(true) // Survives device reboots (requires RECEIVE_BOOT_COMPLETED)
 
       jobScheduler.schedule(builder.build())
-    } catch (_: Exception) {}
+    } catch (e: Exception) {}
   }
 
   /**
@@ -45,6 +44,6 @@ object StepJobScheduler {
         .setOverrideDeadline(3000L) // Must run within 3 seconds
 
       jobScheduler.schedule(builder.build())
-    } catch (_: Exception) {}
+    } catch (e: Exception) {}
   }
 }
