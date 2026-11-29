@@ -83,6 +83,10 @@ export class PedometerService {
     }
 
     await this.startTracking();
+    const todaySummary = await this.getCurrentTodaySummary();
+    if (todaySummary.steps > 0) {
+      syncService.recordSteps(todaySummary.steps, todaySummary.stepGoal, todaySummary.date).catch(() => {});
+    }
     return this.getState();
   }
 
@@ -263,6 +267,8 @@ export class PedometerService {
             this.currentSession.accumulatedSteps = this.maxStepsSeenToday;
             this.currentSession.sessionSteps = 0;
             await StepPersistenceService.saveCurrentSession(this.currentSession);
+            const goal = await StepPersistenceService.getStepGoal();
+            syncService.recordSteps(this.maxStepsSeenToday, goal, this.currentSession.date).catch(() => {});
           }
           await NativeStepCounter.startBackgroundService();
           nativeActive = true;
@@ -691,6 +697,7 @@ export class PedometerService {
           await StepPersistenceService.saveCurrentSession(this.currentSession);
         }
         await StepPersistenceService.saveDailySummary(summary);
+        syncService.recordSteps(result.steps, goal, summary.date).catch(() => {});
       }
     } catch (err) {
       console.warn('[PedometerService] iOS getStepCountAsync error:', err);
