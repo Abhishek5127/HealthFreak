@@ -104,7 +104,7 @@ Return STRICT JSON matching this schema:
   public static async analyzeMealImage(
     imageBuffer: Buffer,
     mimeType: string = 'image/jpeg',
-    userContext?: { name: string; healthGoals: string[]; userNote?: string }
+    userContext?: { userId?: string; name: string; healthGoals: string[]; userNote?: string }
   ): Promise<MealAnalysisResult> {
     const base64Data = imageBuffer.toString('base64');
 
@@ -182,7 +182,7 @@ Return STRICT JSON matching this schema:
    */
   public static buildNutritionReport(
     visionData: VisionResponse,
-    userContext?: { name: string; healthGoals: string[] }
+    userContext?: { name: string; healthGoals: string[]; userId?: string }
   ): MealAnalysisResult {
     const mealId = `meal_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
@@ -227,7 +227,7 @@ Return STRICT JSON matching this schema:
 
     return {
       id: mealId,
-      userId: 'usr_synthetic_alex',
+      userId: userContext?.userId || '',
       mealName: visionData.mealName,
       mealType: visionData.mealType as MealType,
       timestamp: now,

@@ -1,4 +1,6 @@
 import { config } from '../config/index.js';
+import { OpenerBudget, detectLeadingOpener } from '../coach/style/openerBudget.js';
+import { PromptFragmentsBuilder, SentenceLimiter, MAX_COACH_SENTENCES } from '../coach/promptFragments.js';
 
 export interface SarvamChatResult {
   text: string;
@@ -12,6 +14,12 @@ export interface AudioChunkEvent {
   audioBase64?: string;
   mimeType: string;
   sampleRate: number;
+}
+
+export function stripFormulaicOpener(text: string, userName?: string): string {
+  if (!text) return '';
+  const det = detectLeadingOpener(text, userName);
+  return det.hasOpener ? det.remainingText : text.trim();
 }
 
 export class SarvamService {
@@ -48,6 +56,8 @@ export class SarvamService {
       const form = new FormData();
       form.append('file', new Blob([audioBuffer], { type: cleanMime }), extension);
       form.append('model', 'saaras:v3');
+      form.append('language_code', 'hi-IN');
+      form.append('mode', 'codemix');
 
       const response = await fetch('https://api.sarvam.ai/speech-to-text', {
         method: 'POST',
@@ -79,8 +89,8 @@ export class SarvamService {
     if (!raw) return '';
 
     return raw
-      // Remove prefixes like "Coach Alex: " or "Assistant: "
-      .replace(/^(Coach\s*Alex|Alex|Coach|Assistant):\s*/gi, '')
+      // Remove prefixes like "Coach Mack: " or "Assistant: "
+      .replace(/^(Coach\s*Mack|Coach\s*Alex|Mack|Alex|Coach|Assistant):\s*/gi, '')
       // Remove markdown asterisks, hashes, backticks, tildes, brackets
       .replace(/[*_#`~[\]]/g, '')
       // Convert number ranges (e.g. "10-12" or "10 - 12") to "10 to 12"
@@ -108,6 +118,9 @@ export class SarvamService {
     memorySnippet?: string;
     activitySnippet?: string;
     synthesizeVoice?: boolean;
+    antiRepeatWords?: string;
+    sessionId?: string;
+    history?: Array<{ role: string; content?: string; text?: string }>;
   }): Promise<SarvamChatResult | null> {
     const apiKey = this.getApiKey();
     if (!apiKey) return null;
@@ -119,20 +132,55 @@ export class SarvamService {
       memorySnippet = '',
       activitySnippet = '',
       synthesizeVoice = true,
+      sessionId,
+      history,
     } = params;
 
-    const systemPrompt = `You are Coach Alex, an elite AI Health and Wellness Coach at HealthFreak.
-You are speaking directly with ${userName}.
-User Profile:
-- Known conditions/injuries: ${conditions.join(', ') || 'None'}
-- Memory facts: ${memorySnippet || 'None'}
-- Physical activity today: ${activitySnippet || 'Not synced'}
+    const sessionKey = sessionId || 'default';
+    const state = OpenerBudget.getState(sessionKey);
+    const openerAllowed = OpenerBudget.isOpenerAllowed(sessionKey);
+    const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
+    const nameHint = openerAllowed && userName && userName.toLowerCase() !== 'friend'
+      ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
+      : '';
 
-Rules:
-1. Respond in natural, warm, motivating Hinglish (Hindi + English blend, written in Latin script, e.g., "Arre ${userName}!").
-2. Keep your answer concise: 2 to 3 short sentences maximum. Be clinically sensible, supportive, and actionable.
-3. Suggest 3 short relevant follow-up actions (under 4 words each).
-4. Do NOT use emojis, asterisks, bullet points or markdown. Plain spoken conversational text only.`;
+    const systemPrompt = PromptFragmentsBuilder.buildSharedPrompt(
+      {
+        profile: {
+          first_name: userName && userName.toLowerCase() !== 'friend' ? userName : 'Friend',
+          primary_goal: 'weight_loss_fat_reduction',
+          conditions,
+          allergies: [],
+        },
+        metrics: {
+          today: {
+            steps: 0,
+            step_goal: 8000,
+            calories_in: 0,
+            calorie_target: 1800,
+            protein_g: 0,
+            water_ml: 1500,
+          },
+        },
+        last_user_turn: history && history.length > 0 ? (history[history.length - 1].content || (history[history.length - 1] as any).text) : undefined,
+      },
+      {
+        channel: 'voice',
+        lang: 'hinglish',
+        userMessage: message,
+        openerAllowed,
+        recentOpener: recentOpeners,
+      }
+    );
+
+    const cleanHistory = history && history.length > 0
+      ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
+          .map((h) => ({
+            role: h.role === 'coach' ? 'assistant' : h.role,
+            content: (h.content || (h as any).text || '').trim(),
+          }))
+          .filter((h) => h.content.length > 0)
+      : [];
 
     try {
       const response = await fetch('https://api.sarvam.ai/v1/chat/completions', {
@@ -145,6 +193,7 @@ Rules:
           model: config.sarvam?.chatModel || 'sarvam-105b-conversations',
           messages: [
             { role: 'system', content: systemPrompt },
+            ...cleanHistory,
             { role: 'user', content: message },
           ],
           temperature: 0.6,
@@ -162,7 +211,15 @@ Rules:
       const rawReply = data?.choices?.[0]?.message?.content?.trim();
       if (!rawReply) return null;
 
-      const cleanReply = this.normalizeForSpokenTTS(rawReply);
+      const normalizedReply = this.normalizeForSpokenTTS(rawReply);
+      const processed = OpenerBudget.processReply({
+        sessionId: sessionKey,
+        text: normalizedReply,
+        userName,
+        path: '/chat',
+        lang: 'hi',
+      });
+      const cleanReply = SentenceLimiter.limitSentences(processed.cleanedText, MAX_COACH_SENTENCES);
       const suggestions = this.generateSuggestions(message);
 
       let audioBase64: string | undefined;
@@ -203,7 +260,7 @@ Rules:
         model: config.sarvam?.chatModel || 'sarvam-105b-conversations',
         messages: params.messages,
         temperature: 0.6,
-        max_tokens: params.maxTokens || 160,
+        max_tokens: params.maxTokens || 320,
         stream: true,
       }),
       signal: params.abortSignal,

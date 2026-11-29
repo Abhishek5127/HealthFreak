@@ -134,15 +134,21 @@ export const ProgressScreen: React.FC = () => {
 
       {/* Interactive Activity Trend Line Chart */}
       <SectionHeader
-        title="Weekly Activity Volume"
+        title={timeRange === 'Week' ? 'Weekly Activity Volume' : 'Monthly Activity Overview'}
         actionText="Detailed log"
         onActionPress={() => setActiveModal('activity_detail')}
       />
       <Pressable style={styles.chartCard} onPress={() => setActiveModal('activity_detail')}>
         <View style={styles.chartHeaderRow}>
           <View>
-            <Text style={styles.chartMetricValue}>{pedometerState.steps.toLocaleString()}</Text>
-            <Text style={styles.chartMetricSub}>Steps walked today</Text>
+            <Text style={styles.chartMetricValue}>
+              {timeRange === 'Week'
+                ? pedometerState.steps.toLocaleString()
+                : chartData.reduce((a, b) => a + b, 0).toLocaleString()}
+            </Text>
+            <Text style={styles.chartMetricSub}>
+              {timeRange === 'Week' ? 'Steps walked today' : 'Steps logged this period'}
+            </Text>
           </View>
           <View style={styles.trendPill}>
             <TrendingUp size={14} color={pedometerState.steps > 0 ? Colors.success : Colors.textMuted} />

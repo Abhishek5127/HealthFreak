@@ -3,7 +3,7 @@
     "name": "HealthFreak",
     "slug": "HealthFreak",
     "scheme": "healthfreak",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/logo/HealthFreakLogoBlackbg.png",
     "userInterfaceStyle": "dark",
@@ -100,9 +100,8 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "8943d9e4-d9bd-4449-89f6-bb3e64a0137d"
+        "projectId": "795b6406-b121-4e16-9d07-0fba0525956e"
       }
     },
-    "owner": "aryan-18.2006"
-  }
+    "owner": "decade5127"  }
 }

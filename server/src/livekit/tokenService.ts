@@ -2,6 +2,7 @@ import { AccessToken, AgentDispatchClient } from 'livekit-server-sdk';
 import { config } from '../config/index.js';
 import { db, User } from '../db/index.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
+import { CallService } from '../services/callService.js';
 
 export interface TokenRequestParams {
   userId: string;
@@ -25,14 +26,24 @@ export interface TokenResponse {
   isSynthetic: boolean;
 }
 
+let callInsertFailureCounter = 0;
+
 export class LiveKitTokenService {
+  public static getCallInsertFailureCount(): number {
+    return callInsertFailureCounter;
+  }
+
+  public static resetCallInsertFailureCount(): void {
+    callInsertFailureCounter = 0;
+  }
+
   /**
    * Generates a short-lived LiveKit token with admission control and concurrency checks.
    */
   public static async createCallSessionAndToken(params: TokenRequestParams): Promise<{
     success: boolean;
     data?: TokenResponse;
-    errorCode?: 'USER_NOT_FOUND' | 'CONCURRENCY_LIMIT' | 'DAILY_QUOTA_EXCEEDED' | 'NO_CONSENT';
+    errorCode?: 'USER_NOT_FOUND' | 'CONCURRENCY_LIMIT' | 'DAILY_QUOTA_EXCEEDED' | 'NO_CONSENT' | 'CALL_RECORD_CREATION_FAILED';
     errorMessage?: string;
   }> {
     let user = db.getUser(params.userId);
@@ -99,45 +110,47 @@ export class LiveKitTokenService {
       scheduled_call_id: params.scheduledCallId || null,
     });
 
-    // 5. Generate LiveKit AccessToken
-    const at = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
-      identity: participantIdentity,
-      name: user.name,
-      ttl: `${config.callingLimits.maxDurationSeconds}s`,
-      metadata: JSON.stringify({
-        userId: user.id,
-        callId,
-        callType: params.callType,
-        purpose: params.purpose || 'checkin',
-        scheduledCallId: params.scheduledCallId || null,
-        provider,
-        syntheticMode: config.privacy.syntheticDataMode,
-      }),
-    });
+    // 5. Generate LiveKit AccessToken and Dispatch Agent only when COACH_LIVEKIT_ENABLED is true
+    let jwtToken = '';
+    if (config.coach.livekitEnabled && config.livekit.apiKey && config.livekit.apiSecret) {
+      const at = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
+        identity: participantIdentity,
+        name: user.name,
+        ttl: `${config.callingLimits.maxDurationSeconds}s`,
+        metadata: JSON.stringify({
+          userId: user.id,
+          callId,
+          callType: params.callType,
+          purpose: params.purpose || 'checkin',
+          scheduledCallId: params.scheduledCallId || null,
+          provider,
+          syntheticMode: config.privacy.syntheticDataMode,
+        }),
+      });
 
-    at.addGrant({
-      roomJoin: true,
-      room: roomName,
-      canPublish: true,
-      canSubscribe: true,
-      canPublishData: true,
-    });
+      at.addGrant({
+        roomJoin: true,
+        room: roomName,
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true,
+      });
 
-    const jwtToken = await at.toJwt();
+      jwtToken = await at.toJwt();
 
-    // 5b. Explicit Agent Dispatch with server-minted metadata
-    // Only dispatch if explicitly requested (e.g. for scheduled LiveKit calls) to avoid clogging worker daemon
-    const shouldDispatch = params.dispatchAgent === true;
-    if (shouldDispatch && config.coach.explicitDispatchEnabled && config.livekit.apiKey && config.livekit.apiSecret) {
-      try {
-        const hostUrl = config.livekit.url.replace(/^ws/, 'http');
-        const dispatchClient = new AgentDispatchClient(hostUrl, config.livekit.apiKey, config.livekit.apiSecret);
-        await dispatchClient.createDispatch(roomName, config.coach.agentName, {
-          metadata: dispatchMetadata,
-        });
-        console.log(`[LiveKitTokenService] Explicit agent dispatch created for '${config.coach.agentName}' in room '${roomName}'`);
-      } catch (err: any) {
-        console.warn(`[LiveKitTokenService] Explicit agent dispatch notice (dev/fallback active):`, err.message);
+      // 5b. Explicit Agent Dispatch with server-minted metadata
+      const shouldDispatch = params.dispatchAgent === true;
+      if (shouldDispatch && config.coach.explicitDispatchEnabled) {
+        try {
+          const hostUrl = config.livekit.url.replace(/^ws/, 'http');
+          const dispatchClient = new AgentDispatchClient(hostUrl, config.livekit.apiKey, config.livekit.apiSecret);
+          await dispatchClient.createDispatch(roomName, config.coach.agentName, {
+            metadata: dispatchMetadata,
+          });
+          console.log(`[LiveKitTokenService] Explicit agent dispatch created for '${config.coach.agentName}' in room '${roomName}'`);
+        } catch (err: any) {
+          console.warn(`[LiveKitTokenService] Explicit agent dispatch notice (dev/fallback active):`, err.message);
+        }
       }
     }
 
@@ -163,25 +176,18 @@ export class LiveKitTokenService {
       });
     }
 
-    // Sync to PostgreSQL calls table
-    const pool = SupabaseDb.getPool();
-    if (pool) {
-      try {
-        await pool.query(
-          `INSERT INTO calls (id, user_id, channel, purpose, scheduled_call_id, status, started_at)
-           VALUES ($1, $2, $3, $4, $5, 'initiating', NOW())
-           ON CONFLICT (id) DO UPDATE SET status = 'initiating', updated_at = NOW();`,
-          [
-            callId,
-            user.id,
-            params.callType === 'pstn_outbound' ? 'phone' : 'app',
-            params.purpose || 'checkin',
-            params.scheduledCallId || null,
-          ]
-        );
-      } catch (err: any) {
-        console.warn('[LiveKitTokenService] Notice writing call row to Postgres:', err.message);
-      }
+    // Record call via shared CallService (Rule H4: decouple call recording from LiveKit)
+    const callRes = await CallService.createOrGetCall({
+      callId,
+      userId: user.id,
+      channel: params.callType === 'pstn_outbound' ? 'phone' : 'app',
+      purpose: params.purpose || 'checkin',
+      scheduledCallId: params.scheduledCallId || null,
+    });
+
+    if (!callRes.success) {
+      callInsertFailureCounter++;
+      console.error(`[CRITICAL TokenService] Call record creation failed (missing tables?), proceeding with session: ${callRes.error}`);
     }
 
     return {

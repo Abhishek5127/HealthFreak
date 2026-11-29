@@ -53,6 +53,7 @@ import {
 } from '../types/healthMemory.js';
 import { MealNutritionService } from '../services/nutritionDatabase.js';
 import { SupabaseDb } from './supabaseClient.js';
+import { seedSyntheticMemoryAlex, seedSyntheticMemoryPriya } from '../fixtures/syntheticUsers.js';
 
 export class HealthMemoryStore {
   private static instance: HealthMemoryStore;
@@ -120,6 +121,10 @@ export class HealthMemoryStore {
 
   private constructor() {
     this.seedReferenceCatalogs();
+    if (process.env.NODE_ENV !== 'production' && process.env.SYNTHETIC_DATA_MODE === 'true') {
+      seedSyntheticMemoryAlex(this);
+      seedSyntheticMemoryPriya(this);
+    }
   }
 
   public static getInstance(): HealthMemoryStore {
@@ -334,218 +339,7 @@ export class HealthMemoryStore {
     }
   }
 
-  private seedSyntheticAlex(): void {
-    const userId = 'usr_synthetic_alex';
-    const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-
-    // 1. Profile
-    this.profiles.set(userId, {
-      id: userId,
-      name: 'Alex Sharma',
-      dateOfBirth: '1992-06-15',
-      age: 32,
-      heightCm: 178,
-      biologicalSex: 'male',
-      preferredLanguage: 'hinglish',
-      timezone: 'Asia/Kolkata',
-      location: 'Bengaluru, India',
-      occupation: 'Software Architect (Desk Bound)',
-      createdAt: new Date(now.getTime() - 86400000 * 35).toISOString(),
-      updatedAt: now.toISOString(),
-    });
-
-    // 2. Preferences
-    this.userPreferences.set(userId, {
-      id: 'pref_alex',
-      userId,
-      dietaryType: 'eggetarian',
-      foodDislikes: ['karela', 'raw onions'],
-      foodRestrictions: ['moderate sodium'],
-      culturalPreferences: ['North Indian', 'Quick weekday breakfasts'],
-      preferredMealTimes: {
-        breakfast: '08:30',
-        lunch: '13:30',
-        dinner: '20:30',
-      },
-      preferredExerciseTypes: ['Walking', 'Low-impact mobility', 'Swimming'],
-      preferredCoachTone: 'encouraging',
-      reminderPreferences: {
-        morningCheckin: true,
-        mealReminders: true,
-        eveningReview: true,
-      },
-      cookingAvailability: 'self_daily',
-      exerciseAvailability: '30 mins mornings',
-      foodBudgetTier: 'moderate',
-      availableEquipment: ['Resistance bands', 'Yoga mat'],
-      createdAt: new Date(now.getTime() - 86400000 * 35).toISOString(),
-      updatedAt: now.toISOString(),
-    });
-
-    // 3. Goals
-    this.userGoals.set(userId, [
-      {
-        id: 'goal_alex_1',
-        userId,
-        goalCategory: 'weight_loss',
-        targetDescription: 'Gradual fat loss and core strength without knee irritation',
-        priority: 1,
-        status: 'active',
-        createdAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-      },
-      {
-        id: 'goal_alex_2',
-        userId,
-        goalCategory: 'metabolic_fitness',
-        targetDescription: 'Increase daily protein intake to 100g+',
-        priority: 2,
-        status: 'active',
-        createdAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-      },
-    ]);
-
-    // 4. Health Conditions
-    this.healthConditions.set(userId, [
-      {
-        id: 'hc_alex_knee',
-        userId,
-        conditionName: 'patellofemoral_knee_pain',
-        category: 'musculoskeletal',
-        verificationStatus: 'user_reported',
-        dateReported: new Date(now.getTime() - 86400000 * 30).toISOString(),
-        clinicalNotes: 'Mild soreness under right patella during deep unassisted squats or high impact jumping.',
-        source: 'voice_report',
-        confidence: 0.95,
-        active: true,
-      },
-      {
-        id: 'hc_alex_desk',
-        userId,
-        conditionName: 'sedentary_desk_job',
-        category: 'other',
-        verificationStatus: 'user_confirmed',
-        dateReported: new Date(now.getTime() - 86400000 * 30).toISOString(),
-        source: 'user_intake',
-        confidence: 1.0,
-        active: true,
-      },
-    ]);
-
-    // 5. Measurements (30-day history)
-    const measurements: HealthMeasurementEntity[] = [];
-    for (let i = 30; i >= 0; i -= 5) {
-      const d = new Date(now.getTime() - 86400000 * i);
-      measurements.push({
-        id: `meas_alex_${i}`,
-        userId,
-        measurementType: 'weight_kg',
-        value: 82.5 - (30 - i) * 0.08, // Gradual downward trend ~80.1kg today
-        unit: 'kg',
-        measuredDate: d.toISOString(),
-        source: 'user_entered',
-        verificationStatus: 'user_reported',
-      });
-    }
-    this.healthMeasurements.set(userId, measurements);
-
-    // 6. Consents
-    this.userConsents.set(userId, {
-      id: 'consent_alex',
-      userId,
-      voiceProcessingConsent: true,
-      transcriptRetentionConsent: true,
-      healthDataUseConsent: true,
-      outboundCallingConsent: true,
-      voiceRecordingConsent: false, // Default false per privacy instructions
-      consentGivenAt: new Date(now.getTime() - 86400000 * 35).toISOString(),
-      lastUpdatedAt: now.toISOString(),
-    });
-
-    // 7. Seed 30 Days of Meal History (Individual Items, Strict Zero-Image Retention)
-    this.seedThirtyDaysOfMeals(userId, now);
-
-    // 8. Profile Facts
-    this.profileFacts.set(userId, [
-      {
-        id: 'fact_alex_knee',
-        userId,
-        category: 'injury',
-        key: 'knee_discomfort_trigger',
-        value: 'Right knee aches after jumping or high impact squats',
-        confidence: 0.95,
-        verificationStatus: 'user_confirmed',
-        effectiveFrom: new Date(now.getTime() - 86400000 * 20).toISOString(),
-        createdAt: new Date(now.getTime() - 86400000 * 20).toISOString(),
-        updatedAt: now.toISOString(),
-      },
-      {
-        id: 'fact_alex_routine',
-        userId,
-        category: 'routine',
-        key: 'preferred_workout_time',
-        value: 'Morning 7:00 AM before work meetings',
-        confidence: 0.95,
-        verificationStatus: 'user_reported',
-        effectiveFrom: new Date(now.getTime() - 86400000 * 25).toISOString(),
-        createdAt: new Date(now.getTime() - 86400000 * 25).toISOString(),
-        updatedAt: now.toISOString(),
-      },
-    ]);
-  }
-
-  private seedSyntheticPriya(): void {
-    const userId = 'usr_synthetic_priya';
-    const now = new Date();
-
-    this.profiles.set(userId, {
-      id: userId,
-      name: 'Priya Patel',
-      dateOfBirth: '1995-11-20',
-      age: 29,
-      heightCm: 162,
-      biologicalSex: 'female',
-      preferredLanguage: 'hi',
-      timezone: 'Asia/Kolkata',
-      location: 'Ahmedabad, India',
-      occupation: 'Graphic Designer',
-      createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
-    });
-
-    this.userConsents.set(userId, {
-      id: 'consent_priya',
-      userId,
-      voiceProcessingConsent: true,
-      transcriptRetentionConsent: true,
-      healthDataUseConsent: true,
-      outboundCallingConsent: true,
-      voiceRecordingConsent: false,
-      consentGivenAt: now.toISOString(),
-      lastUpdatedAt: now.toISOString(),
-    });
-
-    this.healthConditions.set(userId, [
-      {
-        id: 'hc_priya_pcos',
-        userId,
-        conditionName: 'pcos_tendency',
-        category: 'hormonal',
-        verificationStatus: 'user_reported',
-        dateReported: now.toISOString(),
-        source: 'user_intake',
-        confidence: 0.9,
-        active: true,
-      },
-    ]);
-
-    // Priya gets isolated meals
-    this.seedThirtyDaysOfMeals(userId, now);
-  }
-
-  private seedThirtyDaysOfMeals(userId: string, referenceDate: Date): void {
+  public seedThirtyDaysOfMeals(userId: string, referenceDate: Date): void {
     // Generate realistic 30 calendar days of meals (Asia/Kolkata local dates)
     for (let dayOffset = 29; dayOffset >= 0; dayOffset--) {
       const dayDate = new Date(referenceDate.getTime() - 86400000 * dayOffset);

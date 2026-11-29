@@ -72,12 +72,19 @@ export class HealthFreakVoiceAgentWorker {
 
     this.activeSessions.set(sessionId, workerSession);
 
-    // Initial greeting (Speaks first)
-    let greeting = `Hello ${user.name.split(' ')[0]}, Coach Alex here. How is your energy and health today?`;
+    // Initial greeting (Speaks first - omit name if null/empty, never invent one)
+    const firstName = user?.name?.trim() ? user.name.trim().split(' ')[0] : '';
+    let greeting = firstName
+      ? `Hello ${firstName}, Coach Mack here. How is your energy and health today?`
+      : 'Hello, Coach Mack here. How is your energy and health today?';
     if (user.languagePreference === 'hinglish') {
-      greeting = `Namaste ${user.name.split(' ')[0]}! Coach Alex here. Aaj aap kaisa feel kar rahe hain?`;
+      greeting = firstName
+        ? `Namaste ${firstName}! Coach Mack here. Aaj aap kaisa feel kar rahe hain?`
+        : 'Namaste! Coach Mack here. Aaj aap kaisa feel kar rahe hain?';
     } else if (user.languagePreference === 'hi') {
-      greeting = `नमस्ते ${user.name.split(' ')[0]}! कोच एलेक्स यहाँ है। आज आप कैसा महसूस कर रहे हैं?`;
+      greeting = firstName
+        ? `नमस्ते ${firstName}! मैं Coach Mack हूँ। आज आप कैसा महसूस कर रहे हैं?`
+        : 'नमस्ते! मैं Coach Mack हूँ। आज आप कैसा महसूस कर रहे हैं?';
     }
 
     // Record greeting in call session transcript
@@ -111,8 +118,10 @@ export class HealthFreakVoiceAgentWorker {
 
     const provider = VoiceProviderFactory.getProvider();
 
-    // Check for knee / joint pain disclosures
-    if (lower.includes('knee') || lower.includes('joint') || lower.includes('dard')) {
+    const isResolution = /(theek ho gaya|theek hai|thik ho gaya|thik hai|theek ho gayi|thik ho gayi|ठीक हो गया|ठीक है|ठीक हो गई|ab dard nahi|dard nahi|no more pain|pain is gone|pain gone|completely solved|solved|all good|fully recovered|healed|no pain)/i.test(lower);
+
+    // Check for knee / joint pain disclosures (only when not a resolution and specific to pain/joint)
+    if (!isResolution && (lower.includes('knee') || lower.includes('joint')) && (lower.includes('dard') || lower.includes('pain') || lower.includes('hurt') || lower.includes('swelling'))) {
       toolsCalled.push('update_user_memory');
       await provider.executeTool(
         'update_user_memory',
@@ -132,7 +141,7 @@ export class HealthFreakVoiceAgentWorker {
       } else {
         reply = 'I noted your knee discomfort and drafted a low-impact isometric replacement to protect your joints. Would you like to confirm this plan?';
       }
-    } else if (lower.includes('tired') || lower.includes('energy') || lower.includes('thak')) {
+    } else if (!isResolution && (lower.includes('tired') || lower.includes('exhaust') || lower.includes('fatigue') || lower.includes('thak') || ((lower.includes('energy') || lower.includes('thakan')) && (lower.includes('low') || lower.includes('kam') || lower.includes('nahi') || lower.includes('down') || lower.includes('poor'))))) {
       toolsCalled.push('record_daily_checkin');
       await provider.executeTool(
         'record_daily_checkin',

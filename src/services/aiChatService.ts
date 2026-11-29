@@ -1,5 +1,7 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
+import { fetchWithAuth } from './apiClient';
+import { PROMPT_VERSION } from '../constants/version';
 
 export interface AudioChunkPayload {
   sequence: number;
@@ -9,12 +11,72 @@ export interface AudioChunkPayload {
   sampleRate?: number;
 }
 
+const OPENER_INTERJECTIONS = [
+  'arre', 'are', 'arey', 'arrey', 'oye', 'hey', 'oh', 'wah', 'namaste', 'hello', 'hi',
+  'अरे', 'ओह', 'वाह', 'अरे वाह', 'ओए', 'नमस्ते', 'हैलो', 'हाय'
+];
+
+export function stripFormulaicOpener(text: string, userName?: string): string {
+  if (!text) return '';
+  let cleaned = text.trim();
+
+  const cleanName = userName && userName !== 'Friend' ? userName.trim() : '';
+  const escapedName = cleanName ? cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+  const honorific = '(?:\\s+(?:ji|जी))?';
+
+  for (const inter of OPENER_INTERJECTIONS) {
+    const escInter = inter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (escapedName) {
+      const compRegex = new RegExp(`^(${escInter}\\s+${escapedName}${honorific}\\s*[,!:-]?\\s*)`, 'i');
+      const match = cleaned.match(compRegex);
+      if (match) {
+        cleaned = cleaned.slice(match[1].length).trim();
+        return cleaned.length > 0 ? (cleaned.charAt(0).toUpperCase() + cleaned.slice(1)) : '';
+      }
+    }
+    const interRegex = new RegExp(`^(${escInter}\\s*[,!:-]?\\s*)`, 'i');
+    const matchInter = cleaned.match(interRegex);
+    if (matchInter) {
+      cleaned = cleaned.slice(matchInter[1].length).trim();
+      return cleaned.length > 0 ? (cleaned.charAt(0).toUpperCase() + cleaned.slice(1)) : '';
+    }
+  }
+
+  if (escapedName) {
+    const nameRegex = new RegExp(`^(${escapedName}${honorific}\\s*[,!:-]?\\s*)`, 'i');
+    const matchName = cleaned.match(nameRegex);
+    if (matchName) {
+      cleaned = cleaned.slice(matchName[1].length).trim();
+      return cleaned.length > 0 ? (cleaned.charAt(0).toUpperCase() + cleaned.slice(1)) : '';
+    }
+  }
+
+  return cleaned;
+}
+
 export function getBackendBaseUrl(): string {
   // If running in browser on localhost or local IP, prioritize local dev server
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     const host = window.location.hostname || 'localhost';
     if (host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.') || host.startsWith('10.')) {
       return `http://${host}:3001`;
+    }
+  }
+
+  // In development with Expo (physical phone or emulator connected to Metro), connect to host machine backend
+  if (__DEV__) {
+    const hostUri = Constants.expoConfig?.hostUri || (Constants as any).manifest2?.extra?.expoClient?.hostUri;
+    if (hostUri) {
+      const devHost = hostUri.split(':')[0];
+      if (devHost && devHost !== 'localhost' && devHost !== '127.0.0.1') {
+        return `http://${devHost}:3001`;
+      }
+    }
+    if (Platform.OS === 'android') {
+      return 'http://10.0.2.2:3001';
+    }
+    if (Platform.OS === 'ios') {
+      return 'http://localhost:3001';
     }
   }
 
@@ -27,81 +89,9 @@ export function getBackendBaseUrl(): string {
   return 'https://healthfreak-1.onrender.com';
 }
 
-/**
- * Direct client-side Gemini fallback.
- * Guarantees Coach Alex answers dynamically and intelligently in warm Hinglish
- * even when the local backend server is not running or unreachable from the phone.
- */
-export async function askGeminiDirect(
-  message: string,
-  userName = 'Abhishek'
-): Promise<{ text: string; suggestions: string[] }> {
-  const apiKey = (process.env.EXPO_PUBLIC_GEMINI_API_KEY || '').trim();
-  const lower = message.toLowerCase();
-
-  if (apiKey) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
-      const systemPrompt = `You are Coach Alex, an elite AI Health and Wellness Coach at HealthFreak speaking directly with ${userName}.
-Rules:
-1. Respond in natural, warm, motivating Hinglish (Hindi + English blended in Latin alphabet, e.g. 'Arre ${userName}!').
-2. Keep your answer concise: exactly 2 to 3 short sentences. Be clinically sound, encouraging, and actionable.
-3. Suggest 3 short relevant follow-up actions (under 4 words each).
-4. No markdown, asterisks, hashtags, or emojis. Plain conversational text only.
-5. Provide strict JSON output: { "text": "...", "suggestions": ["...", "...", "..."] }`;
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
-
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [{ text: `${systemPrompt}\n\nUser says: ${message}` }],
-            },
-          ],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.6,
-            maxOutputTokens: 200,
-          },
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      if (res.ok) {
-        const data = await res.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (rawText) {
-          const parsed = JSON.parse(rawText);
-          if (parsed.text) {
-            return {
-              text: parsed.text.trim(),
-              suggestions: Array.isArray(parsed.suggestions) && parsed.suggestions.length > 0
-                ? parsed.suggestions
-                : ['Check my workout plan', 'Hydration target', 'Log today meal'],
-            };
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('[askGeminiDirect] Direct Gemini notice:', err);
-    }
-  }
-
-  // If direct Gemini fails or is unconfigured, return error — no canned fallback strings
-  return {
-    text: 'Error: Coach Alex could not connect to AI. Please check your internet connection.',
-    suggestions: ['Try asking again', 'Check connection'],
-  };
-}
-
 export async function askHealthCoachAI(
   message: string,
-  userName = 'Abhishek',
+  userName = 'Friend',
   conditions: string[] = [],
   activityContext?: {
     todaySteps?: number;
@@ -110,22 +100,30 @@ export async function askHealthCoachAI(
     caloriesBurned?: number;
     activeMinutes?: number;
   },
-  userId: string = 'user_local'
-): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string }> {
+  userId: string = '',
+  history?: { role: string; content?: string; text?: string }[],
+  sessionId?: string
+): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string; isError?: boolean }> {
   const backendUrl = getBackendBaseUrl();
+
+  if (__DEV__) {
+    console.log('[aiChatService] Hitting backend /api/voice/chat at:', backendUrl, 'Version:', PROMPT_VERSION);
+  }
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 35000);
 
-    const res = await fetch(`${backendUrl}/api/voice/chat`, {
+    const res = await fetchWithAuth(`${backendUrl}/api/voice/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message,
-        userId: userId || 'user_local',
+        userId: userId || '',
         userName,
         activityContext,
+        history,
+        sessionId,
       }),
       signal: controller.signal,
     });
@@ -146,18 +144,29 @@ export async function askHealthCoachAI(
           audioUrl: data.audioUrl,
         };
       }
+    } else if (res.status === 401) {
+      return {
+        text: 'Session expired or sign-in required. Please sign in to chat with Coach Mack.',
+        suggestions: ['Sign in again'],
+        isError: true,
+      };
     }
-  } catch {
-    // Backend unreachable from current network — proceed to direct client fallback
+  } catch (err: any) {
+    if (__DEV__) {
+      console.warn('[aiChatService] Backend request failed:', err?.message || err);
+    }
   }
 
-  // Dynamic direct fallback
-  const directReply = await askGeminiDirect(message, userName);
-  return directReply;
+  // When backend server is unreachable, strictly return error with retry suggestions — never call a client AI provider
+  return {
+    text: 'Coach Mack is temporarily unreachable. Please check your network connection and try again.',
+    suggestions: ['Try asking again', 'Check connection'],
+    isError: true,
+  };
 }
 
 /**
- * Genuine SSE streaming client for Coach Alex.
+ * Genuine SSE streaming client for Coach Mack.
  * Streams token deltas to UI and emits chunked audio events for instant playback.
  */
 export async function streamHealthCoachAI(params: {
@@ -165,19 +174,21 @@ export async function streamHealthCoachAI(params: {
   userId?: string;
   userName?: string;
   activityContext?: any;
+  history?: { role: string; content?: string; text?: string }[];
+  sessionId?: string;
   onTextDelta?: (delta: string) => void;
   onAudioChunk?: (chunk: AudioChunkPayload) => void;
   onComplete?: (result: { fullText: string; suggestions: string[] }) => void;
   signal?: AbortSignal;
 }): Promise<{ text: string; suggestions: string[] }> {
   const backendUrl = getBackendBaseUrl();
-  const { message, userId = 'user_local', userName, activityContext, onTextDelta, onAudioChunk, onComplete, signal } = params;
+  const { message, userId = '', userName, activityContext, history, sessionId, onTextDelta, onAudioChunk, onComplete, signal } = params;
 
   try {
-    const res = await fetch(`${backendUrl}/api/voice/chat/stream`, {
+    const res = await fetchWithAuth(`${backendUrl}/api/voice/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, userId, userName, activityContext }),
+      body: JSON.stringify({ message, userId, userName, activityContext, history, sessionId }),
       signal,
     });
 
@@ -238,13 +249,22 @@ export async function streamHealthCoachAI(params: {
         };
       }
     } else if (res.ok) {
+      if (signal?.aborted) {
+        return { text: '', suggestions: [] };
+      }
       // React Native (iOS / Android) standard text response handling
       const rawText = await res.text();
+      if (signal?.aborted) {
+        return { text: '', suggestions: [] };
+      }
       let accumulatedText = '';
       let finalSuggestions: string[] = [];
 
       const lines = rawText.split('\n');
       for (const line of lines) {
+        if (signal?.aborted) {
+          return { text: '', suggestions: [] };
+        }
         const trimmed = line.trim();
         if (!trimmed.startsWith('data:')) continue;
         const dataStr = trimmed.slice(5).trim();
@@ -252,22 +272,28 @@ export async function streamHealthCoachAI(params: {
           const data = JSON.parse(dataStr);
           if (data.delta) {
             accumulatedText += data.delta;
-            onTextDelta?.(data.delta);
+            if (!signal?.aborted) onTextDelta?.(data.delta);
           }
           if (data.audioBase64) {
-            onAudioChunk?.({
-              sequence: data.sequence,
-              text: data.text,
-              audioBase64: data.audioBase64,
-              mimeType: data.mimeType || 'audio/wav',
-              sampleRate: data.sampleRate || 22050,
-            });
+            if (!signal?.aborted) {
+              onAudioChunk?.({
+                sequence: data.sequence,
+                text: data.text,
+                audioBase64: data.audioBase64,
+                mimeType: data.mimeType || 'audio/wav',
+                sampleRate: data.sampleRate || 22050,
+              });
+            }
           }
           if (data.fullText) {
             accumulatedText = data.fullText;
             finalSuggestions = data.suggestions || [];
           }
         } catch {}
+      }
+
+      if (signal?.aborted) {
+        return { text: '', suggestions: [] };
       }
 
       if (accumulatedText.trim()) {
@@ -277,19 +303,41 @@ export async function streamHealthCoachAI(params: {
           text: accumulatedText.trim(),
           suggestions,
         };
+      } else {
+        const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
+        if (signal?.aborted) return { text: '', suggestions: [] };
+        onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
+        return fallback;
       }
+    } else {
+      if (res.status === 401) {
+        const authMsg = 'Session expired or sign-in required. Please sign in to chat with Coach Mack.';
+        onComplete?.({ fullText: authMsg, suggestions: ['Sign in again'] });
+        return { text: authMsg, suggestions: ['Sign in again'] };
+      }
+      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
+      if (signal?.aborted) return { text: '', suggestions: [] };
+      onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
+      return fallback;
     }
   } catch (err: any) {
-    if (signal?.aborted) {
+    if (signal?.aborted || err?.name === 'AbortError') {
       return { text: '', suggestions: [] };
     }
     console.warn('[streamHealthCoachAI] Stream error, falling back to askHealthCoachAI:', err?.message || err);
+    try {
+      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
+      if (signal?.aborted) return { text: '', suggestions: [] };
+      onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
+      return fallback;
+    } catch {
+      const errorMsg = 'Coach Mack is temporarily unreachable. Please check your network and try again.';
+      onComplete?.({ fullText: errorMsg, suggestions: ['Try asking again', 'Check connection'] });
+      return { text: errorMsg, suggestions: ['Try asking again'] };
+    }
   }
 
-  // Fallback to standard request
-  const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
-  onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
-  return fallback;
+  return { text: '', suggestions: [] };
 }
 
 export function isSelfEcho(userText: string, coachText: string): boolean {
@@ -313,11 +361,11 @@ export function isSelfEcho(userText: string, coachText: string): boolean {
   }
 
   const coachIdentityPhrases = [
-    'main alex bol raha hoon',
-    'main alex bol raha',
-    'main alex hoon',
-    'alex bol raha hoon',
-    'coach alex here',
+    'main mack bol raha hoon',
+    'main mack bol raha',
+    'main mack hoon',
+    'mack bol raha hoon',
+    'coach mack here',
     'aapki ai health coach',
     'aapki health coach',
     'healthfreak voice coach',
@@ -359,14 +407,27 @@ export function cleanCoachReplyOnly(text: string): string {
   return cleaned;
 }
 
+export interface AudioTurnResponse {
+  userTranscript: string;
+  coachReply: string;
+  audioBase64?: string;
+  audioMime?: string;
+  audioUrl?: string;
+  isEcho?: boolean;
+  wrap_up?: boolean;
+  end?: boolean;
+}
+
 export async function transcribeAndReplyAudio(
   base64Audio: string,
   mimeType = 'audio/webm',
-  userName = 'Alex',
+  userName = 'Friend',
   conditions: string[] = [],
   lastCoachReply = '',
-  userId = 'user_local'
-): Promise<{ userTranscript: string; coachReply: string; audioBase64?: string; audioMime?: string; audioUrl?: string; isEcho?: boolean }> {
+  userId = '',
+  callId = '',
+  isCrisis = false
+): Promise<AudioTurnResponse> {
   const backendUrl = getBackendBaseUrl();
 
   try {
@@ -374,15 +435,16 @@ export async function transcribeAndReplyAudio(
     // Allow up to 35 seconds for end-to-end Sarvam STT -> 105B LLM -> Bulbul TTS generation
     const timeoutId = setTimeout(() => controller.abort(), 35000);
 
-    const res = await fetch(`${backendUrl}/api/voice/audio-turn`, {
+    const res = await fetchWithAuth(`${backendUrl}/api/voice/audio-turn`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         audioBase64: base64Audio,
         mimeType,
-        userId: userId || 'user_local',
         userName,
         lastCoachReply,
+        callId,
+        isCrisis,
       }),
       signal: controller.signal,
     });
@@ -397,6 +459,17 @@ export async function transcribeAndReplyAudio(
         audioMime: data.audioMime,
         audioUrl: data.audioUrl,
         isEcho: data.isEcho || false,
+        wrap_up: Boolean(data.wrap_up),
+        end: Boolean(data.end),
+      };
+    } else if (res.status === 410) {
+      const data = await res.json().catch(() => ({}));
+      return {
+        userTranscript: '',
+        coachReply: data.coachReply || '',
+        isEcho: false,
+        wrap_up: true,
+        end: true,
       };
     }
   } catch (err: any) {
@@ -407,5 +480,7 @@ export async function transcribeAndReplyAudio(
     userTranscript: '',
     coachReply: '',
     isEcho: false,
+    wrap_up: false,
+    end: false,
   };
 }

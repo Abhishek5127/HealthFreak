@@ -5,7 +5,7 @@ Maintains an ultra-compact context pack (<1,000 tokens) rendered into agent inst
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 class ProfileEssential(BaseModel):
     first_name: str = "Friend"
@@ -43,7 +43,7 @@ class OpenIssue(BaseModel):
     follow_up_question: Optional[str] = None
 
 class LastCall(BaseModel):
-    summary: str
+    topics_covered: List[str] = Field(default_factory=list)
     commitments: List[str] = Field(default_factory=list)
     date: Optional[str] = None
 
@@ -55,17 +55,31 @@ class NextCall(BaseModel):
 class ContextPack(BaseModel):
     profile: ProfileEssential = Field(default_factory=ProfileEssential)
     today: DayMetrics = Field(default_factory=DayMetrics)
-    yesterday: DayMetrics = Field(default_factory=DayMetrics)
-    seven_day_summary: SevenDaySummary = Field(default_factory=SevenDaySummary)
+    yesterday: Optional[DayMetrics] = None
+    seven_day_summary: Optional[SevenDaySummary] = None
     active_plan: Optional[ActivePlan] = None
     open_issues: List[OpenIssue] = Field(default_factory=list)
     last_call: Optional[LastCall] = None
     next_call: Optional[NextCall] = None
 
+    @model_validator(mode='before')
+    @classmethod
+    def _flatten_metrics(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "metrics" in data and isinstance(data["metrics"], dict):
+                m = data["metrics"]
+                if "today" in m and "today" not in data:
+                    data["today"] = m["today"]
+                if "yesterday" in m and "yesterday" not in data:
+                    data["yesterday"] = m["yesterday"]
+                if "seven_day_summary" in m and "seven_day_summary" not in data:
+                    data["seven_day_summary"] = m["seven_day_summary"]
+        return data
+
     def render_prompt_text(self) -> str:
         lines = ["[USER CONTEXT PACK]"]
         lines.append(
-            f"Profile: {self.profile.first_name} | Language: {self.profile.language} | "
+            f"User: (name omitted) | Language: {self.profile.language} | "
             f"Timezone: {self.profile.tz} | Goal: {self.profile.goal} | Preferred Call: {self.profile.preferred_call_time}"
         )
         lines.append("Daily Health & Activity:")
@@ -74,33 +88,39 @@ class ContextPack(BaseModel):
             f"{self.today.calories_in} kcal (target {self.today.calorie_target}) | "
             f"{self.today.protein_g}g protein | {self.today.water_ml} ml water."
         )
-        lines.append(
-            f"- Yesterday: {self.yesterday.steps:,} steps | "
-            f"{self.yesterday.calories_in} kcal | {self.yesterday.protein_g}g protein."
-        )
-        lines.append(
-            f"- 7-Day Trend: Avg {self.seven_day_summary.avg_steps:,} steps/day "
-            f"({self.seven_day_summary.steps_goal_hit_count}/7 hit goal) | "
-            f"Nutrition adherence {self.seven_day_summary.adherence_rate_pct}%."
-        )
+        if self.yesterday:
+            lines.append(
+                f"- Yesterday: {self.yesterday.steps:,} steps | "
+                f"{self.yesterday.calories_in} kcal | {self.yesterday.protein_g}g protein."
+            )
+        if self.seven_day_summary and self.seven_day_summary.avg_steps > 0:
+            lines.append(
+                f"- 7-Day Trend: Avg {self.seven_day_summary.avg_steps:,} steps/day "
+                f"({self.seven_day_summary.steps_goal_hit_count}/7 hit goal) | "
+                f"Nutrition adherence {self.seven_day_summary.adherence_rate_pct}%."
+            )
 
         if self.active_plan:
             lines.append(
                 f'Active Plan: "{self.active_plan.title}" | Today: {self.active_plan.today_workout} | '
                 f"Completed {self.active_plan.seven_day_completion_count} sessions this week."
             )
+        else:
+            lines.append("Active Plan: none. Offer to build one when relevant.")
 
         if self.open_issues:
             lines.append("Open Issues (Priority Order):")
             for idx, issue in enumerate(self.open_issues[:3], 1):
                 opener = f' -> Opener Question: "{issue.follow_up_question}"' if issue.follow_up_question else ""
                 lines.append(
-                    f"{idx}. [{issue.category.upper()}] {issue.title} "
+                    f"{idx}. [id:{issue.id[:8]}] [{issue.category.upper()}] {issue.title} "
                     f"({issue.severity or 'mild'}, reported {issue.last_mentioned}){opener}"
                 )
 
         if self.last_call:
-            lines.append(f"Last Call: {self.last_call.summary}")
+            lines.append("Last Call:")
+            if self.last_call.topics_covered:
+                lines.append(f"- Topics Discussed: {', '.join(self.last_call.topics_covered)}")
             if self.last_call.commitments:
                 lines.append(f"- User Commitments: {'; '.join(self.last_call.commitments)}")
 
@@ -127,4 +147,3 @@ class CoachState:
     commitments: List[str] = field(default_factory=list)
     language: str = "hi-IN"
     is_anonymous: bool = False
-

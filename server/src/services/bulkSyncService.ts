@@ -1,0 +1,464 @@
+import { SupabaseDb } from '../db/supabaseClient.js';
+import { randomUUID } from 'crypto';
+
+export interface SyncEvent {
+  event_id?: string;
+  event_type: 'daily_snapshot' | 'water_delta' | 'exercise_completed' | 'mood_checkin' | 'sleep_session' | 'weight_entry';
+  local_date: string; // YYYY-MM-DD
+  payload?: any;
+  [key: string]: any;
+}
+
+export interface ClientState {
+  local_date?: string;
+  steps?: number;
+  step_goal?: number;
+  water_ml?: number;
+  mood?: string;
+  weight_kg?: number;
+  calories_in?: number;
+  workouts_done?: number;
+  active_minutes?: number;
+  last_synced_at?: string;
+}
+
+export interface BulkSyncRequest {
+  events?: SyncEvent[];
+  client_state?: ClientState;
+}
+
+export interface BulkSyncResult {
+  success: boolean;
+  processed_events: number;
+  stale_events: number;
+  rejected_future_events: number;
+  errors: string[];
+}
+
+export class BulkSyncService {
+  private static readonly DEFAULT_RETENTION_DAYS = 35;
+
+  public static getRetentionDays(): number {
+    const envVal = parseInt(process.env.DAILY_RETENTION_DAYS || '', 10);
+    return isNaN(envVal) || envVal <= 0 ? this.DEFAULT_RETENTION_DAYS : envVal;
+  }
+
+  /**
+   * Returns current calendar date (YYYY-MM-DD) in user's timezone.
+   */
+  public static getTodayInTimezone(tz: string = 'Asia/Kolkata'): string {
+    try {
+      const formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      return formatter.format(new Date());
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+
+  /**
+   * Computes difference in calendar days between eventDate and todayDate.
+   * Positive means future; negative means past.
+   */
+  public static getDaysDifference(eventDate: string, referenceDate: string): number {
+    const eParts = eventDate.split('-').map(Number);
+    const rParts = referenceDate.split('-').map(Number);
+    const eUtc = Date.UTC(eParts[0], eParts[1] - 1, eParts[2]);
+    const rUtc = Date.UTC(rParts[0], rParts[1] - 1, rParts[2]);
+    return Math.round((eUtc - rUtc) / (24 * 60 * 60 * 1000));
+  }
+
+  /**
+   * Main bulk sync processor for array of events and optional client_state.
+   */
+  public static async processBulkSync(userId: string, body: BulkSyncRequest): Promise<BulkSyncResult> {
+    const pool = SupabaseDb.getPool();
+    const result: BulkSyncResult = {
+      success: true,
+      processed_events: 0,
+      stale_events: 0,
+      rejected_future_events: 0,
+      errors: [],
+    };
+
+    if (!pool) {
+      result.errors.push('Database pool not available');
+      return result;
+    }
+
+    // 1. Ensure user profile exists
+    try {
+      await pool.query(
+        `INSERT INTO profiles (id, name, created_at, updated_at)
+         VALUES ($1, $2, NOW(), NOW())
+         ON CONFLICT (id) DO NOTHING;`,
+        [userId, userId.replace('usr_', '')]
+      );
+    } catch (err: any) {
+      result.errors.push(`Profile ensure error: ${err.message}`);
+    }
+
+    // 2. Fetch user's configured timezone
+    let userTz = 'Asia/Kolkata';
+    try {
+      const tzRes = await pool.query('SELECT timezone FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+      if (tzRes.rows[0]?.timezone) {
+        userTz = tzRes.rows[0].timezone;
+      }
+    } catch {
+      // Fallback to default
+    }
+
+    const todayInTz = this.getTodayInTimezone(userTz);
+    const retentionDays = this.getRetentionDays();
+
+    // 3. Process events array (up to 100 events)
+    const rawEvents = Array.isArray(body.events) ? body.events.slice(0, 100) : [];
+
+    for (const rawEvt of rawEvents) {
+      const date = rawEvt.local_date;
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        result.errors.push(`Invalid event date: ${date}`);
+        continue;
+      }
+
+      const diff = this.getDaysDifference(date, todayInTz);
+
+      // Future date check (> +1 day allowance for timezone shifts)
+      if (diff > 1) {
+        result.rejected_future_events++;
+        result.errors.push(`Event date ${date} is in the future relative to user timezone ${userTz}`);
+        continue;
+      }
+
+      // Stale date check (> DAILY_RETENTION_DAYS ago)
+      if (diff < -retentionDays) {
+        result.stale_events++;
+        continue;
+      }
+
+      const eventType = rawEvt.event_type;
+      const eventId = rawEvt.event_id || rawEvt.id || randomUUID();
+      const p = rawEvt.payload || rawEvt;
+
+      try {
+        switch (eventType) {
+          case 'daily_snapshot': {
+            await this.upsertSnapshotEvent(pool, userId, date, p);
+            result.processed_events++;
+            break;
+          }
+          case 'water_delta': {
+            await this.upsertWaterDelta(pool, userId, date, eventId, p);
+            result.processed_events++;
+            break;
+          }
+          case 'exercise_completed': {
+            await this.upsertExerciseEvent(pool, userId, date, eventId, p);
+            result.processed_events++;
+            break;
+          }
+          case 'mood_checkin': {
+            await this.upsertMoodEvent(pool, userId, date, eventId, p);
+            result.processed_events++;
+            break;
+          }
+          case 'sleep_session': {
+            await this.upsertSleepEvent(pool, userId, date, eventId, p);
+            result.processed_events++;
+            break;
+          }
+          case 'weight_entry': {
+            await this.upsertWeightEvent(pool, userId, date, eventId, p);
+            result.processed_events++;
+            break;
+          }
+          default:
+            // Unknown event type, attempt generic snapshot fallback if metrics present
+            if (p.steps !== undefined || p.water_ml !== undefined) {
+              await this.upsertSnapshotEvent(pool, userId, date, p);
+              result.processed_events++;
+            }
+            break;
+        }
+      } catch (err: any) {
+        result.errors.push(`Error processing ${eventType} on ${date}: ${err.message}`);
+      }
+    }
+
+    // 4. Process client_state if supplied
+    if (body.client_state) {
+      const cs = body.client_state;
+      const csDate = cs.local_date || todayInTz;
+      const diff = this.getDaysDifference(csDate, todayInTz);
+      if (diff >= -retentionDays && diff <= 1) {
+        try {
+          await this.upsertClientState(userId, csDate, cs);
+        } catch (err: any) {
+          result.errors.push(`Client state update error: ${err.message}`);
+        }
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Upsert a daily snapshot record with GREATEST semantics on steps and cumulative metrics.
+   */
+  public static async upsertSnapshotEvent(pool: any, userId: string, localDate: string, data: any): Promise<void> {
+    const steps = Math.max(0, parseInt(data.steps, 10) || 0);
+    const stepGoal = Math.max(1, parseInt(data.step_goal, 10) || 10000);
+    const caloriesIn = Math.max(0, parseFloat(data.calories_in) || 0);
+    const calorieTarget = Math.max(0, parseFloat(data.calorie_target) || 2000);
+    const proteinG = Math.max(0, parseFloat(data.protein_g) || 0);
+    const carbsG = Math.max(0, parseFloat(data.carbs_g) || 0);
+    const fatG = Math.max(0, parseFloat(data.fat_g) || 0);
+    const fiberG = Math.max(0, parseFloat(data.fiber_g) || 0);
+    const waterMl = Math.max(0, parseInt(data.water_ml, 10) || 0);
+    const workoutsDone = Math.max(0, parseInt(data.workouts_done, 10) || 0);
+    const activeMinutes = Math.max(0, parseInt(data.active_minutes, 10) || 0);
+    const weightKg = data.weight_kg ? parseFloat(data.weight_kg) : null;
+    const mood = data.mood || null;
+    const planDayCompleted = Boolean(data.plan_day_completed);
+    const source = data.source || 'device';
+
+    await pool.query(
+      `INSERT INTO daily_health_snapshots (
+         user_id, local_date, steps, step_goal,
+         calories_in, calorie_target, protein_g, carbs_g, fat_g, fiber_g,
+         water_ml, workouts_done, active_minutes, weight_kg, mood,
+         plan_day_completed, source, synced_at, updated_at
+       ) VALUES (
+         $1, $2, $3, $4,
+         $5, $6, $7, $8, $9, $10,
+         $11, $12, $13, $14, $15,
+         $16, $17, NOW(), NOW()
+       )
+       ON CONFLICT (user_id, local_date) DO UPDATE SET
+         steps = GREATEST(daily_health_snapshots.steps, EXCLUDED.steps),
+         step_goal = CASE WHEN EXCLUDED.step_goal > 0 THEN EXCLUDED.step_goal ELSE daily_health_snapshots.step_goal END,
+         calories_in = CASE WHEN EXCLUDED.calories_in > 0 THEN EXCLUDED.calories_in ELSE daily_health_snapshots.calories_in END,
+         calorie_target = CASE WHEN EXCLUDED.calorie_target > 0 THEN EXCLUDED.calorie_target ELSE daily_health_snapshots.calorie_target END,
+         protein_g = CASE WHEN EXCLUDED.protein_g > 0 THEN EXCLUDED.protein_g ELSE daily_health_snapshots.protein_g END,
+         carbs_g = CASE WHEN EXCLUDED.carbs_g > 0 THEN EXCLUDED.carbs_g ELSE daily_health_snapshots.carbs_g END,
+         fat_g = CASE WHEN EXCLUDED.fat_g > 0 THEN EXCLUDED.fat_g ELSE daily_health_snapshots.fat_g END,
+         fiber_g = CASE WHEN EXCLUDED.fiber_g > 0 THEN EXCLUDED.fiber_g ELSE daily_health_snapshots.fiber_g END,
+         water_ml = GREATEST(daily_health_snapshots.water_ml, EXCLUDED.water_ml),
+         workouts_done = GREATEST(daily_health_snapshots.workouts_done, EXCLUDED.workouts_done),
+         active_minutes = GREATEST(daily_health_snapshots.active_minutes, EXCLUDED.active_minutes),
+         weight_kg = COALESCE(EXCLUDED.weight_kg, daily_health_snapshots.weight_kg),
+         mood = COALESCE(EXCLUDED.mood, daily_health_snapshots.mood),
+         plan_day_completed = daily_health_snapshots.plan_day_completed OR EXCLUDED.plan_day_completed,
+         source = EXCLUDED.source,
+         synced_at = NOW(),
+         updated_at = NOW();`,
+      [
+        userId,
+        localDate,
+        steps,
+        stepGoal,
+        caloriesIn,
+        calorieTarget,
+        proteinG,
+        carbsG,
+        fatG,
+        fiberG,
+        waterMl,
+        workoutsDone,
+        activeMinutes,
+        weightKg,
+        mood,
+        planDayCompleted,
+        source,
+      ]
+    );
+  }
+
+  /**
+   * Upserts client immediate state (e.g. before a voice call or prompt generation).
+   */
+  public static async upsertClientState(userId: string, localDate: string, cs: ClientState): Promise<void> {
+    const pool = SupabaseDb.getPool();
+    if (!pool) return;
+
+    const steps = cs.steps !== undefined ? Math.max(0, parseInt(String(cs.steps), 10) || 0) : null;
+    const waterMl = cs.water_ml !== undefined ? Math.max(0, parseInt(String(cs.water_ml), 10) || 0) : null;
+    const mood = cs.mood || null;
+    const weightKg = cs.weight_kg ? parseFloat(String(cs.weight_kg)) : null;
+    const activeMinutes = cs.active_minutes !== undefined ? Math.max(0, parseInt(String(cs.active_minutes), 10) || 0) : null;
+    const workoutsDone = cs.workouts_done !== undefined ? Math.max(0, parseInt(String(cs.workouts_done), 10) || 0) : null;
+
+    await pool.query(
+      `INSERT INTO daily_health_snapshots (
+         user_id, local_date, steps, water_ml, mood, weight_kg, active_minutes, workouts_done, synced_at, updated_at
+       ) VALUES (
+         $1, $2, COALESCE($3, 0), COALESCE($4, 0), $5, $6, COALESCE($7, 0), COALESCE($8, 0), NOW(), NOW()
+       )
+       ON CONFLICT (user_id, local_date) DO UPDATE SET
+         steps = CASE WHEN $3 IS NOT NULL THEN GREATEST(daily_health_snapshots.steps, $3) ELSE daily_health_snapshots.steps END,
+         water_ml = CASE WHEN $4 IS NOT NULL THEN GREATEST(daily_health_snapshots.water_ml, $4) ELSE daily_health_snapshots.water_ml END,
+         mood = COALESCE($5, daily_health_snapshots.mood),
+         weight_kg = COALESCE($6, daily_health_snapshots.weight_kg),
+         active_minutes = CASE WHEN $7 IS NOT NULL THEN GREATEST(daily_health_snapshots.active_minutes, $7) ELSE daily_health_snapshots.active_minutes END,
+         workouts_done = CASE WHEN $8 IS NOT NULL THEN GREATEST(daily_health_snapshots.workouts_done, $8) ELSE daily_health_snapshots.workouts_done END,
+         synced_at = NOW(),
+         updated_at = NOW();`,
+      [userId, localDate, steps, waterMl, mood, weightKg, activeMinutes, workoutsDone]
+    );
+
+    // If weight provided in client state, update profiles table too
+    if (weightKg !== null) {
+      await pool.query(
+        `UPDATE profiles SET weight_kg = $1, updated_at = NOW() WHERE id = $2;`,
+        [weightKg, userId]
+      );
+    }
+  }
+
+  /**
+   * Idempotent water intake delta with client event_id.
+   */
+  private static async upsertWaterDelta(pool: any, userId: string, localDate: string, eventId: string, p: any): Promise<void> {
+    const amountMl = parseInt(p.amount_ml, 10) || 0;
+    const loggedAt = p.logged_at ? new Date(p.logged_at) : new Date();
+
+    if (amountMl !== 0) {
+      // 1. Insert idempotent water log
+      await pool.query(
+        `INSERT INTO water_intake_logs (id, user_id, local_date, amount_ml, logged_at)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (id) DO NOTHING;`,
+        [eventId, userId, localDate, amountMl, loggedAt]
+      );
+
+      // 2. Recalculate total water for day from logs
+      const sumRes = await pool.query(
+        `SELECT COALESCE(SUM(amount_ml), 0)::int AS total_ml FROM water_intake_logs WHERE user_id = $1 AND local_date = $2;`,
+        [userId, localDate]
+      );
+      const computedTotal = sumRes.rows[0]?.total_ml || 0;
+
+      // 3. Update snapshot with GREATEST(existing, computedTotal)
+      await pool.query(
+        `INSERT INTO daily_health_snapshots (user_id, local_date, water_ml, synced_at, updated_at)
+         VALUES ($1, $2, $3, NOW(), NOW())
+         ON CONFLICT (user_id, local_date) DO UPDATE SET
+           water_ml = GREATEST(daily_health_snapshots.water_ml, $3),
+           synced_at = NOW(),
+           updated_at = NOW();`,
+        [userId, localDate, computedTotal]
+      );
+    }
+  }
+
+  /**
+   * Idempotent exercise log insert and snapshot workout increment.
+   */
+  private static async upsertExerciseEvent(pool: any, userId: string, localDate: string, eventId: string, p: any): Promise<void> {
+    const activityType = p.activity_type || 'workout';
+    const durationMin = Math.max(1, parseInt(p.duration_minutes, 10) || 30);
+    const intensity = p.intensity || 'moderate';
+    const caloriesBurned = p.calories_burned ? parseInt(p.calories_burned, 10) : null;
+    const notes = p.notes || null;
+
+    await pool.query(
+      `INSERT INTO activity_logs (id, user_id, local_date, activity_type, duration_minutes, intensity, calories_burned, notes, completed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+       ON CONFLICT (id) DO NOTHING;`,
+      [eventId, userId, localDate, activityType, durationMin, intensity, caloriesBurned, notes]
+    );
+
+    // Increment workouts_done & active_minutes in daily snapshot
+    await pool.query(
+      `INSERT INTO daily_health_snapshots (user_id, local_date, workouts_done, active_minutes, synced_at, updated_at)
+       VALUES ($1, $2, 1, $3, NOW(), NOW())
+       ON CONFLICT (user_id, local_date) DO UPDATE SET
+         workouts_done = daily_health_snapshots.workouts_done + 1,
+         active_minutes = daily_health_snapshots.active_minutes + $3,
+         synced_at = NOW(),
+         updated_at = NOW();`,
+      [userId, localDate, durationMin]
+    );
+  }
+
+  /**
+   * Mood checkin event.
+   */
+  private static async upsertMoodEvent(pool: any, userId: string, localDate: string, eventId: string, p: any): Promise<void> {
+    const mood = p.mood || 'balanced';
+    const energyScore = p.energy_score ? parseInt(p.energy_score, 10) : null;
+    const notes = p.notes || null;
+
+    await pool.query(
+      `INSERT INTO daily_checkins (id, user_id, local_date, mood, energy_score, notes, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())
+       ON CONFLICT (user_id, local_date) DO UPDATE SET
+         mood = EXCLUDED.mood,
+         energy_score = COALESCE(EXCLUDED.energy_score, daily_checkins.energy_score),
+         notes = COALESCE(EXCLUDED.notes, daily_checkins.notes);`,
+      [eventId, userId, localDate, mood, energyScore, notes]
+    );
+
+    await pool.query(
+      `INSERT INTO daily_health_snapshots (user_id, local_date, mood, synced_at, updated_at)
+       VALUES ($1, $2, $3, NOW(), NOW())
+       ON CONFLICT (user_id, local_date) DO UPDATE SET
+         mood = EXCLUDED.mood,
+         synced_at = NOW(),
+         updated_at = NOW();`,
+      [userId, localDate, mood]
+    );
+  }
+
+  /**
+   * Sleep session event.
+   */
+  private static async upsertSleepEvent(pool: any, userId: string, localDate: string, eventId: string, p: any): Promise<void> {
+    const bedTime = p.bed_time ? new Date(p.bed_time) : new Date();
+    const wakeTime = p.wake_time ? new Date(p.wake_time) : new Date();
+    const durationHours = parseFloat(p.duration_hours) || 7.0;
+    const quality = p.quality_rating ? parseInt(p.quality_rating, 10) : null;
+
+    await pool.query(
+      `INSERT INTO sleep_logs (id, user_id, local_date, bed_time, wake_time, duration_hours, quality_rating)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (id) DO NOTHING;`,
+      [eventId, userId, localDate, bedTime, wakeTime, durationHours, quality]
+    );
+  }
+
+  /**
+   * Weight entry event: logs measurement, updates profile weight, updates snapshot weight.
+   */
+  private static async upsertWeightEvent(pool: any, userId: string, localDate: string, eventId: string, p: any): Promise<void> {
+    const weightKg = parseFloat(p.weight_kg);
+    if (!isNaN(weightKg) && weightKg > 20 && weightKg < 350) {
+      await pool.query(
+        `INSERT INTO health_measurements (id, user_id, measurement_type, value, unit, measured_date)
+         VALUES ($1, $2, 'weight', $3, 'kg', NOW())
+         ON CONFLICT (id) DO NOTHING;`,
+        [eventId, userId, weightKg]
+      );
+
+      await pool.query(
+        `UPDATE profiles SET weight_kg = $1, updated_at = NOW() WHERE id = $2;`,
+        [weightKg, userId]
+      );
+
+      await pool.query(
+        `INSERT INTO daily_health_snapshots (user_id, local_date, weight_kg, synced_at, updated_at)
+         VALUES ($1, $2, $3, NOW(), NOW())
+         ON CONFLICT (user_id, local_date) DO UPDATE SET
+           weight_kg = EXCLUDED.weight_kg,
+           synced_at = NOW(),
+           updated_at = NOW();`,
+        [userId, localDate, weightKg]
+      );
+    }
+  }
+}

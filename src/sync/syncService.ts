@@ -1,0 +1,299 @@
+import { AppState, AppStateStatus } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SyncQueue } from './syncQueue';
+import { SyncEvent, SyncEventType, ClientImmediateState, SyncStatusSummary } from './syncTypes';
+import { fetchWithAuth } from '../services/apiClient';
+import { getBackendBaseUrl } from '../services/aiChatService';
+
+const LAST_SYNCED_KEY = '@healthfreak:last_synced_at';
+const DEBOUNCE_DELAY_MS = 5000;
+const FOREGROUND_INTERVAL_MS = 60000;
+
+function getTodayLocalDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export class SyncService {
+  private static instance: SyncService | null = null;
+  private debounceTimer: any = null;
+  private intervalTimer: any = null;
+  private isSyncing = false;
+  private lastSyncedAt: string | null = null;
+  private lastError: string | null = null;
+  private appStateSubscription: any = null;
+
+  // Immediate in-memory cached state for today's counters
+  private immediateState: ClientImmediateState = {
+    local_date: getTodayLocalDate(),
+  };
+
+  private constructor() {
+    this.initLastSynced();
+    this.setupAppStateListener();
+    this.startForegroundInterval();
+  }
+
+  public static getInstance(): SyncService {
+    if (!this.instance) {
+      this.instance = new SyncService();
+    }
+    return this.instance;
+  }
+
+  private async initLastSynced(): Promise<void> {
+    try {
+      this.lastSyncedAt = await AsyncStorage.getItem(LAST_SYNCED_KEY);
+    } catch {}
+  }
+
+  private setupAppStateListener(): void {
+    this.appStateSubscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
+      if (nextAppState === 'active') {
+        // App brought to foreground -> flush backlog
+        this.flush();
+        this.startForegroundInterval();
+      } else if (nextAppState === 'background' || nextAppState === 'inactive') {
+        // App going to background -> flush immediately before suspension
+        this.flush();
+        this.stopForegroundInterval();
+      }
+    });
+  }
+
+  public startForegroundInterval(): void {
+    this.stopForegroundInterval();
+    this.intervalTimer = setInterval(() => {
+      this.flush();
+    }, FOREGROUND_INTERVAL_MS);
+  }
+
+  public stopForegroundInterval(): void {
+    if (this.intervalTimer) {
+      clearInterval(this.intervalTimer);
+      this.intervalTimer = null;
+    }
+  }
+
+  /**
+   * Triggers a debounced flush (e.g. 5s after a local metric change).
+   */
+  public triggerDebouncedFlush(delayMs: number = DEBOUNCE_DELAY_MS): void {
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+    }
+    this.debounceTimer = setTimeout(() => {
+      this.flush();
+    }, delayMs);
+  }
+
+  /**
+   * Pre-call flush: flushes pending queue and immediate state with a strict timeout (e.g. 3000ms).
+   */
+  public async flushPreCall(timeoutMs: number = 3000): Promise<boolean> {
+    const flushPromise = this.flush();
+    const timeoutPromise = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs));
+    return Promise.race([flushPromise, timeoutPromise]);
+  }
+
+  /**
+   * Returns current immediate client state for inclusion in pre-call or prompt payloads.
+   */
+  public getImmediateState(): ClientImmediateState {
+    const today = getTodayLocalDate();
+    if (this.immediateState.local_date !== today) {
+      this.immediateState = { local_date: today };
+    }
+    return { ...this.immediateState };
+  }
+
+  /**
+   * Updates today's immediate in-memory client state.
+   */
+  public updateImmediateState(partial: Partial<ClientImmediateState>): void {
+    const today = getTodayLocalDate();
+    if (this.immediateState.local_date !== today) {
+      this.immediateState = { local_date: today };
+    }
+    this.immediateState = {
+      ...this.immediateState,
+      ...partial,
+      local_date: today,
+    };
+  }
+
+  /**
+   * Records steps count and queues for sync.
+   */
+  public async recordSteps(steps: number, stepGoal?: number, localDate?: string): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    this.updateImmediateState({ steps, step_goal: stepGoal });
+    await SyncQueue.enqueue('daily_snapshot', date, {
+      steps,
+      step_goal: stepGoal,
+      source: 'device',
+    });
+    this.triggerDebouncedFlush();
+  }
+
+  /**
+   * Records a water intake delta (e.g. +250ml) and queues for sync.
+   */
+  public async recordWaterDelta(amountMl: number, totalWaterMl?: number, localDate?: string): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    if (totalWaterMl !== undefined) {
+      this.updateImmediateState({ water_ml: totalWaterMl });
+    }
+    await SyncQueue.enqueue('water_delta', date, {
+      amount_ml: amountMl,
+      logged_at: new Date().toISOString(),
+    });
+    this.triggerDebouncedFlush();
+  }
+
+  /**
+   * Records completed exercise session.
+   */
+  public async recordExercise(
+    exercise: {
+      activityType: string;
+      durationMinutes: number;
+      intensity?: string;
+      caloriesBurned?: number;
+      notes?: string;
+    },
+    localDate?: string
+  ): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    await SyncQueue.enqueue('exercise_completed', date, exercise);
+    this.triggerDebouncedFlush();
+  }
+
+  /**
+   * Records mood checkin.
+   */
+  public async recordMood(mood: string, energyScore?: number, localDate?: string): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    this.updateImmediateState({ mood });
+    await SyncQueue.enqueue('mood_checkin', date, {
+      mood,
+      energy_score: energyScore,
+    });
+    this.triggerDebouncedFlush();
+  }
+
+  /**
+   * Records sleep session.
+   */
+  public async recordSleep(
+    sleep: {
+      bedTime: string;
+      wakeTime: string;
+      durationHours: number;
+      qualityRating?: number;
+    },
+    localDate?: string
+  ): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    await SyncQueue.enqueue('sleep_session', date, sleep);
+    this.triggerDebouncedFlush();
+  }
+
+  /**
+   * Records weight measurement.
+   */
+  public async recordWeight(weightKg: number, localDate?: string): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    this.updateImmediateState({ weight_kg: weightKg });
+    await SyncQueue.enqueue('weight_entry', date, { weight_kg: weightKg });
+    this.triggerDebouncedFlush();
+  }
+
+  /**
+   * Core flush routine: pulls up to 50 items from queue and posts to /api/health/sync.
+   */
+  public async flush(): Promise<boolean> {
+    if (this.isSyncing) return false;
+    this.isSyncing = true;
+
+    try {
+      const events = await SyncQueue.peek(50);
+      const queueSize = await SyncQueue.size();
+
+      // If nothing in queue and no immediate state changes, nothing to flush
+      if (events.length === 0 && queueSize === 0 && !this.immediateState.steps && !this.immediateState.water_ml) {
+        this.isSyncing = false;
+        return true;
+      }
+
+      const backendUrl = getBackendBaseUrl();
+      const payload = {
+        events: events.map((e) => ({
+          event_id: e.id,
+          event_type: e.type,
+          local_date: e.localDate,
+          payload: e.payload,
+        })),
+        client_state: {
+          ...this.immediateState,
+          last_synced_at: this.lastSyncedAt || undefined,
+        },
+      };
+
+      const res = await fetchWithAuth(`${backendUrl}/api/health/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (res.ok) {
+        // Success: remove acknowledged events from outbox
+        const ids = events.map((e) => e.id);
+        await SyncQueue.remove(ids);
+
+        const nowIso = new Date().toISOString();
+        this.lastSyncedAt = nowIso;
+        this.lastError = null;
+        await AsyncStorage.setItem(LAST_SYNCED_KEY, nowIso);
+        this.isSyncing = false;
+        return true;
+      } else if (res.status === 409) {
+        // Stale events rejected by retention window: prune them so queue doesn't stay blocked
+        const ids = events.map((e) => e.id);
+        await SyncQueue.remove(ids);
+        this.lastError = 'Some events were older than retention policy';
+        this.isSyncing = false;
+        return false;
+      } else {
+        const errText = await res.text().catch(() => '');
+        this.lastError = `Server returned ${res.status}: ${errText}`;
+        const ids = events.map((e) => e.id);
+        await SyncQueue.incrementRetry(ids);
+        this.isSyncing = false;
+        return false;
+      }
+    } catch (err: any) {
+      this.lastError = err?.message || 'Network error during sync';
+      this.isSyncing = false;
+      return false;
+    }
+  }
+
+  /**
+   * Returns current sync telemetry summary.
+   */
+  public async getStatusSummary(): Promise<SyncStatusSummary> {
+    const queueSize = await SyncQueue.size();
+    return {
+      lastSyncedAt: this.lastSyncedAt,
+      pendingQueueSize: queueSize,
+      lastError: this.lastError,
+      isSyncing: this.isSyncing,
+    };
+  }
+}
+
+export const syncService = SyncService.getInstance();

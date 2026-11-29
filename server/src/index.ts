@@ -3,7 +3,7 @@ import cors from 'cors';
 import path from 'path';
 import { config } from './config/index.js';
 import { voiceRouter } from './routes/voiceRoutes.js';
-import { mealRouter } from './routes/mealRoutes.js';
+import { mealRouter, getLegacyMealJsonCount } from './routes/mealRoutes.js';
 import { nutritionRouter } from './routes/nutritionRoutes.js';
 import { healthMemoryRouter } from './routes/healthMemoryRoutes.js';
 import { healthRouter } from './routes/healthRoutes.js';
@@ -11,10 +11,17 @@ import { planRouter } from './routes/planRoutes.js';
 import { followupRouter } from './routes/followupRoutes.js';
 import { authRouter } from './routes/authRoutes.js';
 import { activityRouter } from './routes/activityRoutes.js';
+import { profileRouter } from './routes/profileRoutes.js';
 import { ScheduledCallQueue } from './queue/scheduledCallQueue.js';
 import { aiCallRouter } from './routes/aiCallRoutes.js';
 import { AICallScheduler } from './queue/aiCallScheduler.js';
 import { VoiceAgentProcess } from './services/voiceAgentProcess.js';
+import { coachRouter } from './routes/coachRoutes.js';
+import { CallService } from './services/callService.js';
+import { PROMPT_VERSION } from './config/version.js';
+import { SupabaseDb } from './db/supabaseClient.js';
+import { oauthNonceRelay } from './auth/oauthNonceRelay.js';
+import { getCoachHmacSecret, safeCompareSecrets, validateProductionSecrets } from './config/secrets.js';
 
 process.on('uncaughtException', (err) => {
   console.error('[HealthFreak Server] Uncaught exception:', err.message);
@@ -24,30 +31,92 @@ process.on('unhandledRejection', (reason: any) => {
   console.error('[HealthFreak Server] Unhandled rejection:', reason?.message || reason);
 });
 
+// Production safeguard: refuse startup if SYNTHETIC_DATA_MODE is truthy in production
+if (
+  process.env.NODE_ENV === 'production' &&
+  (process.env.SYNTHETIC_DATA_MODE === 'true' ||
+    process.env.SYNTHETIC_DATA_MODE === '1' ||
+    config.privacy.syntheticDataMode)
+) {
+  console.error('[FATAL] Cannot start server: SYNTHETIC_DATA_MODE is not permitted when NODE_ENV=production.');
+  process.exit(1);
+}
+
+// Production safeguard: validate production secrets and HMAC requirements
+const secretValidation = validateProductionSecrets();
+if (!secretValidation.valid) {
+  console.error('[FATAL] Production startup aborted due to secret validation errors:');
+  secretValidation.errors.forEach((err) => console.error(`  - ${err}`));
+  process.exit(1);
+}
+
 const app = express();
 
 app.use(cors());
-app.use(express.json({ limit: '25mb' }));
+
+// Track client app versions from X-App-Version header
+export const clientVersionCounts: Record<string, number> = {};
+
+app.use((req, _res, next) => {
+  const rawVersion = req.headers['x-app-version'];
+  if (rawVersion) {
+    const versionStr = Array.isArray(rawVersion) ? rawVersion[0] : rawVersion;
+    clientVersionCounts[versionStr] = (clientVersionCounts[versionStr] || 0) + 1;
+  }
+  next();
+});
+
+app.use(express.json({
+  limit: '25mb',
+  verify: (req: any, _res, buf) => {
+    req.rawBody = buf;
+  },
+}));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
 // Serve static assets (images, graphics, media)
 app.use('/assets', express.static(path.resolve(__dirname, '../../../assets')));
 
 // Health Check
-app.get('/health', (_req, res) => {
-  res.json({
-    status: 'healthy',
+app.get('/health', async (req, res) => {
+  const migStatus = await SupabaseDb.checkMigrations().catch(() => ({ migrations_ok: false, missing: ['check_failed'] }));
+  const secretValidation = validateProductionSecrets();
+  const isHealthy = migStatus.migrations_ok && secretValidation.valid;
+
+  // Internal admin key check
+  const internalSecret = getCoachHmacSecret();
+  const adminKey = req.headers['x-internal-admin-key'] as string;
+  const isInternal = safeCompareSecrets(adminKey, internalSecret);
+
+  // Return HTTP 503 when migrations are not ok or secrets are invalid
+  const statusCode = isHealthy ? 200 : 503;
+
+  if (!isInternal) {
+    // Public body is ONLY { status, version, migrations_ok } (Rule X4)
+    return res.status(statusCode).json({
+      status: isHealthy ? 'healthy' : 'unhealthy',
+      version: '1.1.0',
+      migrations_ok: migStatus.migrations_ok,
+    });
+  }
+
+  // Internal detailed payload behind admin key
+  return res.status(statusCode).json({
+    status: isHealthy ? 'healthy' : 'unhealthy',
     service: 'healthfreak-voice-ai-coach',
-    version: '1.0.0',
+    version: '1.1.0',
+    prompt_version: PROMPT_VERSION,
     provider: config.voiceProvider,
     syntheticMode: config.privacy.syntheticDataMode,
     voiceAgent: VoiceAgentProcess.getStatus(),
+    migrations_ok: migStatus.migrations_ok,
+    secret_validation: secretValidation,
+    missing: migStatus.missing,
+    client_versions: clientVersionCounts,
+    legacy_meal_json_uses: getLegacyMealJsonCount(),
     timestamp: new Date().toISOString(),
   });
 });
-
-// Temporary in-memory cache for seamless OAuth session handoff between browser and mobile client
-let latestOAuthPayload: { access_token?: string; refresh_token?: string; code?: string; timestamp: number } | null = null;
 
 // OAuth Redirect Bridge for Mobile & Web Clients
 const renderOAuthBridgeHtml = (req: express.Request, res: express.Response) => {
@@ -141,12 +210,14 @@ const renderOAuthBridgeHtml = (req: express.Request, res: express.Response) => {
       }
     });
 
-    // 2. Post tokens to local relay store for instantaneous mobile synchronization
-    if (parsed.access_token || parsed.code) {
+    // 2. Post tokens to secure nonce relay store for instantaneous mobile synchronization
+    const nonce = parsed.nonce || parsed.state;
+    if ((parsed.access_token || parsed.code) && nonce) {
       fetch('/api/auth/relay-session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          nonce: nonce,
           access_token: parsed.access_token,
           refresh_token: parsed.refresh_token,
           code: parsed.code,
@@ -195,22 +266,50 @@ app.get('/api/auth/callback', renderOAuthBridgeHtml);
 
 // API endpoint for receiving relay tokens from browser
 app.post('/api/auth/relay-session', (req, res) => {
-  const { access_token, refresh_token, code } = req.body || {};
-  if (access_token || refresh_token || code) {
-    latestOAuthPayload = { access_token, refresh_token, code, timestamp: Date.now() };
-    res.json({ success: true });
-  } else {
-    res.status(400).json({ error: 'Missing tokens or code' });
+  const { nonce, access_token, refresh_token, code } = req.body || {};
+  if (!nonce || (!access_token && !code)) {
+    return res.status(400).json({ error: 'Missing nonce or auth credentials' });
   }
+
+  const stored = oauthNonceRelay.store(nonce, { access_token, refresh_token, code });
+  if (stored) {
+    return res.json({ success: true });
+  }
+  return res.status(400).json({ error: 'Invalid relay payload or nonce' });
 });
 
-// API endpoint for mobile app to fetch latest active OAuth session
-app.get('/api/auth/latest-session', (_req, res) => {
-  if (latestOAuthPayload && Date.now() - latestOAuthPayload.timestamp < 120000) {
-    res.json({ success: true, ...latestOAuthPayload });
-  } else {
-    res.json({ success: false });
+// API endpoint for mobile app to fetch active OAuth session via single-use nonce
+app.post('/api/auth/latest-session', (req, res) => {
+  const clientIp = (req.ip || (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown');
+  if (!oauthNonceRelay.checkRateLimit(clientIp)) {
+    return res.status(429).json({ error: 'Too many requests' });
   }
+
+  const { nonce } = req.body || {};
+  if (!nonce || typeof nonce !== 'string') {
+    return res.status(404).json({ error: 'Session not found or expired' });
+  }
+
+  const payload = oauthNonceRelay.consume(nonce);
+  if (!payload) {
+    return res.status(404).json({ error: 'Session not found or expired' });
+  }
+
+  return res.json({ success: true, ...payload });
+});
+
+// Insecure GET requests return identical 404 to avoid leaking existence
+app.get('/api/auth/latest-session', (_req, res) => {
+  res.status(404).json({ error: 'Session not found or expired' });
+});
+
+// Coach configuration endpoint for app-level flags (Rule H5 & Rule #9)
+app.get('/api/config/coach', (_req, res) => {
+  res.json({
+    half_duplex_enabled: process.env.COACH_HALF_DUPLEX !== 'false',
+    idle_prompt_seconds: parseInt(process.env.COACH_IDLE_PROMPT_SECONDS || '20', 10),
+    step_fallback_accel: process.env.STEP_FALLBACK_ACCEL === 'true',
+  });
 });
 
 // Voice AI Routes
@@ -239,6 +338,10 @@ app.use('/api/followups', followupRouter);
 // Supabase Google OAuth & Authentication Routes
 app.use('/api/auth', authRouter);
 app.use('/api/activity', activityRouter);
+app.use('/api/profile', profileRouter);
+
+// Server-to-Server Signed Coach Agent Routes (P2/P3/P4)
+app.use('/api/coach', coachRouter);
 
 // OAuth Callback Bridge for Supabase Redirects
 app.get('/auth/callback', (req, res) => {
@@ -343,6 +446,12 @@ async function startServer() {
     console.log(`[HealthFreak Voice Server] Synthetic Data Mode: ${config.privacy.syntheticDataMode}`);
   });
 
+  SupabaseDb.checkMigrations().then((status) => {
+    console.log(`[Migrations] Status: migrations_ok=${status.migrations_ok}, missing=[${status.missing.join(', ')}]`);
+  }).catch((err) => {
+    console.warn('[Migrations] Check error:', err?.message || err);
+  });
+
   ScheduledCallQueue.initialize().catch((err) => {
     console.warn('[ScheduledCallQueue] Background Redis init note:', err?.message || err);
   });
@@ -359,6 +468,13 @@ async function startServer() {
   } catch (err: any) {
     console.warn('[VoiceAgentProcess] Auto-start note:', err?.message || err);
   }
+
+  // Periodic background reconciler for stale calls (>15m stuck in initiating/in_progress)
+  setInterval(() => {
+    CallService.reconcileStaleCalls(15).catch((err) => {
+      console.warn('[CallService] Background stale calls reconcile note:', err?.message || err);
+    });
+  }, 5 * 60 * 1000);
 
   return server;
 }

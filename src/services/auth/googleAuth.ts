@@ -4,6 +4,7 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { supabase } from '../supabaseClient';
 import { User, Session } from '@supabase/supabase-js';
 import { parseOAuthUrlParams } from './oauthUrlUtils';
+import { generateOAuthNonce } from './oauthNonce';
 import { getBackendBaseUrl } from '../aiChatService';
 
 import { Platform } from 'react-native';
@@ -55,13 +56,16 @@ export async function signInWithGoogle(): Promise<GoogleAuthResult> {
       }
     }
 
-    // 1. Determine the appropriate redirect URI for Native
+    // 1. Generate cryptographically secure nonce for OAuth state and relay verification
+    const oauthNonce = generateOAuthNonce();
+
+    // Determine the appropriate redirect URI for Native
     const isExpoGo =
       Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
       (Constants as any).appOwnership === 'expo';
 
     const backendUrl = getBackendBaseUrl();
-    const relayCallbackUrl = `${backendUrl}/auth/callback`;
+    const relayCallbackUrl = `${backendUrl}/auth/callback?nonce=${encodeURIComponent(oauthNonce)}`;
     const nativeSchemeUrl = AuthSession.makeRedirectUri({
       scheme: 'healthfreak',
       path: 'auth/callback',
@@ -82,6 +86,7 @@ export async function signInWithGoogle(): Promise<GoogleAuthResult> {
         queryParams: {
           prompt: 'select_account',
           access_type: 'offline',
+          state: oauthNonce,
         },
       },
     });
@@ -131,6 +136,9 @@ export async function signInWithGoogle(): Promise<GoogleAuthResult> {
           const controller = new AbortController();
           const fetchTimeout = setTimeout(() => controller.abort(), 2000);
           const relayRes = await fetch(`${backendUrl}/api/auth/latest-session`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nonce: oauthNonce }),
             signal: controller.signal,
           });
           clearTimeout(fetchTimeout);

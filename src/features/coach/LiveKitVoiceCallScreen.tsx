@@ -4,6 +4,7 @@ import {
   Text,
   StyleSheet,
   Pressable,
+  BackHandler,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -27,6 +28,7 @@ import Animated, {
 import { Image } from 'expo-image';
 import { Typography } from '../../theme/typography';
 import { voiceClient, VoiceSessionState } from '../../services/voiceClient';
+import { livekitVoiceClient } from '../../services/livekitVoiceClient';
 import { ScheduledAICall, AICallService, LiveKitTokenData } from '../../services/aiCallService';
 import { useApp } from '../../state/AppContext';
 
@@ -58,14 +60,11 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     isMountedRef.current = true;
     voiceClient.unlockAudio();
 
-    const initialGreeting =
-      greeting ||
-      'Hello! I am Coach Alex, your AI health coach from HealthFreak. How is your energy and body feeling today?';
+    const userName = userProfile?.name?.trim() ? userProfile.name.trim().split(' ')[0] : '';
+    const effectiveUserId = call.userId || userProfile?.id || '';
 
-    const userName = userProfile?.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
-    const effectiveUserId = call.userId || userProfile?.id || 'usr_guest';
-
-    voiceClient.startSession(effectiveUserId, initialGreeting, userName);
+    // Allow dynamic time-aware Hinglish greeting when greeting prop is not explicitly passed
+    voiceClient.startSession(effectiveUserId, greeting || undefined, userName, call.id);
 
     const unsubscribe = voiceClient.subscribe((state) => {
       if (isMountedRef.current) {
@@ -77,8 +76,40 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
       isMountedRef.current = false;
       unsubscribe();
       voiceClient.endSession();
+      livekitVoiceClient.disconnect();
+      try {
+        Speech.stop().catch(() => {});
+      } catch {}
     };
   }, [call, greeting]);
+
+  const formatDuration = (seconds: number) => {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const handleEndCall = async () => {
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    } catch {}
+    voiceClient.endSession();
+    livekitVoiceClient.disconnect();
+    try {
+      Speech.stop().catch(() => {});
+    } catch {}
+    AICallService.endCall(call.id).catch(() => {});
+    onCallEnded();
+  };
+
+  // Intercept Android hardware back button during call to hang up cleanly
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleEndCall();
+      return true;
+    });
+    return () => sub.remove();
+  }, [call.id, onCallEnded]);
 
   // Audio wave animation reactive to speaking state and amplitude
   useEffect(() => {
@@ -130,21 +161,6 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const animatedWave2 = useAnimatedStyle(() => ({
     transform: [{ scale: waveScale2.value }],
   }));
-
-  const formatDuration = (seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  };
-
-  const handleEndCall = async () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    } catch {}
-    voiceClient.endSession();
-    AICallService.endCall(call.id).catch(() => {});
-    onCallEnded();
-  };
 
   const handleToggleMute = () => {
     try {
@@ -218,7 +234,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
           onPress={handleTapToTalkOrInterrupt}
           hitSlop={16}
           accessibilityRole="button"
-          accessibilityLabel="Coach Alex avatar. Tap to interrupt or talk."
+          accessibilityLabel="Coach Mack avatar. Tap to interrupt or talk."
         >
           <Image
             source={CALLING_LOGO}

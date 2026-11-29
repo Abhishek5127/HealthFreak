@@ -15,6 +15,7 @@ object StepStorage {
   private const val KEY_TODAY_STEPS = "today_steps"
   private const val KEY_STEP_GOAL = "step_goal"
   private const val KEY_BG_ENABLED = "bg_tracking_enabled"
+  private const val PREFIX_HISTORY = "history_"
 
   private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
@@ -28,7 +29,7 @@ object StepStorage {
 
   /**
    * Processes a raw sensor reading from Sensor.TYPE_STEP_COUNTER.
-   * Handles midnight rollover and phone reboot events accurately.
+   * Handles midnight rollover, phone reboot events, and hardware catch-up accurately.
    */
   @Synchronized
   fun onRawSensorReading(context: Context, rawSteps: Long): Long {
@@ -38,9 +39,10 @@ object StepStorage {
     var baselineRaw = prefs.getLong(KEY_TODAY_BASELINE_RAW, -1L)
     var lastRaw = prefs.getLong(KEY_LAST_RAW_READING, -1L)
     var rebootOffset = prefs.getLong(KEY_REBOOT_OFFSET, 0L)
+    val storedSteps = prefs.getLong(KEY_TODAY_STEPS, 0L)
 
-    // Midnight rollover detection
-    if (storedDate == null || storedDate != todayStr) {
+    // First initialization ever
+    if (storedDate == null) {
       baselineRaw = rawSteps
       lastRaw = rawSteps
       rebootOffset = 0L
@@ -54,11 +56,41 @@ object StepStorage {
       return 0L
     }
 
-    // Phone reboot detection (hardware counter resets to 0 on boot)
+    // Midnight rollover detection
+    if (storedDate != todayStr) {
+      // Archive previous day's finalized steps so history is never lost
+      if (storedSteps > 0L) {
+        prefs.edit().putLong(PREFIX_HISTORY + storedDate, storedSteps).apply()
+      }
+
+      // Check if phone rebooted across midnight
+      val isReboot = (lastRaw > 0L && rawSteps < lastRaw)
+      // If phone rebooted, hardware counter started from 0 on boot.
+      // If no reboot and lastRaw was recorded yesterday, today's starting baseline
+      // is yesterday's last reading. Any steps walked this morning before the app opened
+      // are accurately credited!
+      baselineRaw = if (isReboot) 0L else if (lastRaw > 0L) lastRaw else rawSteps
+      lastRaw = rawSteps
+      rebootOffset = 0L
+
+      val morningSteps = if (rawSteps >= baselineRaw) (rawSteps - baselineRaw) else 0L
+
+      prefs.edit()
+        .putString(KEY_TODAY_DATE, todayStr)
+        .putLong(KEY_TODAY_BASELINE_RAW, baselineRaw)
+        .putLong(KEY_LAST_RAW_READING, lastRaw)
+        .putLong(KEY_REBOOT_OFFSET, 0L)
+        .putLong(KEY_TODAY_STEPS, morningSteps)
+        .apply()
+
+      return morningSteps
+    }
+
+    // Phone reboot detection during same calendar day (hardware counter resets to 0 on boot)
     if (lastRaw > 0L && rawSteps < lastRaw) {
       val stepsBeforeReboot = if (lastRaw >= baselineRaw) (lastRaw - baselineRaw) else 0L
       rebootOffset += stepsBeforeReboot
-      baselineRaw = rawSteps
+      baselineRaw = 0L // Hardware counter reset to 0 on boot
     }
 
     if (baselineRaw < 0L) {
@@ -66,7 +98,6 @@ object StepStorage {
     }
 
     val delta = if (rawSteps >= baselineRaw) (rawSteps - baselineRaw) else 0L
-    val storedSteps = prefs.getLong(KEY_TODAY_STEPS, 0L)
     // Strictly monotonic: steps for the same calendar date can never decrease
     val computedSteps = maxOf(storedSteps, delta + rebootOffset)
 
@@ -88,6 +119,10 @@ object StepStorage {
       return 0L
     }
     return prefs.getLong(KEY_TODAY_STEPS, 0L)
+  }
+
+  fun getHistoricalSteps(context: Context, date: String): Long {
+    return getPreferences(context).getLong(PREFIX_HISTORY + date, 0L)
   }
 
   fun getLastRawReading(context: Context): Long {
@@ -124,4 +159,3 @@ object StepStorage {
       .apply()
   }
 }
-

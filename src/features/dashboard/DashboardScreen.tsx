@@ -41,6 +41,15 @@ import { WaterTargetModal } from './components/WaterTargetModal';
 import { NutritionDetailModal } from './components/NutritionDetailModal';
 import { AppAvatar } from '../../components/common/AppAvatar';
 import { GlassButton } from '../../components/common/GlassButton';
+import { CheckInMood } from '../../types';
+
+const MOOD_AVATAR_THEMES: Record<CheckInMood, { bg: string; border: string }> = {
+  energized: { bg: 'rgba(86, 32, 98, 0.45)', border: 'rgba(245, 197, 66, 0.35)' },
+  lowEnergy: { bg: 'rgba(36, 52, 44, 0.55)', border: 'rgba(234, 162, 58, 0.35)' },
+  balanced: { bg: 'rgba(28, 48, 74, 0.55)', border: 'rgba(242, 204, 142, 0.35)' },
+  calm: { bg: 'rgba(42, 78, 70, 0.55)', border: 'rgba(218, 175, 84, 0.35)' },
+  tense: { bg: 'rgba(68, 28, 44, 0.55)', border: 'rgba(255, 138, 76, 0.35)' },
+};
 
 export const DashboardScreen: React.FC = () => {
   const {
@@ -60,6 +69,7 @@ export const DashboardScreen: React.FC = () => {
     setCustomWaterTarget,
     resetWaterLogged,
     pedometerState,
+    addSimulatedSteps,
     sleepSession,
     autoSleepPrompt,
     startSleep,
@@ -99,7 +109,7 @@ export const DashboardScreen: React.FC = () => {
 
   // Goal-specific styling and details
   let goalTitle = 'Weight Gain & Muscle Phase';
-  let goalSub = 'Target: 65 kg → 72 kg (+7.0 kg) • High Hypertrophy';
+  let goalSub = 'Target configured in onboarding';
   let goalBadge = 'Lean Mass Surplus';
   let goalColor = Colors.forestGreenLight;
   let goalIcon = <Dumbbell size={20} color={Colors.forestGreenLight} />;
@@ -111,9 +121,9 @@ export const DashboardScreen: React.FC = () => {
   if (currentGoal === 'weight_gain') {
     isSurplus = true;
     goalTitle = assessment?.calculatedPlan?.headline || 'Weight Gain & Muscle Phase';
-    goalSub = assessment
+    goalSub = (assessment?.currentWeightKg && assessment?.targetWeightKg)
       ? `Current: ${assessment.currentWeightKg} kg → Goal: ${assessment.targetWeightKg} kg (+${(assessment.targetWeightKg - assessment.currentWeightKg).toFixed(1)} kg)`
-      : 'Current: 65 kg → Goal: 72 kg (+7.0 kg) • 2.0g/kg Protein';
+      : 'Target configured in onboarding';
     goalBadge = 'Surplus (+450 kcal)';
     goalColor = Colors.forestGreenLight;
     goalIcon = <Dumbbell size={20} color={Colors.forestGreenLight} />;
@@ -121,9 +131,9 @@ export const DashboardScreen: React.FC = () => {
   } else if (currentGoal === 'weight_loss') {
     isDeficit = true;
     goalTitle = assessment?.calculatedPlan?.headline || 'Fat Loss & Caloric Deficit Phase';
-    goalSub = assessment
+    goalSub = (assessment?.currentWeightKg && assessment?.targetWeightKg)
       ? `Current: ${assessment.currentWeightKg} kg → Goal: ${assessment.targetWeightKg} kg (-${(assessment.currentWeightKg - assessment.targetWeightKg).toFixed(1)} kg)`
-      : 'Current: 82 kg → Goal: 74 kg (-8.0 kg) • Fat Burn Focus';
+      : 'Target configured in onboarding';
     goalBadge = 'Deficit (-500 kcal)';
     goalColor = Colors.coralCTA;
     goalIcon = <Flame size={20} color={Colors.coralCTA} />;
@@ -187,14 +197,16 @@ export const DashboardScreen: React.FC = () => {
   useEffect(() => {
     const triggerAutoNightSync = async () => {
       try {
-        await Promise.all([
-          ActivitySyncService.syncDailyWater(
-            userProfile.id || 'usr_synthetic_alex',
-            waterLoggedMl,
-            effectiveTargetMl
-          ),
-          ActivitySyncService.syncActivities(userProfile.id || 'usr_synthetic_alex', false),
-        ]);
+        if (userProfile.id) {
+          await Promise.all([
+            ActivitySyncService.syncDailyWater(
+              userProfile.id,
+              waterLoggedMl,
+              effectiveTargetMl
+            ),
+            ActivitySyncService.syncActivities(userProfile.id),
+          ]);
+        }
       } catch {
         // Silent background fallback
       }
@@ -240,8 +252,8 @@ export const DashboardScreen: React.FC = () => {
         </Pressable>
 
         <View style={styles.greetingContainer}>
-          <Text style={styles.welcomeLabel}>Welcome back</Text>
-          <Text style={styles.userNameText}>{userProfile.name}</Text>
+          <Text style={styles.welcomeLabel}>{userProfile.name?.trim() ? 'Welcome back' : 'Welcome to HealthFreak'}</Text>
+          {userProfile.name?.trim() ? <Text style={styles.userNameText}>{userProfile.name}</Text> : null}
         </View>
 
         <View style={styles.headerActions}>
@@ -329,8 +341,16 @@ export const DashboardScreen: React.FC = () => {
         onPress={() => setActiveModal('checkin')}
       >
         <View style={styles.checkInLeft}>
-          <View style={styles.checkInMiniAvatar}>
-            <CheckInCharacterView mood={userProfile.currentMood} size={44} animate={false} />
+          <View
+            style={[
+              styles.checkInMiniAvatar,
+              {
+                backgroundColor: (MOOD_AVATAR_THEMES[userProfile.currentMood] || MOOD_AVATAR_THEMES.energized).bg,
+                borderColor: (MOOD_AVATAR_THEMES[userProfile.currentMood] || MOOD_AVATAR_THEMES.energized).border,
+              },
+            ]}
+          >
+            <CheckInCharacterView mood={userProfile.currentMood} size={38} animate={false} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
@@ -338,7 +358,7 @@ export const DashboardScreen: React.FC = () => {
               <Text style={styles.checkInPromptLabel}>ENERGY & READINESS</Text>
             </View>
             <Text style={styles.checkInQuestion} numberOfLines={1}>
-              Feeling {userProfile.currentMood.charAt(0).toUpperCase() + userProfile.currentMood.slice(1)} Today
+              Feeling {userProfile.currentMood === 'lowEnergy' ? 'Low Energy' : userProfile.currentMood.charAt(0).toUpperCase() + userProfile.currentMood.slice(1)} Today
             </Text>
             <Text style={styles.checkInStatus} numberOfLines={1}>
               {userProfile.lastCheckInTime ? `Calibrated ${userProfile.lastCheckInTime}` : 'Tap to sync workout intensity to your mood'}
@@ -640,6 +660,22 @@ export const DashboardScreen: React.FC = () => {
             <Text style={styles.dbMetricSub}>
               {Math.round((pedometerState.steps / Math.max(1, pedometerState.stepGoal)) * 100)}% of {pedometerState.stepGoal.toLocaleString()} goal
             </Text>
+
+            {/* Without step sensor banner & manual entry (Rule #9) */}
+            {!pedometerState.isSensorSupported && (
+              <View style={styles.sensorFallbackBox}>
+                <Text style={styles.sensorFallbackText}>
+                  Step counting isn&apos;t supported on this device
+                </Text>
+                <Pressable
+                  style={styles.manualStepBtn}
+                  onPress={() => addSimulatedSteps(500)}
+                  hitSlop={6}
+                >
+                  <Text style={styles.manualStepBtnText}>+ Log 500 Steps</Text>
+                </Pressable>
+              </View>
+            )}
           </View>
 
           {/* Water */}
@@ -784,7 +820,33 @@ export const DashboardScreen: React.FC = () => {
             />
           </View>
         </View>
-      ) : null}
+      ) : (
+        <View style={styles.focusWorkoutCard}>
+          <View style={styles.focusWorkoutTop}>
+            <View style={styles.focusIconBadge}>
+              <Dumbbell size={22} color={Colors.coralCTA} />
+            </View>
+            <View style={styles.focusInfoCol}>
+              <Text style={styles.focusTitleText}>No plan yet</Text>
+              <Text style={styles.focusMetaText}>
+                Ask Coach Mack to create a tailored workout and nutrition plan.
+              </Text>
+            </View>
+          </View>
+          <View style={styles.focusActionsRow}>
+            <GlassButton
+              title="Generate with Coach Mack"
+              titleColor="#FFFFFF"
+              icon={<Zap size={14} color="#FFFFFF" />}
+              size="sm"
+              height={38}
+              borderRadius={12}
+              style={{ flex: 1 }}
+              onPress={() => setActiveTab('coach')}
+            />
+          </View>
+        </View>
+      )}
       <WaterTargetModal
         visible={showWaterTargetModal}
         currentTargetMl={effectiveTargetMl}
@@ -1004,10 +1066,12 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   checkInMiniAvatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#262F28',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -1617,5 +1681,30 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansRegular,
     fontSize: 10,
     color: Colors.textSecondary,
+  },
+  sensorFallbackBox: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  sensorFallbackText: {
+    fontFamily: Typography.fontFamilies.sansRegular,
+    fontSize: 10,
+    color: Colors.coralCTA,
+    marginBottom: 6,
+    lineHeight: 13,
+  },
+  manualStepBtn: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+  },
+  manualStepBtnText: {
+    fontFamily: Typography.fontFamilies.sansMedium,
+    fontSize: 10,
+    color: Colors.textPrimary,
   },
 });

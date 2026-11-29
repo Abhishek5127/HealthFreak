@@ -92,6 +92,21 @@ async function main() {
     }
   }
 
+  // 4. Upload userMood
+  const userMoodDir = path.resolve(__dirname, '../assets/userMood');
+  if (fs.existsSync(userMoodDir)) {
+    const userMoodFiles = fs.readdirSync(userMoodDir);
+    for (const file of userMoodFiles) {
+      if (file.endsWith('.png') || file.endsWith('.jpg')) {
+        const local = path.join(userMoodDir, file);
+        const slug = file.toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-|-$/g, '');
+        const remoteSlug = `user-mood/${slug}`;
+        const url = await uploadFile(local, remoteSlug);
+        urlMap[file] = url;
+      }
+    }
+  }
+
   fs.writeFileSync(
     path.resolve(__dirname, '../src/constants/remoteAssets.json'),
     JSON.stringify(urlMap, null, 2)

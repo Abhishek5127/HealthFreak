@@ -18,7 +18,8 @@ import { CheckInMood } from '../../types';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
-import { CheckInCharacterView } from '../../components/illustrations/CheckInCharacters';
+import { Image } from 'expo-image';
+import { CheckInCharacterView, MOOD_IMAGES } from '../../components/illustrations/CheckInCharacters';
 import { PrimaryButton } from '../../components/common/PrimaryButton';
 
 interface MoodOption {
@@ -35,45 +36,45 @@ const MOODS: MoodOption[] = [
   {
     id: 'lowEnergy',
     label: 'Low energy',
-    bgColor: '#444B46',
-    cardBg: '#353C37',
-    accentColor: '#A3B4A6',
+    bgColor: '#24342C', // Deep Restorative Eucalyptus Sage
+    cardBg: '#1C2923', // Dark Forest Moss
+    accentColor: '#EAA23A', // Golden Beanbag Amber
     description: 'Gentle recovery mode. Prioritizing restorative stretching and nervous-system calming.',
     recommendedActivity: 'Restorative Yin Yoga & Breathwork',
   },
   {
     id: 'tense',
     label: 'Tense',
-    bgColor: '#4A3E56',
-    cardBg: '#392E44',
-    accentColor: '#D48BAA',
+    bgColor: '#441C2C', // Deep High-Tension Mulberry Wine
+    cardBg: '#331320', // Dark Velvet Burgundy
+    accentColor: '#FF8A4C', // Fiery Coral Tension
     description: 'Releasing built-up physical tension and decompressing the spine and neck.',
     recommendedActivity: 'Deep Fascial Release & Calming Pranayama',
   },
   {
     id: 'calm',
     label: 'Calm',
-    bgColor: '#355544',
-    cardBg: '#284435',
-    accentColor: '#E891BA',
+    bgColor: '#2A4E46', // Serene Luminous Mystic Teal
+    cardBg: '#1E3A34', // Deep Zen Pine
+    accentColor: '#DAAF54', // Mystic Golden Glow
     description: 'You feel relaxed and grounded. Looking for mindful, steady movement.',
     recommendedActivity: 'Gentle Vinyasa & Core Alignment',
   },
   {
     id: 'balanced',
     label: 'Balanced',
-    bgColor: '#3768A5',
-    cardBg: '#275084',
-    accentColor: '#68BF7B',
-    description: 'You focused. A good moment for controlled, full-body training.',
+    bgColor: '#1C304A', // Deep Grounded Steel Navy
+    cardBg: '#152438', // Midnight Oceanic Slate
+    accentColor: '#F2CC8E', // Solid Barbell Gold
+    description: 'You feel focused. A good moment for controlled, full-body training.',
     recommendedActivity: 'Hatha Flow & Posture Strengthening',
   },
   {
     id: 'energized',
     label: 'Energized',
-    bgColor: '#82458E',
-    cardBg: '#663270',
-    accentColor: '#F5C542',
+    bgColor: '#562062', // Deep Electric Violet Plum
+    cardBg: '#42164D', // Midnight Voltage Purple
+    accentColor: '#F5C542', // Electric Lightning Gold
     description: 'You feel active. Time for dynamic workouts and higher intensity.',
     recommendedActivity: 'Strength & Sweat Yoga',
   },
@@ -114,7 +115,7 @@ export const CheckInFlow: React.FC = () => {
     transform: [{ scale: characterScale.value }],
   }));
 
-  const firstName = userProfile.name ? userProfile.name.split(' ')[0] : 'George';
+  const firstName = userProfile.name?.trim() ? userProfile.name.trim().split(' ')[0] : '';
 
   return (
     <View style={[styles.root, { backgroundColor: Colors.background }]}>
@@ -143,7 +144,7 @@ export const CheckInFlow: React.FC = () => {
         {/* Editorial Question */}
         <View style={styles.questionContainer}>
           <Text style={styles.questionText}>
-            {firstName}, how do you{' '}
+            {firstName ? `${firstName}, how do you ` : 'How do you '}
             <Text style={styles.questionItalic}>feel right</Text>
             {'\n'}now?
           </Text>
@@ -151,7 +152,7 @@ export const CheckInFlow: React.FC = () => {
 
         {/* Big Central Character with idle motion */}
         <Animated.View style={[styles.characterCenter, animatedCharacterStyle]}>
-          <CheckInCharacterView mood={selectedMood} size={190} animate={true} />
+          <CheckInCharacterView mood={selectedMood} size={210} animate={true} />
         </Animated.View>
 
         {/* Horizontal Mood Selector Row */}
@@ -163,6 +164,7 @@ export const CheckInFlow: React.FC = () => {
           >
             {MOODS.map((mood) => {
               const isSelected = selectedMood === mood.id;
+              const source = MOOD_IMAGES[mood.id];
 
               return (
                 <Pressable
@@ -173,6 +175,28 @@ export const CheckInFlow: React.FC = () => {
                     isSelected && styles.moodOptionItemSelected,
                   ]}
                 >
+                  <View
+                    style={[
+                      styles.moodOptionAvatarWrap,
+                      isSelected
+                        ? {
+                            borderColor: mood.accentColor,
+                            backgroundColor: 'rgba(255, 255, 255, 0.22)',
+                            shadowColor: mood.accentColor,
+                            shadowOffset: { width: 0, height: 2 },
+                            shadowOpacity: 0.45,
+                            shadowRadius: 6,
+                            elevation: 4,
+                          }
+                        : null,
+                    ]}
+                  >
+                    <Image
+                      source={source}
+                      style={styles.moodOptionAvatarImg}
+                      contentFit="contain"
+                    />
+                  </View>
                   <Text
                     style={[
                       styles.moodOptionText,
@@ -182,7 +206,7 @@ export const CheckInFlow: React.FC = () => {
                     {mood.label}
                   </Text>
                   {isSelected && (
-                    <View style={styles.selectedUnderlinePill} />
+                    <View style={[styles.selectedUnderlinePill, { backgroundColor: mood.accentColor }]} />
                   )}
                 </Pressable>
               );
@@ -293,10 +317,33 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   moodOptionItem: {
-    paddingVertical: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
     alignItems: 'center',
+    minWidth: 64,
   },
   moodOptionItemSelected: {},
+  moodOptionAvatarWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(0, 0, 0, 0.24)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    overflow: 'hidden',
+  },
+  moodOptionAvatarWrapSelected: {
+    borderColor: '#FFFFFF',
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    transform: [{ scale: 1.08 }],
+  },
+  moodOptionAvatarImg: {
+    width: 38,
+    height: 38,
+  },
   moodOptionText: {
     color: 'rgba(255, 255, 255, 0.45)',
     fontSize: Typography.fontSizes.base,

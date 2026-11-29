@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, BackHandler } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -32,6 +32,7 @@ import { Colors } from './src/theme/colors';
 import { BottomTabBar } from './src/components/navigation/BottomTabBar';
 
 import { SplashScreen } from './src/features/splash/SplashScreen';
+import { PROMPT_VERSION } from './src/constants/version';
 import { LoginScreen } from './src/features/auth/LoginScreen';
 import { DashboardScreen } from './src/features/dashboard/DashboardScreen';
 import { PlanScreen } from './src/features/plan/PlanScreen';
@@ -51,7 +52,6 @@ import { NutritionResultScreen } from './src/features/scanner/NutritionResultScr
 import { ScheduleCallModal } from './src/features/coach/ScheduleCallModal';
 import { IncomingCallModal } from './src/features/coach/IncomingCallModal';
 import { LiveKitVoiceCallScreen } from './src/features/coach/LiveKitVoiceCallScreen';
-import { VoiceOverlay } from './src/features/coach/VoiceOverlay';
 import { LoadingOverlay } from './src/components/common/LoadingScreen';
 
 const MainAppContent: React.FC = () => {
@@ -67,7 +67,34 @@ const MainAppContent: React.FC = () => {
     declineIncomingCall,
     endActiveLiveKitCall,
     globalLoading,
+    goBack,
   } = useApp();
+  const { user, session } = useAuth();
+  const currentUserId = user?.id || session?.user?.id;
+
+  const resolvedIncomingCall =
+    activeIncomingCall && currentUserId
+      ? {
+          ...activeIncomingCall,
+          userId: activeIncomingCall.userId || currentUserId,
+        }
+      : null;
+
+  const resolvedLiveKitCall =
+    activeLiveKitCall?.call && currentUserId
+      ? {
+          ...activeLiveKitCall.call,
+          userId: activeLiveKitCall.call.userId || currentUserId,
+        }
+      : null;
+
+  // Global Android hardware back button handler
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      return goBack();
+    });
+    return () => sub.remove();
+  }, [goBack]);
 
   const renderActiveScreen = () => {
     switch (activeTab) {
@@ -147,38 +174,20 @@ const MainAppContent: React.FC = () => {
         </View>
       )}
 
-      {activeModal === 'incoming_call' && (
+      {activeModal === 'incoming_call' && resolvedIncomingCall && (
         <View style={styles.modalOverlay}>
           <IncomingCallModal
-            call={
-              activeIncomingCall || {
-                id: 'call_incoming_default',
-                roomName: 'room_incoming_default',
-                userId: 'usr_synthetic_alex',
-                type: 'in_app',
-                status: 'ringing',
-                scheduledTime: new Date().toISOString(),
-              }
-            }
+            call={resolvedIncomingCall}
             onAccept={(call) => acceptIncomingCall(call)}
             onDecline={(callId) => declineIncomingCall(callId)}
           />
         </View>
       )}
 
-      {activeModal === 'livekit_call' && (
+      {activeModal === 'livekit_call' && resolvedLiveKitCall && (
         <View style={styles.modalOverlay}>
           <LiveKitVoiceCallScreen
-            call={
-              activeLiveKitCall?.call || {
-                id: 'call_livekit_default',
-                roomName: 'room_livekit_default',
-                userId: 'usr_synthetic_alex',
-                type: 'in_app',
-                status: 'connected',
-                scheduledTime: new Date().toISOString(),
-              }
-            }
+            call={resolvedLiveKitCall}
             livekitData={activeLiveKitCall?.livekit}
             greeting={activeLiveKitCall?.greeting}
             onCallEnded={endActiveLiveKitCall}
@@ -207,12 +216,6 @@ const MainAppContent: React.FC = () => {
       {activeModal === 'calendar_schedule' && (
         <View style={styles.modalOverlay}>
           <CalendarScheduleScreen onClose={() => setActiveModal(null)} />
-        </View>
-      )}
-
-      {activeModal === 'voice_overlay' && (
-        <View style={styles.modalOverlay}>
-          <VoiceOverlay onClose={() => setActiveModal(null)} />
         </View>
       )}
 
@@ -268,6 +271,12 @@ const NavigationRoot: React.FC = () => {
 };
 
 export default function App() {
+  useEffect(() => {
+    if (__DEV__) {
+      console.log('[HealthFreak App] Startup - PROMPT_VERSION:', PROMPT_VERSION);
+    }
+  }, []);
+
   const [fontsLoaded] = useFonts({
     DMSerifDisplay_400Regular,
     DMSerifDisplay_400Regular_Italic,

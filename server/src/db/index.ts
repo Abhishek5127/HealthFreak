@@ -70,6 +70,8 @@ export interface CallSession {
   sipCallSid?: string;
 }
 
+import { seedSyntheticUsersForDb } from '../fixtures/syntheticUsers.js';
+
 class InMemoryDatabase {
   private users: Map<string, User> = new Map();
   private userMemory: Map<string, Map<string, MemoryFact>> = new Map();
@@ -77,15 +79,26 @@ class InMemoryDatabase {
   private callSessions: Map<string, CallSession> = new Map();
 
   constructor() {
-    // Database starts clean - real users only
+    if (process.env.NODE_ENV !== 'production' && process.env.SYNTHETIC_DATA_MODE === 'true') {
+      this.seedSyntheticUsers();
+    }
   }
 
-  private seedSyntheticUsers() {
-    // Clean initial state
+  public seedSyntheticUsers() {
+    if (process.env.NODE_ENV !== 'production') {
+      seedSyntheticUsersForDb({
+        users: this.users,
+        userMemory: this.userMemory,
+        plans: this.plans,
+      });
+    }
   }
 
   // User queries
   public getUser(id: string): User | undefined {
+    if (!this.users.has(id) && process.env.NODE_ENV !== 'production' && process.env.SYNTHETIC_DATA_MODE === 'true') {
+      this.seedSyntheticUsers();
+    }
     return this.users.get(id);
   }
 
@@ -230,6 +243,18 @@ class InMemoryDatabase {
     return updated;
   }
 
+  public deleteCallSession(id: string): boolean {
+    return this.callSessions.delete(id);
+  }
+
+  public deleteUserCallSessions(userId: string): void {
+    for (const [id, s] of this.callSessions.entries()) {
+      if (s.userId === userId) {
+        this.callSessions.delete(id);
+      }
+    }
+  }
+
   public appendTranscript(id: string, speaker: 'coach' | 'user', text: string): void {
     const s = this.callSessions.get(id);
     if (!s) return;
@@ -267,6 +292,10 @@ class InMemoryDatabase {
       if (s.idempotencyKey === key) return s;
     }
     return undefined;
+  }
+
+  public clearCallSessions(): void {
+    this.callSessions.clear();
   }
 }
 

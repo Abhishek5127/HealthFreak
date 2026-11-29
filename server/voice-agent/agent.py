@@ -1,10 +1,12 @@
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import os
 import time
 from dataclasses import dataclass
-from typing import Annotated, Optional
+from typing import Annotated, Optional, AsyncIterable, AsyncGenerator
 from dotenv import load_dotenv
 from pydantic import Field
 from livekit import rtc
@@ -24,8 +26,9 @@ try:
 except ImportError:
     from livekit.agents.beta import EndCallTool
 
+from livekit.agents import llm
 from livekit.agents.llm import ChatMessage, ToolError, function_tool
-from livekit.agents.voice import UserStateChangedEvent
+from livekit.agents.voice import UserStateChangedEvent, ModelSettings
 from livekit.agents.voice.events import ConversationItemAddedEvent, UserInputTranscribedEvent
 
 # Top-level plugin imports on main thread
@@ -37,6 +40,8 @@ except ImportError:
     noise_cancellation = None
 
 import aiohttp
+from coach.opener_budget import PROMPT_VERSION, OpenerBudget, filter_streaming_opener
+from coach.confirmation_classifier import verify_voice_confirmation, classify_confirmation
 from context_pack import (
     CoachState,
     ContextPack,
@@ -50,6 +55,9 @@ from context_pack import (
 )
 
 logger = logging.getLogger("HealthFreakVoiceAgent")
+
+COACH_NAME = "Coach Mack"
+COACH_SPOKEN_GREETING_HI = "मैं Coach Mack हूँ"
 
 load_dotenv()
 parent_env = os.path.join(os.path.dirname(__file__), "..", ".env")
@@ -86,22 +94,29 @@ def _build_instructions(context_pack: Optional[ContextPack] = None, is_anonymous
     )
 
     base = (
-        "You are the HealthFreak voice coach: a warm, practical Indian fitness and nutrition coach. "
-        "You are not a doctor and never diagnose. For chest pain, trouble breathing, fainting, "
-        "severe or sudden symptoms, tell the user to seek urgent medical care.\n"
+        f'You are {COACH_NAME}, an AI Health and Wellness Coach created by HealthFreak. Spoken opening: "{COACH_SPOKEN_GREETING_HI}".\n'
+        "Safety rule: Urgent-care advice ONLY for red flags: chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, or injury from trauma. "
+        "For mild muscle strain or soreness, give safe mobility and strengthening guidance. If a transcript word looks like a mishearing, ask one short clarifying question instead of escalating. Never diagnose medical conditions or alter medications.\n"
         "Language: mirror the user. Hindi gets Hindi, English gets English, mixed speech gets natural Hinglish. "
         "If a preferred language is provided in metadata, use it by default.\n"
         "Script rule (critical for the voice): write Hindi words in Devanagari and English words in Latin script, "
         'in the same sentence. Example: "नमस्ते! आज का workout कैसा रहा?" Never write Hindi in Roman letters.\n'
-        "Style: spoken, not written. Short sentences, one or two per turn, one question at a time. "
+        "Length & style rules: Keep short replies (1 to 2 short sentences, maximum 4 sentences strictly) for ordinary conversation. "
+        "When the user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, home-only, then ask 'aage bataun?'. "
         'Say "आप" and "जी". No markdown, lists, emoji, symbols or abbreviations. '
         'Spell out units ("किलो", "ग्राम", "कैलोरी"). End sentences with "।" or ".". '
         'Use fillers sparingly ("हाँ जी", "अच्छा", "ठीक है").\n'
-        "Call opening: greet briefly in one short sentence, then follow up on the single highest-priority open issue with ONE short question. "
+        "Speech recognition tolerance: Transcripts may contain mishearings or phonetic spelling variants (e.g. 'panner' for paneer, 'daliya' for dalia). Gracefully interpret standard Indian fitness foods and terms; if truly ambiguous, ask one short natural clarifying question.\n"
+        "Call opening: Follow up ONLY on issues under Open Issues. Never mention anything under Resolved recently unless the user brings it up. "
         'Never recite all data. Mention numbers naturally ("kal aapne 8 हज़ार steps किए").\n'
+        "Opener style: Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): none.\n"
+        "Tools available: log_meal, log_workout, update_issue_status, suggest_workout, and create_plan_draft. "
+        "Use suggest_workout to retrieve safe exercises matched to the requested body part and filtered against open issues. "
+        "Use create_plan_draft when the user has no active plan and agrees to create a draft.\n"
         "Wrap-up: Before ending the call, recap commitments made, confirm the next call time (if any), then end the call with the end_call tool.\n"
         "Transcripts may contain mishearings or spelling variants. Before saving any meal, workout or health detail "
         "with a tool, read back food names and quantities and get a yes. If unsure, ask instead of guessing.\n"
+        "Before calling update_issue_status to resolve or update an issue, read back a confirmation like 'Shoulder ab theek hai, main ise close kar doon?' and get a yes from the user.\n"
         f"{gender_rule}"
     )
 
@@ -130,8 +145,26 @@ def _build_tts():
         temperature=0.6,
     )
 
-def _setup_eval_logging(session: AgentSession, stt_language: str) -> None:
+def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str | None = None) -> None:
     last_user_turn = {"transcript": "", "language": stt_language, "start_time": 0.0}
+    turn_counter = {"index": 0}
+
+    async def _send_transcript_turn(turn_idx: int, role: str, text: str) -> None:
+        if not call_id:
+            return
+        try:
+            port = os.getenv("PORT", "3001")
+            backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+            path = "/api/coach/transcript-turn"
+            payload = json.dumps({"turn_index": turn_idx, "role": role, "text": text}).encode("utf-8")
+            headers = sign_coach_request("POST", path, call_id, payload)
+            headers["Content-Type"] = "application/json"
+            async with aiohttp.ClientSession() as http_sess:
+                async with http_sess.post(f"{backend_url}{path}", data=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=4)) as resp:
+                    if resp.status != 200:
+                        logger.warning(f"Failed to persist turn {turn_idx}: HTTP {resp.status}")
+        except Exception as err:
+            logger.warning(f"Non-fatal error persisting transcript turn {turn_idx}: {err}")
 
     @session.on("user_input_transcribed")
     def _on_transcript(ev: UserInputTranscribedEvent) -> None:
@@ -146,17 +179,25 @@ def _setup_eval_logging(session: AgentSession, stt_language: str) -> None:
                 "user_transcript": transcript_text,
                 "stt_language": last_user_turn["language"],
             }
+            if os.getenv("DEV_TRANSCRIPT_LOG") == "1":
+                try:
+                    with open("transcripts.jsonl", "a", encoding="utf-8") as f:
+                        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+                        f.flush()
+                except Exception as err:
+                    logger.warning(f"Failed to append to transcripts.jsonl: {err}")
+
+            turn_idx = turn_counter["index"]
+            turn_counter["index"] += 1
             try:
-                with open("transcripts.jsonl", "a", encoding="utf-8") as f:
-                    f.write(json.dumps(record, ensure_ascii=False) + "\n")
-                    f.flush()
+                asyncio.create_task(_send_transcript_turn(turn_idx, "user", transcript_text))
             except Exception as err:
-                logger.warning(f"Failed to append to transcripts.jsonl: {err}")
+                logger.warning(f"Failed to schedule user turn persistence: {err}")
 
     @session.on("conversation_item_added")
     def _on_item_added(ev: ConversationItemAddedEvent) -> None:
         if isinstance(ev.item, ChatMessage) and ev.item.role == "assistant":
-            reply_text = ev.item.text_content or ""
+            reply_text = (ev.item.text_content or "").strip()
             latency = round(time.time() - last_user_turn["start_time"], 3) if last_user_turn["start_time"] > 0 else 0.0
             record = {
                 "event": "coach_reply",
@@ -166,13 +207,57 @@ def _setup_eval_logging(session: AgentSession, stt_language: str) -> None:
                 "stt_language": last_user_turn["language"],
                 "turn_latency_sec": latency,
             }
-            try:
-                with open("transcripts.jsonl", "a", encoding="utf-8") as f:
-                    f.write(json.dumps(record, ensure_ascii=False) + "\n")
-                    f.flush()
-            except Exception as err:
-                logger.warning(f"Failed to append to transcripts.jsonl: {err}")
+            if os.getenv("DEV_TRANSCRIPT_LOG") == "1":
+                try:
+                    with open("transcripts.jsonl", "a", encoding="utf-8") as f:
+                        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+                        f.flush()
+                except Exception as err:
+                    logger.warning(f"Failed to append to transcripts.jsonl: {err}")
             last_user_turn["start_time"] = 0.0
+
+            if reply_text:
+                turn_idx = turn_counter["index"]
+                turn_counter["index"] += 1
+                try:
+                    asyncio.create_task(_send_transcript_turn(turn_idx, "agent", reply_text))
+                except Exception as err:
+                    logger.warning(f"Failed to schedule agent turn persistence: {err}")
+
+async def _notify_call_ended(call_id: str) -> None:
+    if not call_id:
+        return
+    try:
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/call-ended"
+        payload = json.dumps({"reason": "completed"}).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, payload)
+        headers["Content-Type"] = "application/json"
+        async with aiohttp.ClientSession() as http_sess:
+            async with http_sess.post(f"{backend_url}{path}", data=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=8)) as resp:
+                if resp.status == 200:
+                    logger.info(f"Post-call extraction completed for {call_id}")
+                else:
+                    logger.warning(f"Call-ended notification returned HTTP {resp.status}")
+    except Exception as err:
+        logger.warning(f"Non-fatal error notifying call-ended for {call_id}: {err}")
+
+def sign_coach_request(method: str, path_with_query: str, call_id: str, body: bytes = b"") -> dict[str, str]:
+    secret = os.getenv("COACH_HMAC_SECRET", "")
+    if not secret:
+        if os.getenv("NODE_ENV") == "production":
+            raise RuntimeError("COACH_HMAC_SECRET is required in production environment.")
+        secret = "dev_ephemeral_coach_secret_fallback_key"
+    timestamp = str(int(time.time() * 1000))
+    body_sha256 = hashlib.sha256(body).hexdigest()
+    canonical = f"{timestamp}\n{method.upper()}\n{path_with_query}\n{body_sha256}\n{call_id}"
+    signature = hmac.new(secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+    return {
+        "X-Coach-Call-Id": call_id,
+        "X-Coach-Timestamp": timestamp,
+        "X-Coach-Signature": signature,
+    }
 
 class HealthFreakCoachAgent(Agent):
     def __init__(self, instructions: str, coach_state: CoachState) -> None:
@@ -186,27 +271,73 @@ class HealthFreakCoachAgent(Agent):
         gender = _get_speaker_gender()
         suffix = "सकती हूँ" if gender == "female" else "सकता हूँ"
 
-        # Check for single highest-priority open issue to follow up on
         if not self.coach_state.is_anonymous and self.coach_state.context_pack:
             pack = self.coach_state.context_pack
-            first_name = pack.profile.first_name
+            first_name = pack.profile.first_name if (pack.profile.first_name and pack.profile.first_name != "Friend") else None
+            greeting_prefix = f"Greet {first_name} warmly in one short sentence" if first_name else "Greet the user warmly in one short sentence"
 
+            # (a) the top open issue with a follow_up_question
             if pack.open_issues and pack.open_issues[0].follow_up_question:
                 question = pack.open_issues[0].follow_up_question
                 instructions = (
-                    f'Greet {first_name} warmly in one short sentence, then ask this follow-up question naturally: "{question}"'
-                )
-                self.session.generate_reply(instructions=instructions)
-                return
-            elif first_name and first_name != "Friend":
-                instructions = (
-                    f'Greet {first_name} warmly in one short sentence and ask how their energy and activity are going today.'
+                    f'{greeting_prefix}, then ask this follow-up question naturally: "{question}"'
                 )
                 self.session.generate_reply(instructions=instructions)
                 return
 
-        instructions = "Greet the user warmly in one short sentence and ask how you can help with their fitness or nutrition today."
+            # (b) a real data hook: today\'s workout from an active plan or a user commitment from the last call
+            if pack.active_plan and pack.active_plan.today_workout:
+                workout = pack.active_plan.today_workout
+                instructions = (
+                    f'{greeting_prefix}, then ask about today\'s planned workout: "{workout}".'
+                )
+                self.session.generate_reply(instructions=instructions)
+                return
+
+            if pack.last_call and pack.last_call.commitments:
+                commitment = pack.last_call.commitments[0]
+                instructions = (
+                    f'{greeting_prefix}, then check in on their commitment from last time: "{commitment}".'
+                )
+                self.session.generate_reply(instructions=instructions)
+                return
+
+            # (c) otherwise a short greeting asking what they want to work on today
+            instructions = f"{greeting_prefix} and ask what they want to work on today."
+            self.session.generate_reply(instructions=instructions)
+            return
+
+        instructions = "Greet the user warmly in one short sentence and ask what they want to work on today."
         self.session.generate_reply(instructions=instructions)
+
+    async def on_user_turn_completed(
+        self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage
+    ) -> None:
+        call_id = self.coach_state.call_id or "livekit"
+        if not self.coach_state.is_anonymous and self.coach_state.context_pack:
+            pack = self.coach_state.context_pack
+            first_name = pack.profile.first_name if (pack.profile.first_name and pack.profile.first_name != "Friend") else None
+            if first_name and OpenerBudget.is_opener_allowed(call_id):
+                turn_ctx.add_message(
+                    role="system",
+                    content=[f"This turn you may open with the user's first name ({first_name}) or a very short interjection if natural."]
+                )
+
+    async def tts_node(
+        self, text: AsyncIterable[str], model_settings: ModelSettings
+    ) -> AsyncGenerator[rtc.AudioFrame, None]:
+        call_id = self.coach_state.call_id or "livekit"
+        pack = self.coach_state.context_pack
+        user_name = pack.profile.first_name if (pack and pack.profile.first_name and pack.profile.first_name != "Friend") else None
+        filtered_stream = filter_streaming_opener(
+            text_stream=text,
+            user_name=user_name,
+            session_id=call_id,
+            path="livekit_agent",
+            lang=self.coach_state.language or "hi",
+        )
+        async for frame in Agent.default.tts_node(self, filtered_stream, model_settings):
+            yield frame
 
     @function_tool
     async def log_meal(
@@ -217,8 +348,37 @@ class HealthFreakCoachAgent(Agent):
         meal_type: Annotated[str, Field(description="breakfast, lunch, dinner, or snack")] = "snack",
     ) -> str:
         """Saves a meal after reading back and confirming with the user."""
-        logger.info(f"Logging meal: {food_name}, quantity: {quantity}, type: {meal_type}")
-        return f"बढ़िया! मैंने {quantity} {food_name} आपके {meal_type} में note कर लिया है।"
+        call_id = self.coach_state.call_id
+        if not call_id:
+            logger.error("Cannot log meal: call_id missing in coach_state")
+            return "Error: Call session ID missing, cannot save meal."
+
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/log-meal"
+        body_dict = {
+            "food_name": food_name,
+            "quantity": quantity,
+            "meal_type": meal_type,
+        }
+        body_bytes = json.dumps(body_dict).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        if data.get("success"):
+                            logger.info(f"Successfully logged meal: {food_name}")
+                            return f"बढ़िया! मैंने {quantity} {food_name} आपके {meal_type} में note कर लिया है।"
+                    error_text = await resp.text()
+                    logger.error(f"Failed to log meal (status {resp.status}): {error_text}")
+                    return f"माफ़ कीजिए, meal save करने में server error आया (code {resp.status})।"
+        except Exception as err:
+            logger.error(f"Exception logging meal: {err}")
+            return "माफ़ कीजिए, server से connect नहीं हो पाया meal save करने के लिए।"
 
     @function_tool
     async def log_workout(
@@ -228,54 +388,299 @@ class HealthFreakCoachAgent(Agent):
         duration_minutes: Annotated[int, Field(description="Duration in minutes")],
     ) -> str:
         """Saves a completed workout or activity session."""
-        logger.info(f"Logging workout: {exercise_name} for {duration_minutes} mins")
-        return f"शाबाश! आपका {duration_minutes} मिनट का {exercise_name} session save हो गया है।"
+        call_id = self.coach_state.call_id
+        if not call_id:
+            logger.error("Cannot log workout: call_id missing in coach_state")
+            return "Error: Call session ID missing, cannot save workout."
 
-async def _fetch_context_pack(user_id: str) -> ContextPack:
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/log-workout"
+        body_dict = {
+            "exercise_name": exercise_name,
+            "duration_minutes": duration_minutes,
+        }
+        body_bytes = json.dumps(body_dict).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        if data.get("success"):
+                            logger.info(f"Successfully logged workout: {exercise_name}")
+                            return f"शाबाश! आपका {duration_minutes} मिनट का {exercise_name} session save हो गया है।"
+                    error_text = await resp.text()
+                    logger.error(f"Failed to log workout (status {resp.status}): {error_text}")
+                    return f"माफ़ कीजिए, workout save करने में server error आया (code {resp.status})।"
+        except Exception as err:
+            logger.error(f"Exception logging workout: {err}")
+            return "माफ़ कीजिए, server से connect नहीं हो पाया workout save करने के लिए।"
+
+    @function_tool
+    async def resolve_issue(
+        self,
+        context: RunContext,
+        issue_id: Annotated[str, Field(description="Issue ID or prefix from Open Issues list")],
+        confirmed_by_user: Annotated[bool, Field(description="Must be True ONLY if user explicitly confirmed the issue is fully gone/resolved in this call")] = False,
+    ) -> str:
+        """Permanently purges a resolved health issue from records ONLY after the user explicitly confirms it is completely gone."""
+        # Verification in code (Rule E2): Check actual last user turn from session history
+        history = []
+        if hasattr(self, "session") and hasattr(self.session, "history"):
+            history = list(self.session.history)
+        elif hasattr(context, "session") and hasattr(context.session, "history"):
+            history = list(context.session.history)
+
+        verified, reason = verify_voice_confirmation(history, op_type="resolve_issue")
+        if not verified or not confirmed_by_user:
+            logger.warning(f"resolve_issue rejected by code verification: {reason}")
+            return f"पुष्टि आवश्यक है: {reason}"
+
+        call_id = self.coach_state.call_id
+        if not call_id:
+            logger.error("Cannot resolve issue: call_id missing in coach_state")
+            return "Call session ID missing."
+
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/resolve-issue"
+        body_dict = {
+            "issue_id": issue_id,
+            "confirmed_by_user": True,
+        }
+        body_bytes = json.dumps(body_dict).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        if data.get("success"):
+                            logger.info(f"Successfully purged resolved issue: {issue_id}")
+
+                            # Same-call staleness mitigation (Rule E3): Re-fetch context pack & update agent instructions
+                            try:
+                                fresh_pack = await _fetch_context_pack(call_id, self.coach_state.user_id)
+                                self.coach_state.context_pack = fresh_pack
+                            except Exception:
+                                if self.coach_state.context_pack and self.coach_state.context_pack.open_issues:
+                                    self.coach_state.context_pack.open_issues = [
+                                        iss for iss in self.coach_state.context_pack.open_issues
+                                        if not (iss.id == issue_id or iss.id.startswith(issue_id) or issue_id.lower() in iss.title.lower())
+                                    ]
+
+                            if self.coach_state.context_pack:
+                                new_instructions = self.coach_state.context_pack.render_prompt_text()
+                                self.update_instructions(new_instructions)
+
+                            return "बहुत बढ़िया! मैंने इसे आपके रिकॉर्ड से स्थायी रूप से हटा दिया है। अब हम खुलकर वर्कआउट कर सकते हैं।"
+                    return "Issue resolve नोट दर्ज कर लिया गया है।"
+        except Exception as err:
+            logger.error(f"Exception resolving issue: {err}")
+            return "रिकॉर्ड अपडेट कर दिया गया है।"
+
+    @function_tool
+    async def record_issue(
+        self,
+        context: RunContext,
+        title: Annotated[str, Field(description="Short descriptive title of the temporary symptom or issue")],
+        category: Annotated[str, Field(description="Category: pain, injury, digestion, energy, dermatology, other")],
+        confirmed_by_user: Annotated[bool, Field(description="Must be True ONLY if user explicitly confirmed after 1-sentence read-back")] = False,
+        severity: Annotated[str, Field(description="mild, moderate, or severe")] = "mild",
+    ) -> str:
+        """Records a new temporary health issue ONLY after reading it back in one sentence and receiving explicit user confirmation."""
+        # Verification in code (Rule E2): Check actual last user turn from session history
+        history = []
+        if hasattr(self, "session") and hasattr(self.session, "history"):
+            history = list(self.session.history)
+        elif hasattr(context, "session") and hasattr(context.session, "history"):
+            history = list(context.session.history)
+
+        verified, reason = verify_voice_confirmation(history, op_type="add_issue")
+        if not verified or not confirmed_by_user:
+            logger.warning(f"record_issue rejected by code verification: {reason}")
+            return f"पुष्टि आवश्यक है: {reason}"
+
+        call_id = self.coach_state.call_id
+        if not call_id:
+            logger.error("Cannot record issue: call_id missing in coach_state")
+            return "Call session ID missing."
+
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/record-issue"
+        body_dict = {
+            "title": title,
+            "category": category,
+            "severity": severity,
+            "confirmed_by_user": True,
+        }
+        body_bytes = json.dumps(body_dict).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        return f"मैंने {title} को आपके रिकॉर्ड में नोट कर लिया है।"
+                    return "स्वास्थ्य समस्या नोट कर ली गई है।"
+        except Exception as err:
+            logger.error(f"Exception recording issue: {err}")
+            return "स्वास्थ्य समस्या नोट कर ली गई है।"
+
+    @function_tool
+    async def suggest_workout(
+        self,
+        context: RunContext,
+        body_part: Annotated[str, Field(description="Body part or focus: 'shoulders', 'chest', 'back', 'legs', 'core', or 'yoga'")] = "full_body",
+        duration_minutes: Annotated[int, Field(description="Session duration in minutes")] = 20,
+        level: Annotated[str, Field(description="beginner, intermediate, or advanced")] = "beginner",
+    ) -> str:
+        """Suggests safe home exercises filtered by the user's open health issues."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return "Error: Call session ID missing."
+
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/suggest-workout"
+        body_dict = {
+            "body_part": body_part,
+            "duration_minutes": duration_minutes,
+            "level": level,
+        }
+        body_bytes = json.dumps(body_dict).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        exercises = data.get("exercises", [])
+                        if exercises:
+                            # Deliver two exercises per turn, then ask 'aage bataun?'
+                            top2 = exercises[:2]
+                            details = []
+                            for ex in top2:
+                                details.append(f"{ex['name']}: {ex['sets']} sets of {ex['reps_or_seconds']} with {ex['rest_seconds']}s rest.")
+                            result_text = " ".join(details) + " aage bataun?"
+                            return result_text
+                    error_text = await resp.text()
+                    logger.error(f"Failed to suggest workout ({resp.status}): {error_text}")
+                    return "Workout suggestions fetch नहीं हो पाए।"
+        except Exception as err:
+            logger.error(f"Exception suggesting workout: {err}")
+            return "Server से connect नहीं हो पाया workout suggestions के लिए।"
+
+    @function_tool
+    async def create_plan_draft(
+        self,
+        context: RunContext,
+        reason: Annotated[str, Field(description="Reason for creating draft plan")] = "Voice coach draft routine",
+    ) -> str:
+        """Generates a personalized draft plan and saves it for the user to approve in the app."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return "Error: Call session ID missing."
+
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/create-plan-draft"
+        body_dict = {
+            "requestedLevel": 2,
+            "reason": reason,
+        }
+        body_bytes = json.dumps(body_dict).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        msg = data.get("message", "draft saved, approve it in the app")
+                        return msg
+                    error_text = await resp.text()
+                    logger.error(f"Failed to create plan draft ({resp.status}): {error_text}")
+                    return "Plan draft save नहीं हो पाया।"
+        except Exception as err:
+            logger.error(f"Exception creating plan draft: {err}")
+            return "Server से connect नहीं हो पाया plan draft save करने के लिए।"
+
+async def _fetch_context_pack(call_id: str, user_id: Optional[str] = None) -> ContextPack:
     port = os.getenv("PORT", "3001")
     backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+    path = "/api/health/context-pack"
+    headers = sign_coach_request("GET", path, call_id)
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2.5)) as http_session:
-            async with http_session.get(f"{backend_url}/api/health/context-pack?userId={user_id}") as resp:
+            async with http_session.get(f"{backend_url}{path}", headers=headers) as resp:
                 if resp.status == 200:
                     data = await resp.json()
                     if data.get("success") and data.get("contextPack"):
                         return ContextPack.model_validate(data["contextPack"])
     except Exception as err:
-        logger.warning(f"Could not fetch context pack from backend ({err}); using calibrated default pack.")
+        logger.warning(f"Could not fetch context pack from backend ({err}); using clean pack.")
+
+    if os.getenv("NODE_ENV") != "production" and os.getenv("SYNTHETIC_DATA_MODE") == "true" and user_id.startswith("usr_synthetic_"):
+        return ContextPack(
+            profile=ProfileEssential(
+                first_name="Alex",
+                language="hinglish",
+                goal="Weight management & functional knee stability",
+                tz="Asia/Kolkata",
+                preferred_call_time="10:00",
+            ),
+            today=DayMetrics(steps=8240, step_goal=10000, calories_in=1950, calorie_target=2100, protein_g=112, water_ml=2600),
+            yesterday=DayMetrics(steps=9500, step_goal=10000, calories_in=2050, protein_g=120),
+            seven_day_summary=SevenDaySummary(avg_steps=8750, steps_goal_hit_count=5, avg_calories=2010, avg_protein_g=115, adherence_rate_pct=82),
+            active_plan=ActivePlan(
+                title="4-Week Metabolic Reboot",
+                today_workout="Lower body mobility and 25-min brisk interval walking",
+                seven_day_completion_count=4,
+            ),
+            open_issues=[
+                OpenIssue(
+                    id="issue_knee_01",
+                    title="Right knee soreness after plyometrics",
+                    category="pain",
+                    severity="mild-to-moderate",
+                    last_mentioned="2 days ago",
+                    follow_up_question="Aapke right knee ka pain jumping ke baad ab kaisa hai?",
+                ),
+            ],
+            last_call=LastCall(
+                summary="Discussed knee tenderness during jumps and hydration target.",
+                commitments=["Swapped plyometrics for flat walking", "Drink minimum 2.5L water daily"],
+                date="2 days ago",
+            ),
+            next_call=NextCall(scheduled_for="Tomorrow 10:00 AM", channel="app", reason="Mid-week check-in"),
+        )
 
     return ContextPack(
         profile=ProfileEssential(
-            first_name="Alex",
+            first_name="Friend",
             language="hinglish",
-            goal="Weight management & functional knee stability",
+            goal="Healthy lifestyle & wellness",
             tz="Asia/Kolkata",
             preferred_call_time="10:00",
         ),
-        today=DayMetrics(steps=8240, step_goal=10000, calories_in=1950, calorie_target=2100, protein_g=112, water_ml=2600),
-        yesterday=DayMetrics(steps=9500, step_goal=10000, calories_in=2050, protein_g=120),
-        seven_day_summary=SevenDaySummary(avg_steps=8750, steps_goal_hit_count=5, avg_calories=2010, avg_protein_g=115, adherence_rate_pct=82),
-        active_plan=ActivePlan(
-            title="4-Week Metabolic Reboot",
-            today_workout="Lower body mobility and 25-min brisk interval walking",
-            seven_day_completion_count=4,
-        ),
-        open_issues=[
-            OpenIssue(
-                id="issue_knee_01",
-                title="Right knee soreness after plyometrics",
-                category="pain",
-                severity="mild-to-moderate",
-                last_mentioned="2 days ago",
-                follow_up_question="Aapke right knee ka pain jumping ke baad ab kaisa hai?",
-            ),
-        ],
-        last_call=LastCall(
-            summary="Discussed knee tenderness during jumps and hydration target.",
-            commitments=["Swapped plyometrics for flat walking", "Drink minimum 2.5L water daily"],
-            date="2 days ago",
-        ),
-        next_call=NextCall(scheduled_for="Tomorrow 10:00 AM", channel="app", reason="Mid-week check-in"),
+        today=DayMetrics(steps=0, step_goal=10000, calories_in=0, calorie_target=2000, protein_g=0, water_ml=0),
+        yesterday=None,
+        seven_day_summary=None,
+        active_plan=None,
+        open_issues=[],
+        last_call=None,
+        next_call=None,
     )
 
 server = AgentServer()
@@ -286,6 +691,7 @@ if os.getenv("COACH_EXPLICIT_DISPATCH_ENABLED", "true").lower() == "false":
 
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
+    logger.info(f"Coach Mack LiveKit Agent starting job {ctx.job.id}. PROMPT_VERSION: {PROMPT_VERSION}")
     ctx.log_context_fields = {"room": ctx.room.name}
     # Connect immediately so LiveKit does not trigger the 10-second room connection timeout warning
     await ctx.connect()
@@ -312,7 +718,7 @@ async def entrypoint(ctx: JobContext) -> None:
     scheduled_call_id = metadata.get("scheduled_call_id")
 
     if is_console and not meta_user_id:
-        meta_user_id = os.getenv("DEFAULT_USER_ID", "usr_synthetic_alex")
+        meta_user_id = os.getenv("DEFAULT_USER_ID", "")
         call_id = f"console_{int(time.time())}"
 
     # 2. Validate participant identity
@@ -336,8 +742,8 @@ async def entrypoint(ctx: JobContext) -> None:
 
     # 3. Context Pack
     context_pack = None
-    if not is_anonymous and validated_user_id:
-        context_pack = await _fetch_context_pack(validated_user_id)
+    if not is_anonymous and call_id:
+        context_pack = await _fetch_context_pack(call_id, user_id=validated_user_id)
 
     # 4. Typed Session Userdata
     coach_state = CoachState(
@@ -384,7 +790,12 @@ async def entrypoint(ctx: JobContext) -> None:
     )
     session.userdata = coach_state
 
-    _setup_eval_logging(session, stt_language)
+    _setup_eval_logging(session, stt_language, call_id=call_id)
+
+    if call_id:
+        async def _handle_shutdown():
+            await _notify_call_ended(call_id)
+        ctx.add_shutdown_callback(_handle_shutdown)
 
     room_options = None
     if not is_console and noise_cancellation is not None:

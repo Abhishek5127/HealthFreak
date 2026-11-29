@@ -20,7 +20,7 @@ class HealthfreakStepCounterModule : Module() {
     fun notifyStepUpdate(steps: Long) {
       try {
         instance?.sendEvent("onStepCountChange", mapOf("steps" to steps.toDouble()))
-      } catch (_: Exception) {}
+      } catch (e: Exception) {}
     }
   }
 
@@ -53,60 +53,16 @@ class HealthfreakStepCounterModule : Module() {
         return@AsyncFunction
       }
 
-      // Flush batched hardware events immediately so current step count is real-time
-      StepTrackingService.flush()
-
-      val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-      val stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
-        ?: sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
-      if (sensorManager == null || stepSensor == null) {
-        promise.resolve(StepStorage.getTodaySteps(context).toDouble())
-        return@AsyncFunction
-      }
-
-      val resolved = AtomicBoolean(false)
-      val listener = object : SensorEventListener {
-        override fun onSensorChanged(event: SensorEvent?) {
-          if (event != null && event.values.isNotEmpty()) {
-            if (resolved.compareAndSet(false, true)) {
-              try {
-                sensorManager.unregisterListener(this)
-              } catch (_: Exception) {}
-              val raw = event.values[0].toLong()
-              val steps = StepStorage.onRawSensorReading(context, raw)
-              val currentMax = StepStorage.getTodaySteps(context)
-              promise.resolve(maxOf(currentMax, steps).toDouble())
-            }
-          }
-        }
-
-        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-      }
-
-      val registered = sensorManager.registerListener(
-        listener,
-        stepSensor,
-        SensorManager.SENSOR_DELAY_FASTEST
-      )
-
-      if (!registered) {
-        promise.resolve(StepStorage.getTodaySteps(context).toDouble())
-      } else {
-        // Fallback after 1 second if sensor is sleeping
-        Handler(Looper.getMainLooper()).postDelayed({
-          if (resolved.compareAndSet(false, true)) {
-            try {
-              sensorManager.unregisterListener(listener)
-            } catch (_: Exception) {}
-            promise.resolve(StepStorage.getTodaySteps(context).toDouble())
-          }
-        }, 1000)
+      // Synchronize hardware sensor reading directly from sensor hub
+      StepTrackingService.syncHardwareSensor(context) { steps ->
+        promise.resolve(steps.toDouble())
       }
     }
 
     AsyncFunction("startBackgroundService") {
       val context = appContext.reactContext ?: return@AsyncFunction false
       StepStorage.setBackgroundTrackingEnabled(context, true)
+      StepJobScheduler.schedulePeriodicSync(context)
       StepTrackingService.start(context)
       return@AsyncFunction true
     }
@@ -150,7 +106,7 @@ class HealthfreakStepCounterModule : Module() {
             if (resolved.compareAndSet(false, true)) {
               try {
                 sensorManager.unregisterListener(this)
-              } catch (_: Exception) {}
+              } catch (e: Exception) {}
               val raw = event.values[0].toLong()
               StepStorage.resetTodaySteps(context, raw)
               promise.resolve(null)
@@ -175,7 +131,7 @@ class HealthfreakStepCounterModule : Module() {
           if (resolved.compareAndSet(false, true)) {
             try {
               sensorManager.unregisterListener(listener)
-            } catch (_: Exception) {}
+            } catch (e: Exception) {}
             StepStorage.resetTodaySteps(context, StepStorage.getLastRawReading(context))
             promise.resolve(null)
           }
@@ -184,4 +140,3 @@ class HealthfreakStepCounterModule : Module() {
     }
   }
 }
-

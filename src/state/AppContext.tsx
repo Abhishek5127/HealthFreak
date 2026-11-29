@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
+import React, { createContext, useContext, useState, useMemo, useEffect, useCallback } from 'react';
 import { AppState } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import {
@@ -12,29 +12,37 @@ import {
   ActivitySession,
   UserSurveyAssessment,
 } from '../types';
-import {
-  initialUserProfile,
-  mockDailyActivities,
-  mockFeaturedWorkout,
-} from '../mock-data/healthData';
-import { getActivitiesForGoal } from '../mock-data/goalActivities';
+import { initialUserProfile } from '../mock-data/healthData';
 import { initialCoachMessages } from '../mock-data/coachChat';
-import { streamHealthCoachAI, askHealthCoachAI } from '../services/aiChatService';
+import { streamHealthCoachAI, askHealthCoachAI, getBackendBaseUrl } from '../services/aiChatService';
+import { fetchWithAuth } from '../services/apiClient';
 import { voiceClient } from '../services/voiceClient';
+import { livekitVoiceClient } from '../services/livekitVoiceClient';
+import * as Speech from 'expo-speech';
 import { MealAnalysisResult } from '../types/meal';
 import { MealScannerService } from '../services/mealScannerService';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
+import { AppStorage } from '../storage';
+import { NavigationManager } from '../navigation/navigationManager';
 import { useAuth } from './AuthContext';
 import { ScheduledAICall, LiveKitTokenData, AICallService } from '../services/aiCallService';
 import { NotificationService } from '../services/notificationService';
+import { PollingScheduler } from '../services/pollingScheduler';
 import { pedometerService, PedometerState } from '../features/activity/services/pedometerService';
 import { streakService } from '../services/streakService';
 import { sleepService, SleepSession, SleepHistoryItem, AutoSleepPrompt } from '../services/sleepService';
-import { syncWidgetStateToHomeScreen, getWaterWidgetState } from '../widgets/widgetStorage';
+import {
+  syncWidgetStateToHomeScreen,
+  getWaterWidgetState,
+  drainPendingWidgetIncrements,
+} from '../widgets/widgetStorage';
+import { WidgetStateManager } from '../widgets/widgetStateManager';
 import { ActivitySyncService } from '../features/activity/services/activitySyncService';
 import { getLocalDateString } from '../features/activity/utils/stepDateUtils';
 import { HealthSyncService } from '../services/healthSyncService';
 import { keepAliveService } from '../services/keepAliveService';
+import { syncService } from '../sync/syncService';
 
 export function computeProgressMetrics(
   currentSteps: number,
@@ -116,12 +124,15 @@ export interface DailyNutritionState {
   mealsCount: number;
 }
 
+export type DataSyncStatus = 'loading' | 'ready' | 'error';
+
 interface AppContextType {
   // Navigation
   activeTab: TabType;
   setActiveTab: (tab: TabType) => void;
   activeModal: ModalType;
   setActiveModal: (modal: ModalType) => void;
+  goBack: () => boolean;
 
   // Profile & Goal
   userProfile: UserProfile;
@@ -130,11 +141,15 @@ interface AppContextType {
 
   // Plan & Activities
   activities: DailyActivityItem[];
+  activitiesStatus: DataSyncStatus;
   toggleActivityCompletion: (id: string) => void;
-  featuredWorkout: ActivitySession;
+  featuredWorkout: ActivitySession | null;
+  featuredWorkoutStatus: DataSyncStatus;
 
   // Metrics
   metrics: ProgressMetric[];
+  metricsStatus: DataSyncStatus;
+  fetchActivePlan: () => Promise<void>;
   openActivityDetail: () => void;
 
   // Meal Scanner & Nutrition Diary
@@ -209,6 +224,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const { profile: authProfile, updateProfileState } = useAuth();
   const [activeTab, setActiveTabState] = useState<TabType>('home');
   const [activeModal, setActiveModalState] = useState<ModalType>(null);
+
+  const navManagerRef = React.useRef<NavigationManager>(new NavigationManager());
   const [userProfileState, setUserProfileState] = useState<UserProfile>(initialUserProfile);
   const [waterLoggedMl, setWaterLoggedMl] = useState<number>(0);
   const [waterTargetMl, setWaterTargetMl] = useState<number>(3200);
@@ -252,15 +269,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }),
     };
   }, [userProfileState, authProfile]);
-  const [activities, setActivities] = useState<DailyActivityItem[]>(mockDailyActivities);
+  const [activities, setActivities] = useState<DailyActivityItem[]>([]);
+  const [activitiesStatus, setActivitiesStatus] = useState<DataSyncStatus>('loading');
+  const [featuredWorkout, setFeaturedWorkout] = useState<ActivitySession | null>(null);
+  const [featuredWorkoutStatus, setFeaturedWorkoutStatus] = useState<DataSyncStatus>('loading');
   const [pedometerState, setPedometerState] = useState<PedometerState>(() => pedometerService.getState());
   const [sleepSession, setSleepSession] = useState<SleepSession>(() => sleepService.getSession());
   const [sleepHistory, setSleepHistory] = useState<SleepHistoryItem[]>(() => sleepService.getHistory());
   const [autoSleepPrompt, setAutoSleepPrompt] = useState<AutoSleepPrompt | null>(() => sleepService.getAutoSleepPrompt());
   const [weeklySteps, setWeeklySteps] = useState<number[]>([0, 0, 0, 0, 0, 0, 0]);
   const [metrics, setMetrics] = useState<ProgressMetric[]>(() =>
-    computeProgressMetrics(pedometerService.getState().steps, mockDailyActivities)
+    computeProgressMetrics(pedometerService.getState().steps, [])
   );
+  const [metricsStatus, setMetricsStatus] = useState<DataSyncStatus>('loading');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initialCoachMessages);
   const [isCoachTyping, setIsCoachTyping] = useState<boolean>(false);
   const [isVoiceActive, setIsVoiceActiveState] = useState<boolean>(false);
@@ -292,13 +313,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       voiceClient.endSession();
       setIsVoiceActiveState(false);
     }
-    setActiveModalState('meal_scanner');
+    setActiveModal('meal_scanner');
   };
 
   const openMealResult = (meal: MealAnalysisResult) => {
     triggerHaptic('selection');
     setActiveScannedMeal(meal);
-    setActiveModalState('meal_result');
+    setActiveModal('meal_result');
   };
 
   // Dynamic Nutrition Recalculation Engine
@@ -333,7 +354,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...totals,
       }));
 
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_TODAYS_MEALS', JSON.stringify(nextMeals)).catch(() => {});
+      AppStorage.setTodaysMeals(nextMeals).catch(() => {});
       return nextMeals;
     });
 
@@ -352,7 +373,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...totals,
       }));
 
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_TODAYS_MEALS', JSON.stringify(nextMeals)).catch(() => {});
+      AppStorage.setTodaysMeals(nextMeals).catch(() => {});
       return nextMeals;
     });
 
@@ -397,6 +418,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       voiceClient.endSession();
       setIsVoiceActiveState(false);
     }
+    const changed = navManagerRef.current.pushTab(tab, activeTab, activeModal);
+    if (!changed) {
+      return;
+    }
+    if (activeModal !== null) {
+      setActiveModalState(null);
+    }
     setActiveTabState(tab);
   };
 
@@ -407,8 +435,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         voiceClient.endSession();
         setIsVoiceActiveState(false);
       }
+      navManagerRef.current.pushModal(modal, activeTab);
+      setActiveModalState(modal);
+    } else {
+      navManagerRef.current.dismissAllModals();
+      setActiveModalState(null);
     }
-    setActiveModalState(modal);
   };
 
   const setIsVoiceActive = (active: boolean) => {
@@ -440,8 +472,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', next.toString()).catch(() => {});
       expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
       syncWidgetStateToHomeScreen(next, waterTargetMl, amountMl).catch(() => {});
-      // Persist to database (Express / Supabase)
-      ActivitySyncService.syncDailyWater(userProfileState.id || 'user_local', next, waterTargetMl, today).catch(() => {});
+      // Persist to database via durable SyncService outbox
+      syncService.recordWaterDelta(amountMl, next, today).catch(() => {});
+      if (userProfileState.id) {
+        ActivitySyncService.syncDailyWater(userProfileState.id, next, waterTargetMl, today).catch(() => {});
+      }
       return next;
     });
   };
@@ -452,7 +487,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setWaterTargetMl(ml);
     await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_TARGET_ML', ml.toString());
     syncWidgetStateToHomeScreen(waterLoggedMl, ml).catch(() => {});
-    ActivitySyncService.syncDailyWater(userProfileState.id || 'user_local', waterLoggedMl, ml, today).catch(() => {});
+    if (userProfileState.id) {
+      ActivitySyncService.syncDailyWater(userProfileState.id, waterLoggedMl, ml, today).catch(() => {});
+    }
   };
 
   const resetWaterLogged = async () => {
@@ -462,12 +499,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', '0');
     await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today);
     syncWidgetStateToHomeScreen(0, waterTargetMl).catch(() => {});
-    ActivitySyncService.syncDailyWater(userProfileState.id || 'user_local', 0, waterTargetMl, today).catch(() => {});
+    if (userProfileState.id) {
+      ActivitySyncService.syncDailyWater(userProfileState.id, 0, waterTargetMl, today).catch(() => {});
+    }
+  };
+
+  const syncSurveyAssessmentToBackend = async (assessment: UserSurveyAssessment): Promise<boolean> => {
+    try {
+      const backendUrl = getBackendBaseUrl();
+      const payload = {
+        primary_goal: assessment.goal,
+        height_cm: assessment.heightCm,
+        weight_kg: assessment.currentWeightKg,
+        target_weight_kg: assessment.targetWeightKg,
+        gender: assessment.gender,
+        age: assessment.age,
+        diet_type: assessment.dietaryPreference,
+        activity_level: assessment.activityLevel,
+        water_goal_ml: assessment.waterIntakeLiters ? Math.round(assessment.waterIntakeLiters * 1000) : undefined,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
+      };
+      const res = await fetchWithAuth(`${backendUrl}/api/profile/onboarding`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        await AsyncStorage.setItem('@healthfreak_survey_synced', 'true');
+        return true;
+      }
+    } catch (err: any) {
+      console.warn('[AppContext] Failed to sync onboarding profile to backend:', err?.message);
+    }
+    return false;
   };
 
   const applySurveyAssessment = async (assessment: UserSurveyAssessment) => {
     triggerHaptic('success');
     const plan = assessment.calculatedPlan;
+
+    // Configure biometrics for accurate distance/calorie calculation
+    pedometerService.setUserBiometrics(assessment.heightCm, assessment.currentWeightKg, assessment.gender);
 
     setUserProfileState((prev) => ({
       ...prev,
@@ -510,30 +582,121 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', '0');
     } catch {}
 
-    // Update daily activities according to the new goal
-    const goalActivities = getActivitiesForGoal(assessment.goal);
-    setActivities(goalActivities);
-    setMetrics(computeProgressMetrics(pedometerState.steps, goalActivities));
+    // Fetch real plan from backend /api/plans/active
+    fetchActivePlan().catch(() => {});
 
-    // Persist assessment to secure storage
+    // Persist assessment to local storage & mark pending server sync
     try {
       await expoSecureStoreAdapter.setItem(
         'HEALTHFREAK_SURVEY_ASSESSMENT',
         JSON.stringify(assessment)
       );
+      await AsyncStorage.setItem('@healthfreak_survey_synced', 'false');
     } catch (err: any) {
       console.warn('[AppContext] Failed saving survey assessment locally:', err?.message);
     }
+
+    // Write-through to server
+    syncSurveyAssessmentToBackend(assessment).catch(() => {});
   };
 
-  // Restore saved survey assessment on startup
+  const fetchActivePlan = useCallback(async () => {
+    setActivitiesStatus('loading');
+    setFeaturedWorkoutStatus('loading');
+    setMetricsStatus('loading');
+    try {
+      const backendUrl = getBackendBaseUrl();
+      const res = await fetchWithAuth(`${backendUrl}/api/plans/active`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.plan) {
+          const plan = data.plan;
+          const todayWorkout = plan.planDetails?.days?.[0]?.workout;
+          if (todayWorkout) {
+            const session: ActivitySession = {
+              id: `workout_${plan.id}_today`,
+              title: todayWorkout.title || 'Today’s Workout',
+              subtitle: 'Tailored for your goal',
+              timeSlot: 'Morning',
+              durationMinutes: todayWorkout.duration_minutes || 30,
+              intensity: 'Moderate',
+              trainerName: 'Coach Mack',
+              tags: todayWorkout.tags || ['Strength', 'Core'],
+              steps: (todayWorkout.exercises || []).map((ex: any) => ({
+                title: ex.name,
+                durationSeconds: 180,
+                instructions: ex.sets_and_reps || `${ex.sets || 3} sets of ${ex.reps || 10} reps`,
+                postureTip: 'Maintain steady breathing and keep your core braced.',
+              })),
+            };
+            setFeaturedWorkout(session);
+
+            const planActivity: DailyActivityItem = {
+              id: `activity_plan_${plan.id}`,
+              title: todayWorkout.title || 'Daily Workout Routine',
+              category: 'movement',
+              description: 'Customized daily routine prescribed by Coach Mack',
+              iconName: 'dumbbell',
+              duration: `${todayWorkout.duration_minutes || 30} min`,
+              calories: todayWorkout.estimated_calories || 250,
+              completed: false,
+              time: '08:00 AM',
+              tags: todayWorkout.tags || ['Strength'],
+            };
+            setActivities([planActivity]);
+            setMetrics(computeProgressMetrics(pedometerService.getState().steps, [planActivity]));
+          } else {
+            setActivities([]);
+            setFeaturedWorkout(null);
+            setMetrics(computeProgressMetrics(pedometerService.getState().steps, []));
+          }
+          setActivitiesStatus('ready');
+          setFeaturedWorkoutStatus('ready');
+          setMetricsStatus('ready');
+          return;
+        }
+      }
+      setActivities([]);
+      setFeaturedWorkout(null);
+      setMetrics(computeProgressMetrics(pedometerService.getState().steps, []));
+      setActivitiesStatus('ready');
+      setFeaturedWorkoutStatus('ready');
+      setMetricsStatus('ready');
+    } catch (err) {
+      console.warn('[AppContext] Failed to fetch active plan:', err);
+      setActivities([]);
+      setFeaturedWorkout(null);
+      setMetrics(computeProgressMetrics(pedometerService.getState().steps, []));
+      setActivitiesStatus('error');
+      setFeaturedWorkoutStatus('error');
+      setMetricsStatus('error');
+    }
+  }, []);
+
+  // Restore saved survey assessment and active plan on startup
   useEffect(() => {
     async function loadSavedAssessment() {
+      // Run one-time idempotent migration (SecureStore -> AsyncStorage)
+      await AppStorage.runOneTimeMigration().catch(() => {});
+
+      // Load active plan from backend
+      fetchActivePlan().catch(() => {});
+
       try {
         const raw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_SURVEY_ASSESSMENT');
         if (raw) {
           const parsed: UserSurveyAssessment = JSON.parse(raw);
           if (parsed && parsed.calculatedPlan) {
+            // Configure biometrics
+            pedometerService.setUserBiometrics(parsed.heightCm, parsed.currentWeightKg, parsed.gender);
+
+            // Retry sync if previously unsynced
+            AsyncStorage.getItem('@healthfreak_survey_synced').then((synced) => {
+              if (synced !== 'true') {
+                syncSurveyAssessmentToBackend(parsed).catch(() => {});
+              }
+            }).catch(() => {});
+
             setUserProfileState((prev) => ({
               ...prev,
               selectedGoal: parsed.goal,
@@ -545,10 +708,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             // Restore saved meals if any exist
             let restoredMeals: MealAnalysisResult[] = [];
             try {
-              const savedMealsRaw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_TODAYS_MEALS');
-              if (savedMealsRaw) {
-                restoredMeals = JSON.parse(savedMealsRaw);
-              }
+              restoredMeals = await AppStorage.getTodaysMeals<MealAnalysisResult>([]);
             } catch {}
 
             setRecentMeals(restoredMeals);
@@ -563,10 +723,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               fiberTarget: parsed.calculatedPlan.fiberGrams,
             });
 
-            const savedGoalActivities = getActivitiesForGoal(parsed.goal);
-            setActivities(savedGoalActivities);
-            setMetrics(computeProgressMetrics(pedometerService.getState().steps, savedGoalActivities));
-
             // Restore stored hydration metrics (synchronized with desktop widget storage & daily reset)
             try {
               const today = getLocalDateString();
@@ -580,18 +736,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 syncWidgetStateToHomeScreen(0, waterTargetMl).catch(() => {});
               } else {
                 const widgetState = await getWaterWidgetState();
-                if (typeof widgetState.waterLoggedMl === 'number' && widgetState.waterLoggedMl > 0) {
-                  setWaterLoggedMl(widgetState.waterLoggedMl);
-                } else {
-                  const savedWaterRaw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED');
-                  if (savedWaterRaw) {
-                    const pWater = parseInt(savedWaterRaw, 10);
-                    if (!isNaN(pWater) && pWater >= 0) {
-                      setWaterLoggedMl(pWater);
-                      syncWidgetStateToHomeScreen(pWater, waterTargetMl).catch(() => {});
-                    }
-                  }
+                const pendingIncrements = await drainPendingWidgetIncrements();
+                let effectiveWater = widgetState.waterLoggedMl;
+                if (pendingIncrements.length > 0) {
+                  const reconciled = WidgetStateManager.reconcilePendingIncrements(
+                    effectiveWater,
+                    pendingIncrements
+                  );
+                  effectiveWater = reconciled.reconciledWaterMl;
+                  syncWidgetStateToHomeScreen(effectiveWater, waterTargetMl).catch(() => {});
                 }
+                setWaterLoggedMl(effectiveWater);
 
                 if (widgetState.waterTargetMl && widgetState.waterTargetMl > 0) {
                   setWaterTargetMl(widgetState.waterTargetMl);
@@ -626,14 +781,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         } catch {}
 
-        // Restore saved chat messages from storage
+        // Restore saved chat messages from storage (capped at 100)
         try {
-          const savedChatsRaw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_CHAT_MESSAGES');
-          if (savedChatsRaw) {
-            const parsedChats: ChatMessage[] = JSON.parse(savedChatsRaw);
-            if (Array.isArray(parsedChats) && parsedChats.length > 0) {
-              setChatMessages(parsedChats);
-            }
+          const parsedChats = await AppStorage.getChatMessages<ChatMessage>([]);
+          if (Array.isArray(parsedChats) && parsedChats.length > 0) {
+            setChatMessages(parsedChats);
           }
         } catch {}
       } catch (err: any) {
@@ -663,9 +815,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             syncWidgetStateToHomeScreen(0, waterTargetMl).catch(() => {});
           } else {
             const widgetState = await getWaterWidgetState();
-            if (typeof widgetState.waterLoggedMl === 'number') {
+            const pendingIncrements = await drainPendingWidgetIncrements();
+            let effectiveWater = widgetState.waterLoggedMl;
+            if (pendingIncrements.length > 0) {
+              const reconciled = WidgetStateManager.reconcilePendingIncrements(
+                effectiveWater,
+                pendingIncrements
+              );
+              effectiveWater = reconciled.reconciledWaterMl;
+              syncWidgetStateToHomeScreen(effectiveWater, waterTargetMl).catch(() => {});
+            }
+            if (typeof effectiveWater === 'number') {
               setWaterLoggedMl((prev) =>
-                prev !== widgetState.waterLoggedMl ? widgetState.waterLoggedMl : prev
+                prev !== effectiveWater ? effectiveWater : prev
               );
             }
             if (widgetState.waterTargetMl && widgetState.waterTargetMl > 0) {
@@ -679,7 +841,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         // Daily health snapshot sync to server on app open
-        HealthSyncService.syncDailySnapshot(userProfile?.id || 'user_local').catch(() => {});
+        if (userProfile?.id) {
+          HealthSyncService.syncDailySnapshot(userProfile.id).catch(() => {});
+        }
       }
     };
 
@@ -695,6 +859,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentMood: mood,
       lastCheckInTime: 'Just now',
     }));
+    syncService.recordMood(mood).catch(() => {});
   };
 
   const toggleActivityCompletion = (id: string) => {
@@ -730,7 +895,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setChatMessages((prev) => {
       const next = [...prev, userMsg];
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+      AppStorage.setChatMessages(next).catch(() => {});
       return next;
     });
     setIsCoachTyping(true);
@@ -755,8 +920,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         todaySummary = null;
       }
 
-      const activeName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
-      const effectiveUserId = userProfile.id || 'usr_guest';
+      const activeName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
+      const effectiveUserId = userProfile.id || '';
 
       await streamHealthCoachAI({
         message: trimmed,
@@ -792,7 +957,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   }
                 : m
             );
-            expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+            AppStorage.setChatMessages(next).catch(() => {});
             return next;
           });
           setIsCoachTyping(false);
@@ -801,7 +966,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     } catch (err) {
       console.error('[sendChatMessage error]', err);
-      const firstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
+      const firstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
       let fallbackText = accumulatedCoachText;
       let fallbackSuggestions = ['Help me plan my day', 'Check workout routine', 'Suggest a balanced dinner'];
 
@@ -829,7 +994,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
             : m
         );
-        expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+        AppStorage.setChatMessages(next).catch(() => {});
         return next;
       });
       setIsCoachTyping(false);
@@ -844,17 +1009,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     pedometerService.resetTodaySteps().catch(() => {});
     try {
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_SURVEY_ASSESSMENT');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_TODAYS_MEALS');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_WATER_LOGGED');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_WATER_LOGGED_DATE');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_CHAT_MESSAGES');
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_USER_PROFILE');
+      await AppStorage.clearAllUserData();
     } catch {}
     setUserProfileState(initialUserProfile);
     setRecentMeals([]);
-    setActivities(mockDailyActivities);
-    setMetrics(computeProgressMetrics(0, mockDailyActivities));
+    setActivities([]);
+    setFeaturedWorkout(null);
+    setMetrics(computeProgressMetrics(0, []));
+    setActivitiesStatus('ready');
+    setFeaturedWorkoutStatus('ready');
+    setMetricsStatus('ready');
     setChatMessages([]);
     setActiveTabState('home');
     setActiveModalState(null);
@@ -893,17 +1057,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSleepSession(sess);
 
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userFirstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
+    const userFirstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
     const bedtimeMsg: ChatMessage = {
       id: `msg_sleep_${Date.now()}`,
       sender: 'coach',
-      text: `Good night ${userFirstName}! Bedtime logged at ${nowStr}. Rest well.`,
+      text: userFirstName
+        ? `Good night ${userFirstName}! Bedtime logged at ${nowStr}. Rest well.`
+        : `Good night! Bedtime logged at ${nowStr}. Rest well.`,
       timestamp: nowStr,
       suggestions: ['Sleep meditation', 'Set wake-up goal'],
     };
     setChatMessages((prev) => {
       const next = [...prev, bedtimeMsg];
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+      AppStorage.setChatMessages(next).catch(() => {});
       return next;
     });
   };
@@ -914,17 +1080,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSleepSession(sess);
 
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userFirstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : 'friend';
+    const userFirstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
     const wakeupMsg: ChatMessage = {
       id: `msg_wake_${Date.now()}`,
       sender: 'coach',
-      text: `Good morning ${userFirstName}! You completed ${summaryText}. Sleep recovery recorded.`,
+      text: userFirstName
+        ? `Good morning ${userFirstName}! You completed ${summaryText}. Sleep recovery recorded.`
+        : `Good morning! You completed ${summaryText}. Sleep recovery recorded.`,
       timestamp: nowStr,
       suggestions: ['Log 350ml water', 'View morning routine', 'Plan breakfast'],
     };
     setChatMessages((prev) => {
       const next = [...prev, wakeupMsg];
-      expoSecureStoreAdapter.setItem('HEALTHFREAK_CHAT_MESSAGES', JSON.stringify(next)).catch(() => {});
+      AppStorage.setChatMessages(next).catch(() => {});
       return next;
     });
   };
@@ -945,18 +1113,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Scheduled AI Calls Handlers
   const openScheduleCallModal = () => {
-    setActiveModalState('schedule_call');
+    setActiveModal('schedule_call');
   };
 
   const startCall = async (customGreeting?: string) => {
     voiceClient.unlockAudio();
-    const effectiveUserId = userProfile.id || 'usr_guest';
+    const effectiveUserId = userProfile.id || '';
     const callId = `call_direct_${Date.now()}`;
     const directCall: ScheduledAICall = {
       id: callId,
       roomName: `room_${effectiveUserId}_${Date.now()}`,
       userId: effectiveUserId,
-      topic: 'Direct Coaching Call with Coach Alex',
+      topic: 'Direct Coaching Call with Coach Mack',
       type: 'in_app',
       status: 'connected',
       scheduledTime: new Date().toISOString(),
@@ -976,37 +1144,72 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       livekit: livekitData,
       greeting: greetingText,
     });
-    setActiveModalState('livekit_call');
+    setActiveModal('livekit_call');
   };
 
   const triggerIncomingCallScreen = (call: ScheduledAICall) => {
     setActiveIncomingCall(call);
-    setActiveModalState('incoming_call');
+    setActiveModal('incoming_call');
   };
 
   const acceptIncomingCall = async (call: ScheduledAICall) => {
     voiceClient.unlockAudio();
     const res = await AICallService.acceptCall(call.id);
     setActiveIncomingCall(null);
+    navManagerRef.current.removeModalFromStack('incoming_call');
     setActiveLiveKitCall({ call, livekit: res.livekit, greeting: res.greeting });
-    setActiveModalState('livekit_call');
+    setActiveModal('livekit_call');
   };
 
   const declineIncomingCall = async (callId: string) => {
     await AICallService.declineCall(callId);
     setActiveIncomingCall(null);
-    setActiveModalState(null);
+    navManagerRef.current.removeModalFromStack('incoming_call');
+    const currentTop = navManagerRef.current.getTopEntry();
+    setActiveTabState(currentTop.tab);
+    setActiveModalState(currentTop.modal);
   };
 
   const endActiveLiveKitCall = () => {
     voiceClient.endSession();
+    livekitVoiceClient.disconnect();
+    try {
+      Speech.stop().catch(() => {});
+    } catch {}
     setActiveLiveKitCall(null);
-    setActiveModalState(null);
+    navManagerRef.current.removeModalFromStack('livekit_call');
+    const currentTop = navManagerRef.current.getTopEntry();
+    setActiveTabState(currentTop.tab);
+    setActiveModalState(currentTop.modal);
+  };
+
+  const goBack = (): boolean => {
+    if (activeModal === 'livekit_call') {
+      endActiveLiveKitCall();
+      return true;
+    }
+    if (activeModal === 'incoming_call') {
+      if (activeIncomingCall) {
+        declineIncomingCall(activeIncomingCall.id);
+      } else {
+        setActiveModal(null);
+      }
+      return true;
+    }
+
+    const res = navManagerRef.current.handleBackPress(activeTab, activeModal);
+    if (res.handled) {
+      setActiveTabState(res.nextTab);
+      setActiveModalState(res.nextModal);
+      return true;
+    }
+
+    return false;
   };
 
   // Initialize push notification listener & periodic incoming call check
   useEffect(() => {
-    const effectiveUserId = userProfile.id || 'usr_guest';
+    const effectiveUserId = userProfile.id || '';
     NotificationService.init(effectiveUserId);
 
     const unsubscribe = NotificationService.listenForIncomingCalls(async ({ callId, roomName }) => {
@@ -1021,18 +1224,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       triggerIncomingCallScreen(incoming);
     });
 
-    const intervalId = setInterval(async () => {
-      if (!activeIncomingCall && !activeLiveKitCall) {
+    // 1. Check incoming call immediately on foreground
+    const checkIncomingCallNow = async () => {
+      if (activeIncomingCall || activeLiveKitCall || !effectiveUserId) return;
+      try {
         const res = await AICallService.checkActiveIncomingCall(effectiveUserId);
         if (res.hasIncomingCall && res.call) {
           triggerIncomingCallScreen(res.call);
         }
+      } catch (err) {
+        console.warn('[AppContext] Incoming call check error:', err);
       }
-    }, 2500);
+    };
+
+    if (AppState.currentState === 'active') {
+      checkIncomingCallNow();
+    }
+
+    // 2. Listen to app foreground transition
+    const appStateSub = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        checkIncomingCallNow();
+      }
+    });
+
+    // 3. Windowed polling: 10s short poll in [-2m, +3m], 30s slow poll in [-10m, -2m], zero in background/idle
+    let activePollTimer: any = null;
+
+    const runScheduledPollLoop = async () => {
+      if (activeIncomingCall || activeLiveKitCall || !effectiveUserId) return;
+
+      let nextCallTime: string | null = null;
+      try {
+        const scheduledCalls = await AICallService.getUpcomingCalls(effectiveUserId);
+        const upcoming = scheduledCalls.find((c: ScheduledAICall) => c.status === 'scheduled');
+        if (upcoming?.scheduledTime) {
+          nextCallTime = upcoming.scheduledTime;
+        }
+      } catch {}
+
+      const decision = PollingScheduler.evaluate({
+        appState: AppState.currentState as 'active' | 'background' | 'inactive',
+        scheduledCallTime: nextCallTime,
+      });
+
+      if (decision.shouldPoll && decision.intervalMs) {
+        await checkIncomingCallNow();
+        activePollTimer = setTimeout(runScheduledPollLoop, decision.intervalMs);
+      } else {
+        // Check schedule periodically every 60s while foregrounded to see if call entered window
+        activePollTimer = setTimeout(runScheduledPollLoop, 60000);
+      }
+    };
+
+    runScheduledPollLoop();
 
     return () => {
       unsubscribe();
-      clearInterval(intervalId);
+      appStateSub.remove();
+      if (activePollTimer) {
+        clearTimeout(activePollTimer);
+        activePollTimer = null;
+      }
     };
   }, [userProfile.id, activeIncomingCall, activeLiveKitCall]);
 
@@ -1091,13 +1344,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveTab,
         activeModal,
         setActiveModal,
+        goBack,
         userProfile,
         updateUserProfile,
         setUserMood,
         activities,
+        activitiesStatus,
         toggleActivityCompletion,
-        featuredWorkout: mockFeaturedWorkout,
+        featuredWorkout,
+        featuredWorkoutStatus,
         metrics,
+        metricsStatus,
+        fetchActivePlan,
         openActivityDetail: () => setActiveModal('activity_detail'),
         todaysNutrition,
         recentMeals,

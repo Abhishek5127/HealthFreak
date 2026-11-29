@@ -8,10 +8,19 @@ import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { PlanService } from '../services/planService.js';
 import { CostAndPrivacyTracker } from '../services/costTracker.js';
 import { config } from '../config/index.js';
+import { PROMPT_VERSION } from '../config/version.js';
+import { OpenerBudget, StreamingOpenerFilter } from '../coach/style/openerBudget.js';
 import { buildCoachSystemPrompt } from '../agent/coachPrompt.js';
 import { VoiceAgentProcess } from '../services/voiceAgentProcess.js';
-import { SarvamService, SentenceTTSBuffer } from '../services/sarvamService.js';
+import { SarvamService, SentenceTTSBuffer, stripFormulaicOpener } from '../services/sarvamService.js';
 import { HealthMemoryEngine } from '../services/healthMemoryEngine.js';
+import { PendingOpsManager } from '../coach/memory/pendingOpsManager.js';
+import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
+import { SupabaseDb } from '../db/supabaseClient.js';
+import { SentenceLimiter } from '../coach/promptFragments.js';
+import { CallLimitEnforcer } from '../coach/callLimitEnforcer.js';
+import { CallService } from '../services/callService.js';
+import { BulkSyncService } from '../services/bulkSyncService.js';
 
 let geminiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI {
@@ -48,12 +57,53 @@ voiceRouter.get('/audio/:id.wav', (req: Request, res: Response) => {
 });
 
 // 1. In-App Call Session Token
-voiceRouter.post('/session', async (req: Request, res: Response) => {
+voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Request, res: Response) => {
   try {
-    const { userId, providerOverride, purpose, scheduledCallId } = req.body;
-    if (!userId) {
-      res.status(400).json({ error: 'userId is required' });
-      return;
+    const userId = (req as AuthenticatedRequest).userId!;
+    const { providerOverride, purpose, scheduledCallId, client_state } = req.body;
+
+    // Upsert client_state if provided so context pack has today's latest data
+    if (client_state) {
+      const localDate = client_state.local_date || new Date().toISOString().slice(0, 10);
+      await BulkSyncService.upsertClientState(userId, localDate, client_state).catch((err) => {
+        console.warn('[VoiceRoutes/Session] client_state upsert warning:', err?.message);
+      });
+    }
+
+    if (scheduledCallId) {
+      let callUserId: string | null = null;
+      const pool = SupabaseDb.getPool();
+      if (pool) {
+        try {
+          const checkRes = await pool.query('SELECT user_id FROM scheduled_calls WHERE id = $1 LIMIT 1', [scheduledCallId]);
+          if (checkRes.rows[0]) {
+            callUserId = checkRes.rows[0].user_id;
+          }
+        } catch { }
+      }
+      if (!callUserId && SupabaseDb.isConfigured()) {
+        try {
+          const { data } = await SupabaseDb.getClient()
+            .from('scheduled_calls')
+            .select('user_id')
+            .eq('id', scheduledCallId)
+            .maybeSingle();
+          if (data?.user_id) {
+            callUserId = data.user_id;
+          }
+        } catch { }
+      }
+      if (!callUserId) {
+        const memSession = db.getCallSession(scheduledCallId);
+        if (memSession) {
+          callUserId = memSession.userId;
+        }
+      }
+
+      if (!callUserId || callUserId !== userId) {
+        res.status(403).json({ error: 'Forbidden: scheduled call does not belong to user' });
+        return;
+      }
     }
 
     const result = await LiveKitTokenService.createCallSessionAndToken({
@@ -65,13 +115,22 @@ voiceRouter.post('/session', async (req: Request, res: Response) => {
     });
 
     if (!result.success) {
-      const statusCode = result.errorCode === 'CONCURRENCY_LIMIT' || result.errorCode === 'DAILY_QUOTA_EXCEEDED' ? 429 : 400;
+      let statusCode = 400;
+      if (result.errorCode === 'CONCURRENCY_LIMIT' || result.errorCode === 'DAILY_QUOTA_EXCEEDED') {
+        statusCode = 429;
+      } else {
+        statusCode = 400;
+      }
       res.status(statusCode).json({ error: result.errorMessage, code: result.errorCode });
       return;
     }
 
-    // Standalone console mode only launched if explicitly requested by developer
-    if (req.body.startConsole === true) {
+    // Standalone console mode only launched if explicitly requested by developer in non-production environments
+    if (
+      req.body.startConsole === true &&
+      process.env.NODE_ENV !== 'production' &&
+      process.env.ENABLE_DEV_ENDPOINTS === 'true'
+    ) {
       VoiceAgentProcess.startConsole();
     }
 
@@ -81,20 +140,57 @@ voiceRouter.post('/session', async (req: Request, res: Response) => {
   }
 });
 
-// 1b. Start Standalone LiveKit + Sarvam AI Voice Agent Console Mode
-voiceRouter.post('/console/start', (_req: Request, res: Response) => {
+// 1a-1. Coach Configuration (Rule H5: half-duplex and idle prompt settings, Rule #9 step fallback)
+voiceRouter.get('/config/coach', (_req: Request, res: Response) => {
+  res.json({
+    half_duplex_enabled: process.env.COACH_HALF_DUPLEX !== 'false',
+    idle_prompt_seconds: parseInt(process.env.COACH_IDLE_PROMPT_SECONDS || '20', 10),
+    step_fallback_accel: process.env.STEP_FALLBACK_ACCEL === 'true',
+  });
+});
+
+// 1a-2. Conclude Call Session (Rule H4: marks status=completed and triggers extraction)
+voiceRouter.post('/session/end', authenticateSupabaseToken as any, async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const { callId, reason = 'client_ended' } = req.body;
+    if (!callId) {
+      res.status(400).json({ error: 'callId is required' });
+      return;
+    }
+    const result = await CallService.endCall({ callId, userId, reason });
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Error ending call session' });
+  }
+});
+
+/**
+ * Middleware ensuring console/developer debugging endpoints are strictly disabled in production
+ * and require process.env.ENABLE_DEV_ENDPOINTS === 'true'.
+ */
+const requireDevConsoleEndpoints = (_req: Request, res: Response, next: any): void => {
+  if (process.env.NODE_ENV === 'production' || process.env.ENABLE_DEV_ENDPOINTS !== 'true') {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  next();
+};
+
+// 1b. Start Standalone LiveKit + Sarvam AI Voice Agent Console Mode (Dev only)
+voiceRouter.post('/console/start', requireDevConsoleEndpoints, (_req: Request, res: Response) => {
   const result = VoiceAgentProcess.startConsole();
   res.json(result);
 });
 
-// 1c. Stop Standalone LiveKit + Sarvam AI Voice Agent Console Mode
-voiceRouter.post('/console/stop', (_req: Request, res: Response) => {
+// 1c. Stop Standalone LiveKit + Sarvam AI Voice Agent Console Mode (Dev only)
+voiceRouter.post('/console/stop', requireDevConsoleEndpoints, (_req: Request, res: Response) => {
   const result = VoiceAgentProcess.stopConsole();
   res.json(result);
 });
 
-// 1d. Live Transcripts & Events from Standalone Voice Agent
-voiceRouter.get('/console/events', (req: Request, res: Response) => {
+// 1d. Live Transcripts & Events from Standalone Voice Agent (Dev only)
+voiceRouter.get('/console/events', requireDevConsoleEndpoints, (req: Request, res: Response) => {
   const since = parseFloat(req.query.since as string) || 0;
   const events = VoiceAgentProcess.getLatestTranscripts(since);
   const status = VoiceAgentProcess.getStatus();
@@ -340,16 +436,39 @@ const greetingAudioCache = new Map<string, string>();
 
 voiceRouter.post('/greeting', async (req: Request, res: Response) => {
   try {
-    const { userId = 'usr_synthetic_alex', userName: incomingUserName } = req.body;
-    const user = db.getUser(userId) || db.getUser('usr_synthetic_alex');
-    const firstName = incomingUserName?.trim() || (user?.name ? user.name.split(' ')[0] : 'Abhishek');
-    const hour = new Date().getHours();
+    const { userId, userName: incomingUserName } = req.body;
+    let pool = SupabaseDb.getPool();
+    let userTz = 'Asia/Kolkata';
+    let dbName = '';
+    if (pool && userId) {
+      try {
+        const pRes = await pool.query('SELECT name, timezone FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+        if (pRes.rows[0]) {
+          if (pRes.rows[0].timezone) userTz = pRes.rows[0].timezone;
+          if (pRes.rows[0].name) dbName = pRes.rows[0].name.split(' ')[0];
+        }
+      } catch { }
+    }
+
+    const user = userId ? db.getUser(userId) : null;
+    const resolvedName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
+    const firstName = resolvedName && resolvedName !== 'Friend' ? resolvedName : '';
+
+    const hourStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: userTz,
+      hour: 'numeric',
+      hour12: false,
+    }).format(new Date());
+    const hour = parseInt(hourStr, 10);
+
     let timeGreeting = 'Namaste';
     if (hour >= 5 && hour < 12) timeGreeting = 'Suprabhat';
     else if (hour >= 18 && hour < 22) timeGreeting = 'Shubh Sandhya';
 
-    const greeting = `${timeGreeting} ${firstName}! Main Coach Alex hoon. Aaj aapki fitness aur diet mein kya help karoon?`;
-    const cacheKey = `${timeGreeting}_${firstName}`;
+    const greeting = firstName
+      ? `${timeGreeting} ${firstName}! Main Coach Mack hoon. Aaj aapki fitness aur diet mein kya help karoon?`
+      : `${timeGreeting}! Main Coach Mack hoon. Aaj aapki fitness aur diet mein kya help karoon?`;
+    const cacheKey = `${timeGreeting}_${firstName || 'noname'}`;
 
     let audioBase64 = greetingAudioCache.get(cacheKey);
     if (!audioBase64 && SarvamService.isConfigured()) {
@@ -397,7 +516,7 @@ voiceRouter.post('/tts', async (req: Request, res: Response) => {
 // 13. Health Coach Streaming Turn (SSE: Sarvam AI 105B + Bulbul Neural Voice)
 voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   const startTime = Date.now();
-  const { message, userId = 'usr_synthetic_alex', userName: incomingUserName, activityContext } = req.body;
+  const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history } = req.body;
 
   if (!message || typeof message !== 'string') {
     res.status(400).json({ error: 'message is required' });
@@ -409,6 +528,7 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
+  res.setHeader('X-Prompt-Version', PROMPT_VERSION);
   res.flushHeaders?.();
 
   const abortController = new AbortController();
@@ -427,8 +547,17 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
-  const user = db.getUser(userId) || db.getUser('usr_synthetic_alex');
-  const userName = incomingUserName?.trim() || (user?.name ? user.name.split(' ')[0] : 'Abhishek');
+  let dbName = '';
+  const pool = SupabaseDb.getPool();
+  if (pool && userId) {
+    try {
+      const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+      if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
+    } catch { }
+  }
+  const user = userId ? db.getUser(userId) : null;
+  const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
+  const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
   const lowerMsg = message.toLowerCase();
 
   // 1. Critical Health Safety & Red Flag Escalation
@@ -443,7 +572,9 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     lowerMsg.includes('palpitation');
 
   if (isRedFlag) {
-    const safetyReply = `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`;
+    const safetyReply = userName
+      ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`
+      : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`;
     sendEvent('response_start', { timestamp: Date.now(), isSafetyAlert: true });
     sendEvent('text_delta', { delta: safetyReply });
     sendEvent('text_complete', {
@@ -457,7 +588,7 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
         if (audio) {
           sendEvent('audio_chunk', { sequence: 0, text: safetyReply, audioBase64: audio, sampleRate: 22050, mimeType: 'audio/wav' });
         }
-      } catch {}
+      } catch { }
     }
     sendEvent('audio_complete', { totalChunks: 1 });
     sendEvent('response_complete', { durationMs: Date.now() - startTime });
@@ -473,16 +604,35 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
 
   sendEvent('response_start', { timestamp: Date.now(), model: 'sarvam-105b-conversations' });
 
+  const sessionKey = sessionId || userId || 'default';
+  const state = OpenerBudget.getState(sessionKey);
+  const openerAllowed = OpenerBudget.isOpenerAllowed(sessionKey);
+  const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
+  const nameHint = openerAllowed && userName
+    ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
+    : '';
+
   // 4. Construct System Prompt with contextual memory snippet
-  const systemPrompt = `You are Coach Alex, an elite AI Health and Wellness Coach at HealthFreak.
-You are speaking directly with ${userName}.
+  const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}
 
 Core Coaching Instructions:
-1. Respond in warm, authentic, motivating Hinglish (Hindi + English blended in Latin script, e.g. "Arre ${userName}!").
-2. Show continuity naturally: If user mentions pain (like knee discomfort), reference their earlier reports without reciting bullet lists.
-3. Keep response concise: exactly 2 to 3 short sentences. Be clinically sound, encouraging, and actionable.
-4. Do NOT use emojis, asterisks, hashtags, or markdown. Output plain spoken conversational text only.`;
+1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
+2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'.
+3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
+4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
+5. Show continuity naturally: If user mentions pain, reference their earlier reports without reciting bullet lists.
+6. Language: Mirror the user. Hindi or mixed speech gets warm, natural Hinglish. English gets friendly English.
+7. Do NOT use emojis, asterisks, hashtags, or markdown. Output plain spoken conversational text only.`;
+
+  const cleanHistory = history && Array.isArray(history) && history.length > 0
+    ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
+      .map((h: any) => ({
+        role: h.role === 'coach' ? 'assistant' : h.role,
+        content: (h.content || h.text || '').trim(),
+      }))
+      .filter((h: any) => h.content.length > 0)
+    : [];
 
   let totalAudioChunks = 0;
   const ttsBuffer = new SentenceTTSBuffer((chunk) => {
@@ -492,21 +642,34 @@ Core Coaching Instructions:
 
   let fullGeneratedText = '';
 
+  const streamFilter = new StreamingOpenerFilter({
+    sessionId: sessionKey,
+    userName,
+    path: '/chat/stream',
+    lang: 'hi',
+    onToken: (filteredToken) => {
+      fullGeneratedText += filteredToken;
+      sendEvent('text_delta', { delta: filteredToken });
+      ttsBuffer.addToken(filteredToken);
+    },
+  });
+
   // 5. PRIMARY: Stream LLM via Sarvam 105B
   let sarvamSuccess = false;
   if (SarvamService.isConfigured()) {
     try {
-      fullGeneratedText = await SarvamService.streamChatCompletion({
+      await SarvamService.streamChatCompletion({
         messages: [
           { role: 'system', content: systemPrompt },
+          ...cleanHistory,
           { role: 'user', content: message },
         ],
         abortSignal: abortController.signal,
         onToken: (token) => {
-          sendEvent('text_delta', { delta: token });
-          ttsBuffer.addToken(token);
+          streamFilter.push(token);
         },
       });
+      await streamFilter.flush();
       sarvamSuccess = true;
     } catch (err: any) {
       console.warn('[VoiceRoutes/Stream] Sarvam streaming notice:', err?.message || err);
@@ -528,6 +691,10 @@ Core Coaching Instructions:
         const geminiStream = await ai.models.generateContentStream({
           model: config.gemini.model || 'gemini-3.5-flash-lite',
           contents: [
+            ...cleanHistory.map((h: any) => ({
+              role: h.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: h.content }],
+            })),
             {
               role: 'user',
               parts: [{ text: `${systemPrompt}\n\nUser says: ${message}` }],
@@ -539,11 +706,10 @@ Core Coaching Instructions:
           if (abortController.signal.aborted) break;
           const textChunk = chunk.text || '';
           if (textChunk) {
-            fullGeneratedText += textChunk;
-            sendEvent('text_delta', { delta: textChunk });
-            await ttsBuffer.addToken(textChunk);
+            await streamFilter.push(textChunk);
           }
         }
+        await streamFilter.flush();
         sarvamSuccess = true;
       } catch (geminiErr: any) {
         console.warn('[VoiceRoutes/Stream] Gemini fallback notice:', geminiErr?.message || geminiErr);
@@ -561,7 +727,7 @@ Core Coaching Instructions:
   // Per instruction: No default fallback messages. Report error clearly.
   if (!fullGeneratedText.trim()) {
     console.error('[VoiceRoutes/Stream] AI generation failed completely.');
-    const errorMsg = 'Error: Coach Alex could not generate a response. Please try again.';
+    const errorMsg = 'Error: Coach Mack could not generate a response. Please try again.';
     sendEvent('text_delta', { delta: errorMsg });
     sendEvent('text_complete', {
       fullText: errorMsg,
@@ -590,36 +756,124 @@ Core Coaching Instructions:
 // 14. Health Coach Chat Turn (Synchronous JSON Fallback)
 voiceRouter.post('/chat', async (req: Request, res: Response) => {
   try {
-    const { message, userId = 'usr_synthetic_alex', userName: incomingUserName, activityContext } = req.body;
+    res.setHeader('X-Prompt-Version', PROMPT_VERSION);
+    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state } = req.body;
     if (!message || typeof message !== 'string') {
       res.status(400).json({ error: 'message is required' });
       return;
     }
 
-    const user = db.getUser(userId) || db.getUser('usr_synthetic_alex');
-    const userName = incomingUserName?.trim() || (user?.name ? user.name.split(' ')[0] : 'Abhishek');
+    if (userId && client_state) {
+      const localDate = client_state.local_date || new Date().toISOString().slice(0, 10);
+      await BulkSyncService.upsertClientState(userId, localDate, client_state).catch((err) => {
+        console.warn('[VoiceRoutes/Chat] client_state upsert warning:', err?.message);
+      });
+    }
+
+    let dbName = '';
+    const pool = SupabaseDb.getPool();
+    if (pool && userId) {
+      try {
+        const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+        if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
+      } catch { }
+    }
+    const user = userId ? db.getUser(userId) : null;
+    const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
+    const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
     const lower = message.toLowerCase();
 
     // Critical Red Flag check
     if (lower.includes('chest pain') || lower.includes('chhati') || lower.includes('shortness of breath')) {
+      const safetyReply = userName
+        ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`
+        : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`;
       res.json({
-        text: `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`,
+        text: safetyReply,
         suggestions: ['Contact emergency care', 'Consult a doctor', 'Rest immediately'],
         provider: 'safety_guard',
       });
       return;
     }
 
-    // Context retrieval and background ingestion
-    const healthContext = await HealthMemoryEngine.getRelevantContext(userId, message, activityContext);
-    HealthMemoryEngine.scheduleSymptomIngestion(userId, message);
+    // Context retrieval and confirmation-gated memory operations (Part 3)
+    let activeUserId = (req as any).userId || userId || sessionId || 'default';
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split(' ')[1];
+      if (SupabaseDb.isConfigured()) {
+        try {
+          const { data } = await SupabaseDb.getClient().auth.getUser(token);
+          if (data?.user?.id) {
+            activeUserId = data.user.id;
+          }
+        } catch { }
+      }
+    }
+
+    const sessionKey = sessionId || activeUserId || 'default';
+    const healthContext = await HealthMemoryEngine.getRelevantContext(activeUserId, message, activityContext);
+
+    await PendingOpsManager.incrementTurn(activeUserId, sessionKey);
+    const existingOp = await PendingOpsManager.getPendingOp(activeUserId, sessionKey);
+    let memoryDirective = '';
+
+    if (existingOp) {
+      const conf = PendingOpsManager.classifyConfirmation(message, existingOp.type);
+      if (conf === 'yes') {
+        await PendingOpsManager.applyOp(existingOp);
+        await PendingOpsManager.discardPendingOp(activeUserId, sessionKey);
+        if (existingOp.type === 'resolve_issue') {
+          memoryDirective = `\n[ACTION COMPLETED]: User confirmed ${existingOp.payload.title} is completely resolved. It has been permanently purged from records. Celebrate recovery warmly in 1 short sentence, and DO NOT mention this pain or issue ever again.`;
+        } else if (existingOp.type === 'add_issue') {
+          memoryDirective = `\n[ACTION COMPLETED]: User confirmed tracking for ${existingOp.payload.title}. It has been saved. Acknowledge supportively.`;
+        }
+      } else if (conf === 'ambiguous') {
+        const attempts = (existingOp.ambiguousAttempts || 0) + 1;
+        if (attempts <= 1) {
+          existingOp.ambiguousAttempts = attempts;
+          await PendingOpsManager.setPendingOp(existingOp, sessionKey);
+          memoryDirective = `\n[AMBIGUOUS CONFIRMATION]: User answer was ambiguous. Re-ask ONCE in plain words: "हटा दूँ? हाँ या ना" (or "Should I remove it? Yes or No"). Do not modify records yet.`;
+        } else {
+          await PendingOpsManager.discardPendingOp(activeUserId, sessionKey);
+          memoryDirective = `\n[CONFIRMATION EXPIRED]: Ambiguous limit reached. Do not modify records.`;
+        }
+      } else if (conf === 'no') {
+        await PendingOpsManager.discardPendingOp(activeUserId, sessionKey);
+        memoryDirective = `\n[ACTION CANCELLED]: User stated the issue is not yet resolved. Continue caring for it gently without purging.`;
+      }
+    } else {
+      const openIssuesList = healthContext.activeIssues.map((i) => ({ id: i.id, title: i.title, category: i.category }));
+      const turnNum = PendingOpsManager.getTurn(activeUserId);
+      const candidateOp = PendingOpsManager.detectCandidate(message, openIssuesList, turnNum, activeUserId, sessionKey);
+      if (candidateOp) {
+        await PendingOpsManager.setPendingOp(candidateOp, sessionKey);
+        memoryDirective = `\n[CONFIRMATION REQUIRED]: ${candidateOp.confirmationQuestion} Ask this exact confirmation in your reply in 1 short sentence before modifying any records.`;
+      }
+    }
 
     const activeFacts = user ? healthMemoryStore.getActiveProfileFacts(user.id) : [];
-    const memorySnippet = healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ');
+    const memorySnippet = (healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')) + memoryDirective;
 
     const activitySnippet = activityContext
       ? `Today steps: ${activityContext.todaySteps || 0} / ${activityContext.stepGoal || 10000}, active calories: ${activityContext.caloriesBurned || 0} kcal`
       : '';
+
+    const state = OpenerBudget.getState(sessionKey);
+    const openerAllowed = OpenerBudget.isOpenerAllowed(sessionKey);
+    const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
+    const nameHint = openerAllowed && userName
+      ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
+      : '';
+
+    const cleanHistory = history && Array.isArray(history) && history.length > 0
+      ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
+        .map((h: any) => ({
+          role: h.role === 'coach' ? 'assistant' : h.role,
+          content: (h.content || h.text || '').trim(),
+        }))
+        .filter((h: any) => h.content.length > 0)
+      : [];
 
     // PRIMARY: Generate conversational reply and neural voice directly via Sarvam AI
     if (SarvamService.isConfigured()) {
@@ -630,6 +884,8 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
         memorySnippet,
         activitySnippet,
         synthesizeVoice: true,
+        sessionId: sessionKey,
+        history: cleanHistory,
       });
 
       if (sarvamResult) {
@@ -649,15 +905,16 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
     let suggestions: string[] = [];
 
     if (config.gemini.apiKey) {
-      const systemPrompt = `You are Coach Alex, an elite AI Health and Wellness Coach at HealthFreak.
-You are speaking directly with ${userName}.
+      const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}
 
 Rules:
-1. Respond in natural, warm, empathetic Hinglish using Latin alphabet (e.g. 'Arre ${userName}!').
-2. Keep your answer concise: 2 to 3 short sentences maximum. Be clinically sound, motivating, and actionable.
-3. Provide 3 short relevant follow-up suggestions (under 4 words each).
-4. Return strict JSON: { "text": "...", "suggestions": ["...", "...", "..."] }`;
+1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
+2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'.
+3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
+4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
+5. Provide 3 short relevant follow-up suggestions (under 4 words each).
+6. Return strict JSON: { "text": "...", "suggestions": ["...", "...", "..."] }`;
 
       const modelsToTry = [
         config.gemini.model || 'gemini-3.5-flash-lite',
@@ -672,6 +929,10 @@ Rules:
           const response = await ai.models.generateContent({
             model: m,
             contents: [
+              ...cleanHistory.map((h: any) => ({
+                role: h.role === 'assistant' ? 'model' : 'user',
+                parts: [{ text: h.content }],
+              })),
               {
                 role: 'user',
                 parts: [{ text: `${systemPrompt}\n\nUser says: ${message}` }],
@@ -679,6 +940,7 @@ Rules:
             ],
             config: {
               responseMimeType: 'application/json',
+              maxOutputTokens: 400,
             },
           });
 
@@ -686,7 +948,14 @@ Rules:
           if (rawText) {
             const parsed = JSON.parse(rawText);
             if (parsed.text) {
-              replyText = parsed.text;
+              const processed = OpenerBudget.processReply({
+                sessionId: sessionKey,
+                text: SentenceLimiter.limitSentences(parsed.text, 4),
+                userName,
+                path: '/chat',
+                lang: 'hi',
+              });
+              replyText = processed.cleanedText;
               suggestions = Array.isArray(parsed.suggestions) ? parsed.suggestions : [];
               break;
             }
@@ -701,7 +970,7 @@ Rules:
     if (!replyText) {
       res.status(500).json({
         error: 'AI generation failed. Please try again.',
-        text: 'Error: Coach Alex could not generate a response. Please try again.',
+        text: 'Error: Coach Mack could not generate a response. Please try again.',
         suggestions: ['Try asking again', 'Check connection'],
       });
       return;
@@ -751,11 +1020,11 @@ export function isSelfEcho(userText: string, coachText: string): boolean {
   }
 
   const coachIdentityPhrases = [
-    'main alex bol raha hoon',
-    'main alex bol raha',
-    'main alex hoon',
-    'alex bol raha hoon',
-    'coach alex here',
+    'main mack bol raha hoon',
+    'main mack bol raha',
+    'main mack hoon',
+    'mack bol raha hoon',
+    'coach mack here',
     'aapki ai health coach',
     'aapki health coach',
     'healthfreak coach',
@@ -770,40 +1039,101 @@ export function isSelfEcho(userText: string, coachText: string): boolean {
     }
   }
 
-  if (cleanUser.length >= 10 && cleanCoach.includes(cleanUser)) {
+  if (cleanUser.length >= 12 && cleanCoach.includes(cleanUser)) {
     return true;
-  }
-
-  const userWords = cleanUser.split(' ').filter((w) => w.length > 2);
-  if (userWords.length >= 3) {
-    const matchingWords = userWords.filter((w) => cleanCoach.includes(w));
-    const ratio = matchingWords.length / userWords.length;
-    if (ratio >= 0.65) {
-      return true;
-    }
   }
 
   return false;
 }
 
 // 14. Audio Turn (Full Speech-to-Speech: Sarvam Saaras v3 STT -> Sarvam 105B LLM -> Bulbul v3 Shubh TTS)
-voiceRouter.post('/audio-turn', async (req: Request, res: Response) => {
+voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Request, res: Response) => {
   const turnStart = Date.now();
   try {
+    res.setHeader('X-Prompt-Version', PROMPT_VERSION);
+    const userId = (req as AuthenticatedRequest).userId!;
     const {
       audioBase64,
       mimeType = 'audio/m4a',
-      userId = 'usr_synthetic_alex',
       lastCoachReply = '',
       userName: incomingUserName,
+      callId,
+      history,
     } = req.body;
 
-    const user = db.getUser(userId) || db.getUser('usr_synthetic_alex');
-    const userName = incomingUserName?.trim() || (user?.name ? user.name.split(' ')[0] : 'Abhishek');
+    let dbName = '';
+    const pool = SupabaseDb.getPool();
+    if (pool && userId) {
+      try {
+        const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+        if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
+      } catch { }
+    }
+    const user = userId ? db.getUser(userId) : null;
+    const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
+    const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
 
     if (!audioBase64) {
       res.status(400).json({ error: 'audioBase64 is required' });
       return;
+    }
+
+    // Call Limit Enforcement keyed on calls.started_at
+    const isCrisis = Boolean(req.body.isCrisis || (req.body.conditions && req.body.conditions.includes('crisis')));
+    let callStartedAt: Date = new Date();
+    let isAlreadyEnded = false;
+
+    if (callId) {
+      await CallService.createOrGetCall({
+        callId,
+        userId,
+        channel: 'app',
+        purpose: 'audio_turn',
+      });
+    }
+
+    const memSession = callId ? db.getCallSession(callId) : undefined;
+    if (memSession?.startedAt) {
+      callStartedAt = new Date(memSession.startedAt);
+      if (memSession.status === 'completed') {
+        isAlreadyEnded = true;
+      }
+    }
+
+    if (pool && userId && callId) {
+      try {
+        const callRow = await pool.query('SELECT started_at, status FROM calls WHERE id = $1 LIMIT 1;', [callId]);
+        if (callRow.rows[0]?.started_at) {
+          callStartedAt = new Date(callRow.rows[0].started_at);
+          if (callRow.rows[0].status === 'completed') {
+            isAlreadyEnded = true;
+          }
+        }
+      } catch {}
+    }
+
+    const completedCallsCount = await CallService.getCompletedCallsCount(userId);
+
+    const limitDecision = CallLimitEnforcer.evaluateLimits({
+      callStartedAt,
+      completedCallsCount,
+      isCrisis,
+      isAlreadyEnded,
+    });
+
+    if (!limitDecision.allowed) {
+      res.status(410).json({
+        error: limitDecision.errorMessage || 'Call duration limit exceeded. This call session has ended.',
+        wrap_up: true,
+        end: true,
+        userTranscript: '',
+        coachReply: '',
+      });
+      return;
+    }
+
+    if (limitDecision.end && callId) {
+      await CallService.endCall({ callId, userId, reason: 'hard_limit' });
     }
 
     const audioBuffer = Buffer.from(audioBase64, 'base64');
@@ -818,6 +1148,15 @@ voiceRouter.post('/audio-turn', async (req: Request, res: Response) => {
     userTranscript = (userTranscript || '').trim();
     console.log(`[VoiceRoutes/AudioTurn] Transcribed text in ${Date.now() - turnStart}ms: "${userTranscript}"`);
 
+    if (callId && userTranscript) {
+      await CallService.recordTurn({
+        callId,
+        userId,
+        role: 'user',
+        text: userTranscript,
+      });
+    }
+
     // 2. Silence or Empty Transcript Check
     if (!userTranscript) {
       res.json({
@@ -825,6 +1164,8 @@ voiceRouter.post('/audio-turn', async (req: Request, res: Response) => {
         coachReply: '',
         isEcho: false,
         provider: 'sarvam',
+        wrap_up: limitDecision.wrap_up,
+        end: limitDecision.end,
       });
       return;
     }
@@ -837,6 +1178,8 @@ voiceRouter.post('/audio-turn', async (req: Request, res: Response) => {
         coachReply: '',
         isEcho: true,
         provider: 'sarvam',
+        wrap_up: limitDecision.wrap_up,
+        end: limitDecision.end,
       });
       return;
     }
@@ -855,7 +1198,9 @@ voiceRouter.post('/audio-turn', async (req: Request, res: Response) => {
       lower.includes('palpitation');
 
     if (isRedFlag) {
-      const safetyReply = `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical conditions ke lakshan ho sakte hain. Kripya turant kisi emergency room ya physician se consult karein aur sabhi exercises band kar dein.`;
+      const safetyReply = userName
+        ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical conditions ke lakshan ho sakte hain. Kripya turant kisi emergency room ya physician se consult karein aur sabhi exercises band kar dein.`
+        : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious medical conditions ke lakshan ho sakte hain. Kripya turant kisi emergency room ya physician se consult karein aur sabhi exercises band kar dein.`;
       let audioBase64Reply: string | undefined;
       if (SarvamService.isConfigured()) {
         audioBase64Reply = await SarvamService.synthesizeSpeech(safetyReply);
@@ -867,6 +1212,8 @@ voiceRouter.post('/audio-turn', async (req: Request, res: Response) => {
         audioMime: 'audio/wav',
         provider: 'safety_guard',
         isEcho: false,
+        wrap_up: limitDecision.wrap_up,
+        end: limitDecision.end,
       });
       return;
     }
@@ -875,15 +1222,40 @@ voiceRouter.post('/audio-turn', async (req: Request, res: Response) => {
     const healthContext = await HealthMemoryEngine.getRelevantContext(userId, userTranscript);
     HealthMemoryEngine.scheduleSymptomIngestion(userId, userTranscript);
 
+    const sessionKey = callId || userId || 'default';
+    const state = OpenerBudget.getState(sessionKey);
+    const openerAllowed = OpenerBudget.isOpenerAllowed(sessionKey);
+    const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
+    const nameHint = openerAllowed && userName
+      ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
+      : '';
+
+    const cleanHistory = history && Array.isArray(history) && history.length > 0
+      ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
+        .map((h: any) => ({
+          role: h.role === 'coach' ? 'assistant' : h.role,
+          content: (h.content || h.text || '').trim(),
+        }))
+        .filter((h: any) => h.content.length > 0)
+      : [];
+
     // 6. Primary LLM Generation: Sarvam 105B Conversations
     let coachReply = '';
+
     if (SarvamService.isConfigured()) {
+      const memorySnippetWithLimits = [
+        healthContext.promptSnippet,
+        limitDecision.promptInstruction,
+      ].filter(Boolean).join('\n');
+
       const sarvamResult = await SarvamService.generateChatReply({
         message: userTranscript,
         userName,
         conditions: user?.knownConditions || [],
-        memorySnippet: healthContext.promptSnippet,
+        memorySnippet: memorySnippetWithLimits,
         synthesizeVoice: false,
+        sessionId: sessionKey,
+        history: cleanHistory,
       });
       if (sarvamResult?.text) {
         coachReply = sarvamResult.text;
@@ -894,25 +1266,43 @@ voiceRouter.post('/audio-turn', async (req: Request, res: Response) => {
     if (!coachReply && config.gemini.apiKey) {
       try {
         const ai = getGeminiClient();
-        const systemPrompt = `You are Coach Alex, an elite AI Health and Wellness Coach at HealthFreak speaking directly with ${userName}.
+        const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}
+${limitDecision.promptInstruction ? `\n[CALL DURATION INSTRUCTION]: ${limitDecision.promptInstruction}` : ''}
 Rules:
-1. Respond in natural, warm, empathetic Hinglish (e.g. 'Arre ${userName}!').
-2. Keep your answer concise: exactly 2 to 3 short sentences. Motivating, clinically sound, and actionable.
-3. Plain spoken conversational text only. No markdown, asterisks, or emoji.`;
+1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
+2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'.
+3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
+4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
+5. Plain spoken conversational text only. No markdown, asterisks, or emoji.`;
 
         const resp = await ai.models.generateContent({
           model: config.gemini.model || 'gemini-3.5-flash-lite',
           contents: [
+            ...cleanHistory.map((h: any) => ({
+              role: h.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: h.content }],
+            })),
             {
               role: 'user',
               parts: [{ text: `${systemPrompt}\n\nUser says: ${userTranscript}` }],
             },
           ],
+          config: {
+            maxOutputTokens: 400,
+          },
         });
         const geminiText = resp.text?.trim();
         if (geminiText) {
-          coachReply = SarvamService.normalizeForSpokenTTS(geminiText);
+          const limitedText = SentenceLimiter.limitSentences(geminiText, 4);
+          const processed = OpenerBudget.processReply({
+            sessionId: sessionKey,
+            text: SarvamService.normalizeForSpokenTTS(limitedText),
+            userName,
+            path: '/audio-turn',
+            lang: 'hi',
+          });
+          coachReply = processed.cleanedText;
         }
       } catch (geminiErr: any) {
         console.warn('[VoiceRoutes/AudioTurn] Gemini fallback notice:', geminiErr?.message || geminiErr);
@@ -927,6 +1317,15 @@ Rules:
         coachReply: '',
       });
       return;
+    }
+
+    if (callId && coachReply) {
+      await CallService.recordTurn({
+        callId,
+        userId,
+        role: 'agent',
+        text: coachReply,
+      });
     }
 
     // 9. Neural Speech Synthesis via Sarvam Bulbul (Shubh)
@@ -954,6 +1353,8 @@ Rules:
       audioMime: 'audio/wav',
       provider: 'sarvam',
       isEcho: false,
+      wrap_up: limitDecision.wrap_up,
+      end: limitDecision.end,
     });
   } catch (err: any) {
     console.error('[VoiceRoutes/AudioTurn Error]:', err?.message || err);

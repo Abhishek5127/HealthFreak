@@ -22,6 +22,9 @@ const scheduledCallQueue_js_1 = require("./queue/scheduledCallQueue.js");
 const aiCallRoutes_js_1 = require("./routes/aiCallRoutes.js");
 const aiCallScheduler_js_1 = require("./queue/aiCallScheduler.js");
 const voiceAgentProcess_js_1 = require("./services/voiceAgentProcess.js");
+const coachRoutes_js_1 = require("./routes/coachRoutes.js");
+const version_js_1 = require("./config/version.js");
+const supabaseClient_js_1 = require("./db/supabaseClient.js");
 process.on('uncaughtException', (err) => {
     console.error('[HealthFreak Server] Uncaught exception:', err.message);
 });
@@ -31,19 +34,28 @@ process.on('unhandledRejection', (reason) => {
 const app = (0, express_1.default)();
 exports.app = app;
 app.use((0, cors_1.default)());
-app.use(express_1.default.json({ limit: '25mb' }));
+app.use(express_1.default.json({
+    limit: '25mb',
+    verify: (req, _res, buf) => {
+        req.rawBody = buf;
+    },
+}));
 app.use(express_1.default.urlencoded({ extended: true, limit: '25mb' }));
 // Serve static assets (images, graphics, media)
 app.use('/assets', express_1.default.static(path_1.default.resolve(__dirname, '../../../assets')));
 // Health Check
-app.get('/health', (_req, res) => {
+app.get('/health', async (_req, res) => {
+    const migStatus = await supabaseClient_js_1.SupabaseDb.checkMigrations().catch(() => ({ migrations_ok: false, missing: ['check_failed'] }));
     res.json({
         status: 'healthy',
         service: 'healthfreak-voice-ai-coach',
         version: '1.0.0',
+        prompt_version: version_js_1.PROMPT_VERSION,
         provider: index_js_1.config.voiceProvider,
         syntheticMode: index_js_1.config.privacy.syntheticDataMode,
         voiceAgent: voiceAgentProcess_js_1.VoiceAgentProcess.getStatus(),
+        migrations_ok: migStatus.migrations_ok,
+        missing: migStatus.missing,
         timestamp: new Date().toISOString(),
     });
 });
@@ -230,6 +242,8 @@ app.use('/api/followups', followupRoutes_js_1.followupRouter);
 // Supabase Google OAuth & Authentication Routes
 app.use('/api/auth', authRoutes_js_1.authRouter);
 app.use('/api/activity', activityRoutes_js_1.activityRouter);
+// Server-to-Server Signed Coach Agent Routes (P2/P3/P4)
+app.use('/api/coach', coachRoutes_js_1.coachRouter);
 // OAuth Callback Bridge for Supabase Redirects
 app.get('/auth/callback', (req, res) => {
     res.send(`
@@ -329,6 +343,11 @@ async function startServer() {
         console.log(`[HealthFreak Voice Server] Selected Voice Provider: ${index_js_1.config.voiceProvider}`);
         console.log(`[HealthFreak Voice Server] Concurrency limit: ${index_js_1.config.callingLimits.maxConcurrentCalls}`);
         console.log(`[HealthFreak Voice Server] Synthetic Data Mode: ${index_js_1.config.privacy.syntheticDataMode}`);
+    });
+    supabaseClient_js_1.SupabaseDb.checkMigrations().then((status) => {
+        console.log(`[Migrations] Status: migrations_ok=${status.migrations_ok}, missing=[${status.missing.join(', ')}]`);
+    }).catch((err) => {
+        console.warn('[Migrations] Check error:', err?.message || err);
     });
     scheduledCallQueue_js_1.ScheduledCallQueue.initialize().catch((err) => {
         console.warn('[ScheduledCallQueue] Background Redis init note:', err?.message || err);

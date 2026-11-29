@@ -16,11 +16,16 @@ export const aiCallRouter = Router();
 aiCallRouter.post('/schedule', async (req: Request, res: Response): Promise<void> => {
   try {
     const {
-      userId = 'usr_synthetic_alex',
+      userId = (req as any).userId,
       scheduledTime, // ISO string or unix ms
       topic = 'General Wellness & Nutrition Check-in',
       language = 'English',
     } = req.body;
+
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
 
     if (!scheduledTime) {
       res.status(400).json({ error: 'scheduledTime is required' });
@@ -72,7 +77,11 @@ aiCallRouter.post('/schedule', async (req: Request, res: Response): Promise<void
  */
 aiCallRouter.get('/upcoming', (req: Request, res: Response): void => {
   try {
-    const userId = (req.query.userId as string) || 'usr_synthetic_alex';
+    const userId = (req.query.userId as string) || (req as any).userId;
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
     const list: any[] = [];
 
     for (const session of (db as any).callSessions.values()) {
@@ -96,7 +105,11 @@ aiCallRouter.get('/upcoming', (req: Request, res: Response): void => {
  */
 aiCallRouter.get('/active-incoming', (req: Request, res: Response): void => {
   try {
-    const userId = (req.query.userId as string) || 'usr_synthetic_alex';
+    const userId = (req.query.userId as string) || (req as any).userId;
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
     const ringingCall = AICallScheduler.getActiveRingingCall(userId);
 
     if (ringingCall) {
@@ -115,7 +128,11 @@ aiCallRouter.get('/active-incoming', (req: Request, res: Response): void => {
  */
 aiCallRouter.post('/token', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { userId = 'usr_synthetic_alex', callId, roomName } = req.body;
+    const { userId = (req as any).userId, callId, roomName } = req.body;
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
 
     const result = await LiveKitTokenService.createCallSessionAndToken({
       userId,
@@ -143,11 +160,28 @@ aiCallRouter.post('/token', async (req: Request, res: Response): Promise<void> =
 aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<void> => {
   try {
     const callId = req.params.id;
-    const session = db.getCallSession(callId);
+    let session = db.getCallSession(callId);
 
     if (!session) {
-      res.status(404).json({ error: 'Call session not found' });
-      return;
+      // Auto-create in-app direct call session for immediate connection
+      const userId = (req.body?.userId as string) || (req.query?.userId as string) || (req as any).userId;
+      if (!userId) {
+        res.status(400).json({ error: 'userId is required' });
+        return;
+      }
+      const roomName = `room_${userId}_${Date.now()}`;
+      session = {
+        id: callId,
+        roomName,
+        userId,
+        type: 'in_app',
+        status: 'connected',
+        provider: config.voiceProvider as 'gemini' | 'openai',
+        transcript: [],
+        attemptNumber: 0,
+        summary: 'Direct Coaching Call',
+      };
+      db.createCallSession(session);
     }
 
     AICallScheduler.clearRinging(callId);
@@ -183,11 +217,11 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
     const firstName = user.name ? user.name.split(' ')[0] : 'there';
     const lang = (session as any).language || 'English';
 
-    let greeting = `Hello ${firstName}! Coach Alex here. How is your energy and body feeling today?`;
+    let greeting = `Hello ${firstName}! Coach Mack here. How is your energy and body feeling today?`;
     if (lang === 'Hinglish') {
-      greeting = `Namaste ${firstName}! Coach Alex here. Aaj aap kaisa feel kar rahe hain?`;
+      greeting = `Namaste ${firstName}! Coach Mack here. Aaj aap kaisa feel kar rahe hain?`;
     } else if (lang === 'Hindi') {
-      greeting = `नमस्ते ${firstName}! कोच एलेक्स यहाँ है। आज आप कैसा महसूस कर रहे हैं?`;
+      greeting = `नमस्ते ${firstName}! मैं Coach Mack हूँ। आज आप कैसा महसूस कर रहे हैं?`;
     }
 
     db.appendTranscript(callId, 'coach', greeting);
@@ -236,7 +270,7 @@ async function generateCoachVoiceReply(params: {
   }
 
   // Return explicit error text if AI model is unreachable — no canned fallback strings
-  return 'Error: Coach Alex could not generate a response. Please check your network and try again.';
+  return 'Error: Coach Mack could not generate a response. Please check your network and try again.';
 }
 
 /**
@@ -360,7 +394,11 @@ aiCallRouter.post('/:id/end', (req: Request, res: Response): void => {
  */
 aiCallRouter.get('/history', (req: Request, res: Response): void => {
   try {
-    const userId = (req.query.userId as string) || 'usr_synthetic_alex';
+    const userId = (req.query.userId as string) || (req as any).userId;
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
     const list: any[] = [];
 
     for (const session of (db as any).callSessions.values()) {
@@ -383,7 +421,11 @@ aiCallRouter.get('/history', (req: Request, res: Response): void => {
  */
 aiCallRouter.post('/push-token', (req: Request, res: Response): void => {
   try {
-    const { userId = 'usr_synthetic_alex', token, platform } = req.body;
+    const { userId = (req as any).userId, token, platform } = req.body;
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
     if (!token) {
       res.status(400).json({ error: 'Push token is required' });
       return;
@@ -402,7 +444,11 @@ aiCallRouter.post('/push-token', (req: Request, res: Response): void => {
  */
 aiCallRouter.post('/trigger-test', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { userId = 'usr_synthetic_alex', delaySeconds = 0 } = req.body;
+    const { userId = (req as any).userId, delaySeconds = 0 } = req.body;
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
     const callId = `call_${userId}_${Date.now()}`;
     const roomName = `room_${userId}_${Date.now()}`;
 

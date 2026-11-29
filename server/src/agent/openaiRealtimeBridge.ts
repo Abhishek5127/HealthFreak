@@ -120,7 +120,9 @@ export class OpenAIRealtimeBridge {
                 content: [
                   {
                     type: 'input_text',
-                    text: `The user ${user.name.split(' ')[0]} just answered your scheduled incoming health call. Please greet them warmly by name right now and ask how their wellness or energy is feeling today!`,
+                    text: user?.name?.trim()
+                      ? `The user ${user.name.trim().split(' ')[0]} just answered your scheduled incoming health call. Please greet them warmly by name right now and ask how their wellness or energy is feeling today!`
+                      : 'The user just answered your scheduled incoming health call. Please greet them warmly right now and ask how their wellness or energy is feeling today!',
                   },
                 ],
               },
