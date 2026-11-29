@@ -1336,6 +1336,15 @@ export class VoiceClientService {
     userName = 'Abhishek',
     callId?: string
   ): Promise<void> {
+    if (callId && this.callId === callId && this.status !== 'idle' && this.status !== 'disconnected') {
+      console.log(`[VoiceClient] Session for call ${callId} is already active (${this.status}). Skipping duplicate startSession.`);
+      return;
+    }
+    if (!callId && this.status !== 'idle' && this.status !== 'disconnected') {
+      console.log(`[VoiceClient] Session is already active (${this.status}). Skipping duplicate startSession.`);
+      return;
+    }
+
     this.currentUserId = userId;
     this.currentUserName = userName;
     if (callId) {

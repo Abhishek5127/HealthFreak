@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { View, StyleSheet, BackHandler } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -72,21 +72,21 @@ const MainAppContent: React.FC = () => {
   const { user, session } = useAuth();
   const currentUserId = user?.id || session?.user?.id;
 
-  const resolvedIncomingCall =
-    activeIncomingCall && currentUserId
-      ? {
-          ...activeIncomingCall,
-          userId: activeIncomingCall.userId || currentUserId,
-        }
-      : null;
+  const resolvedIncomingCall = useMemo(() => {
+    if (!activeIncomingCall) return null;
+    return {
+      ...activeIncomingCall,
+      userId: activeIncomingCall.userId || currentUserId || '',
+    };
+  }, [activeIncomingCall?.id, activeIncomingCall?.userId, currentUserId]);
 
-  const resolvedLiveKitCall =
-    activeLiveKitCall?.call && currentUserId
-      ? {
-          ...activeLiveKitCall.call,
-          userId: activeLiveKitCall.call.userId || currentUserId,
-        }
-      : null;
+  const resolvedLiveKitCall = useMemo(() => {
+    if (!activeLiveKitCall?.call) return null;
+    return {
+      ...activeLiveKitCall.call,
+      userId: activeLiveKitCall.call.userId || currentUserId || '',
+    };
+  }, [activeLiveKitCall?.call?.id, activeLiveKitCall?.call?.userId, currentUserId]);
 
   // Global Android hardware back button handler
   useEffect(() => {

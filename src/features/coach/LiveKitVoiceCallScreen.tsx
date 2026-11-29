@@ -54,17 +54,24 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const waveScale1 = useSharedValue(1);
   const waveScale2 = useSharedValue(1);
   const isMountedRef = useRef<boolean>(true);
+  const userProfileRef = useRef(userProfile);
+  userProfileRef.current = userProfile;
+
+  const callId = call?.id;
+  const callUserId = call?.userId;
 
   // Initialize and drive session using voiceClient (calibrated audio pipeline)
   useEffect(() => {
+    if (!callId) return;
     isMountedRef.current = true;
     voiceClient.unlockAudio();
 
-    const userName = userProfile?.name?.trim() ? userProfile.name.trim().split(' ')[0] : '';
-    const effectiveUserId = call.userId || userProfile?.id || '';
+    const currentProfile = userProfileRef.current;
+    const userName = currentProfile?.name?.trim() ? currentProfile.name.trim().split(' ')[0] : '';
+    const effectiveUserId = callUserId || currentProfile?.id || '';
 
     // Allow dynamic time-aware Hinglish greeting when greeting prop is not explicitly passed
-    voiceClient.startSession(effectiveUserId, greeting || undefined, userName, call.id);
+    voiceClient.startSession(effectiveUserId, greeting || undefined, userName, callId);
 
     const unsubscribe = voiceClient.subscribe((state) => {
       if (isMountedRef.current) {
@@ -81,7 +88,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
         Speech.stop().catch(() => {});
       } catch {}
     };
-  }, [call, greeting]);
+  }, [callId, callUserId, greeting]);
 
   const formatDuration = (seconds: number) => {
     const m = Math.floor(seconds / 60);
