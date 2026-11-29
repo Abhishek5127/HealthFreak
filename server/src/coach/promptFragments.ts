@@ -5,6 +5,8 @@ import { GOAL_PROFILES, GoalType } from './goalProfiles.js';
 export const MAX_COACH_SENTENCES = 4;
 export const DEVANAGARI_MAX_OUTPUT_TOKENS = 220;
 
+export type CanonicalContextPack = ContextPackInput;
+
 export interface ContextPackInput {
   profile: {
     first_name?: string;

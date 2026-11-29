@@ -20,6 +20,7 @@ import { SupabaseDb } from '../db/supabaseClient.js';
 import { SentenceLimiter } from '../coach/promptFragments.js';
 import { CallLimitEnforcer } from '../coach/callLimitEnforcer.js';
 import { CallService } from '../services/callService.js';
+import { BulkSyncService } from '../services/bulkSyncService.js';
 
 let geminiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI {
@@ -59,7 +60,15 @@ voiceRouter.get('/audio/:id.wav', (req: Request, res: Response) => {
 voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Request, res: Response) => {
   try {
     const userId = (req as AuthenticatedRequest).userId!;
-    const { providerOverride, purpose, scheduledCallId } = req.body;
+    const { providerOverride, purpose, scheduledCallId, client_state } = req.body;
+
+    // Upsert client_state if provided so context pack has today's latest data
+    if (client_state) {
+      const localDate = client_state.local_date || new Date().toISOString().slice(0, 10);
+      await BulkSyncService.upsertClientState(userId, localDate, client_state).catch((err) => {
+        console.warn('[VoiceRoutes/Session] client_state upsert warning:', err?.message);
+      });
+    }
 
     if (scheduledCallId) {
       let callUserId: string | null = null;
@@ -748,10 +757,17 @@ Core Coaching Instructions:
 voiceRouter.post('/chat', async (req: Request, res: Response) => {
   try {
     res.setHeader('X-Prompt-Version', PROMPT_VERSION);
-    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history } = req.body;
+    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state } = req.body;
     if (!message || typeof message !== 'string') {
       res.status(400).json({ error: 'message is required' });
       return;
+    }
+
+    if (userId && client_state) {
+      const localDate = client_state.local_date || new Date().toISOString().slice(0, 10);
+      await BulkSyncService.upsertClientState(userId, localDate, client_state).catch((err) => {
+        console.warn('[VoiceRoutes/Chat] client_state upsert warning:', err?.message);
+      });
     }
 
     let dbName = '';

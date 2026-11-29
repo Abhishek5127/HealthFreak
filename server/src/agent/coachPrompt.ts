@@ -22,16 +22,17 @@ export function buildCoachSystemPrompt(user: User, memoryFacts: Record<string, a
     ? 'hi'
     : 'en';
 
+  const p = profile as any;
   const canonicalPack: CanonicalContextPack = {
     profile: {
       first_name: user?.name?.trim() ? user.name.trim().split(' ')[0] : undefined,
-      gender: profile?.gender as any,
-      age: profile?.age,
-      height_cm: profile?.heightCm,
-      weight_kg: profile?.weightKg,
+      gender: p?.gender as any,
+      age: p?.age,
+      height_cm: p?.heightCm,
+      weight_kg: p?.weightKg,
       primary_goal: user?.healthGoals?.[0] || 'General Fitness',
-      diet_type: profile?.dietType,
-      allergies: profile?.allergies || [],
+      diet_type: p?.dietType,
+      allergies: p?.allergies || [],
       conditions: user?.knownConditions || [],
       language: lang as any,
     },
@@ -40,10 +41,10 @@ export function buildCoachSystemPrompt(user: User, memoryFacts: Record<string, a
         steps: todayActivity?.steps || 0,
         step_goal: todayActivity?.stepGoal || 10000,
         calories_in: recentMeals.reduce((acc, m) => acc + (m.totalNutrients?.calories || 0), 0),
-        calorie_target: profile?.targetDailyCalories || 0,
+        calorie_target: p?.targetDailyCalories || 0,
         protein_g: recentMeals.reduce((acc, m) => acc + (m.totalNutrients?.protein || 0), 0),
-        protein_target: profile?.targetDailyProteinGrams || 0,
-        water_ml: todayActivity?.waterIntakeMl,
+        protein_target: p?.targetDailyProteinGrams || 0,
+        water_ml: todayActivity?.waterIntakeMl || 0,
       },
       seven_day_summary: {
         avg_steps: 7500,
@@ -52,12 +53,7 @@ export function buildCoachSystemPrompt(user: User, memoryFacts: Record<string, a
         avg_protein_g: thirtyDayData.overallNutrition.averageDailyProtein || 80,
         days_with_meals_logged: thirtyDayData.dataReliability.daysWithRecords,
       },
-      meals_today: recentMeals.map((m) => ({
-        meal_name: m.mealDescription,
-        calories: m.totalNutrients?.calories || 0,
-        protein_g: m.totalNutrients?.protein || 0,
-        verified: true,
-      })),
+      meals_today: recentMeals.map((m) => m.mealDescription || 'Meal'),
       today_mood: user.currentEnergyLevel,
     },
     open_issues: [],

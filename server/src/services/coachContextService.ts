@@ -1,6 +1,7 @@
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { FollowUpGenerator } from '../coach/memory/followupGenerator.js';
 import { HealthSnapshotService, DailySnapshotRecord } from './healthSnapshotService.js';
+import { AchievementsEngine } from '../coach/achievements.js';
 import { config } from '../config/index.js';
 import { SYNTHETIC_USER_ALEX_ID } from '../fixtures/syntheticUsers.js';
 
@@ -11,6 +12,15 @@ export interface CoachContextPack {
     goal: string;
     tz: string;
     preferred_call_time: string;
+    gender?: string | null;
+    age?: number | null;
+    height_cm?: number | null;
+    weight_kg?: number | null;
+    target_weight_kg?: number | null;
+    diet_type?: string | null;
+    activity_level?: string | null;
+    step_goal?: number;
+    water_goal_ml?: number;
   };
   metrics: {
     today: {
@@ -20,6 +30,10 @@ export interface CoachContextPack {
       calorie_target: number;
       protein_g: number;
       water_ml: number;
+      workouts_done?: number;
+      active_minutes?: number;
+      mood?: string | null;
+      weight_kg?: number | null;
     };
     yesterday: {
       steps: number;
@@ -34,6 +48,10 @@ export interface CoachContextPack {
       avg_protein_g: number;
       adherence_rate_pct: number;
     };
+  };
+  achievements?: {
+    wins: string[];
+    gaps: string[];
   };
   active_plan: {
     title: string;
@@ -72,7 +90,7 @@ export class CoachContextService {
       userId === SYNTHETIC_USER_ALEX_ID;
 
     // 1. Profile Essentials
-    let profileData = {
+    let profileData: CoachContextPack['profile'] = {
       first_name: isSyntheticAlex ? 'Alex' : 'Friend',
       language: 'hinglish' as 'en' | 'hi' | 'hinglish',
       goal: isSyntheticAlex
@@ -80,12 +98,23 @@ export class CoachContextService {
         : 'General fitness and strength',
       tz: 'Asia/Kolkata',
       preferred_call_time: '10:00',
+      gender: null,
+      age: null,
+      height_cm: null,
+      weight_kg: null,
+      target_weight_kg: null,
+      diet_type: null,
+      activity_level: null,
+      step_goal: 10000,
+      water_goal_ml: 2500,
     };
 
     if (pool) {
       try {
         const profRes = await pool.query(
-          `SELECT name, preferred_language, timezone, preferred_call_time, goal
+          `SELECT name, preferred_language, timezone, preferred_call_time, goal,
+                  height_cm, weight_kg, target_weight_kg, biological_sex, age,
+                  diet_type, activity_level, step_goal, water_goal_ml
            FROM profiles WHERE id = $1 LIMIT 1;`,
           [userId]
         );
@@ -97,6 +126,15 @@ export class CoachContextService {
             goal: row.goal || (isSyntheticAlex ? 'Weight management and consistent daily energy' : 'General fitness and strength'),
             tz: row.timezone || 'Asia/Kolkata',
             preferred_call_time: row.preferred_call_time || '10:00',
+            gender: row.biological_sex || null,
+            age: row.age ? parseInt(row.age, 10) : null,
+            height_cm: row.height_cm ? parseFloat(row.height_cm) : null,
+            weight_kg: row.weight_kg ? parseFloat(row.weight_kg) : null,
+            target_weight_kg: row.target_weight_kg ? parseFloat(row.target_weight_kg) : null,
+            diet_type: row.diet_type || null,
+            activity_level: row.activity_level || null,
+            step_goal: row.step_goal ? parseInt(row.step_goal, 10) : 10000,
+            water_goal_ml: row.water_goal_ml ? parseInt(row.water_goal_ml, 10) : 2500,
           };
         }
       } catch (err: any) {
@@ -161,6 +199,10 @@ export class CoachContextService {
         calorie_target: Math.round(today.calorie_target),
         protein_g: Math.round(today.protein_g),
         water_ml: today.water_ml,
+        workouts_done: (today as any).workouts_done || 0,
+        active_minutes: (today as any).active_minutes || 0,
+        mood: (today as any).mood || null,
+        weight_kg: (today as any).weight_kg || null,
       },
       yesterday,
       seven_day_summary: {
@@ -171,6 +213,16 @@ export class CoachContextService {
         adherence_rate_pct: count > 0 ? Math.min(100, Math.round((hitCount / count) * 100)) : 0,
       },
     };
+
+    // Evaluate deterministic achievements & gaps
+    const achievements = AchievementsEngine.evaluate({
+      snapshots,
+      stepGoal: profileData.step_goal,
+      waterGoalMl: profileData.water_goal_ml,
+      primaryGoal: profileData.goal,
+      currentWeightKg: profileData.weight_kg,
+      targetWeightKg: profileData.target_weight_kg,
+    });
 
     // 3. Active Plan (No hardcoded fallback for real users)
     let activePlan: CoachContextPack['active_plan'] = null;
@@ -338,6 +390,7 @@ export class CoachContextService {
     return {
       profile: profileData,
       metrics,
+      achievements,
       active_plan: activePlan,
       open_issues: openIssues,
       last_call: lastCall,
@@ -353,12 +406,12 @@ export class CoachContextService {
     const lines: string[] = [];
     lines.push('[USER CONTEXT PACK]');
     lines.push(
-      `User: (name omitted) | Language: ${pack.profile.language} | Timezone: ${pack.profile.tz} | Goal: ${pack.profile.goal} | Preferred Call: ${pack.profile.preferred_call_time}`
+      `User Profile: Language: ${pack.profile.language} | Timezone: ${pack.profile.tz} | Goal: ${pack.profile.goal} | Gender: ${pack.profile.gender || 'unknown'} | Age: ${pack.profile.age || 'unknown'} | Height: ${pack.profile.height_cm ? `${pack.profile.height_cm}cm` : 'unknown'} | Weight: ${pack.profile.weight_kg ? `${pack.profile.weight_kg}kg` : 'unknown'} | Diet: ${pack.profile.diet_type || 'unknown'}`
     );
 
     lines.push('Daily Health & Activity:');
     lines.push(
-      `- Today: ${pack.metrics.today.steps.toLocaleString()} / ${pack.metrics.today.step_goal.toLocaleString()} steps | ${pack.metrics.today.calories_in} kcal (target ${pack.metrics.today.calorie_target}) | ${pack.metrics.today.protein_g}g protein | ${pack.metrics.today.water_ml} ml water.`
+      `- Today: ${pack.metrics.today.steps.toLocaleString()} / ${pack.metrics.today.step_goal.toLocaleString()} steps | ${pack.metrics.today.calories_in} kcal (target ${pack.metrics.today.calorie_target}) | ${pack.metrics.today.protein_g}g protein | ${pack.metrics.today.water_ml} ml water | Workouts: ${pack.metrics.today.workouts_done || 0} | Mood: ${pack.metrics.today.mood || 'none'}.`
     );
     if (pack.metrics.yesterday) {
       lines.push(
@@ -369,6 +422,13 @@ export class CoachContextService {
       lines.push(
         `- 7-Day Trend: Avg ${pack.metrics.seven_day_summary.avg_steps.toLocaleString()} steps/day (${pack.metrics.seven_day_summary.steps_goal_hit_count}/7 hit goal) | Nutrition adherence ${pack.metrics.seven_day_summary.adherence_rate_pct}%.`
       );
+    }
+
+    if (pack.achievements?.wins && pack.achievements.wins.length > 0) {
+      lines.push(`Recent Achievements / Wins: ${pack.achievements.wins.join('; ')}`);
+    }
+    if (pack.achievements?.gaps && pack.achievements.gaps.length > 0) {
+      lines.push(`Focus Gap: ${pack.achievements.gaps.join('; ')}`);
     }
 
     if (pack.active_plan) {

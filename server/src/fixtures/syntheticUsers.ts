@@ -1,5 +1,6 @@
-import { User, HealthPlan, MemoryFact } from '../types/index.js';
-import type { HealthMemoryStore, HealthMeasurementEntity, MealItemEntity } from '../db/healthMemoryStore.js';
+import { User, HealthPlan, MemoryFact } from '../db/index.js';
+import type { HealthMemoryStore } from '../db/healthMemoryStore.js';
+import type { HealthMeasurementEntity, MealItemEntity } from '../types/healthMemory.js';
 
 export const SYNTHETIC_USER_ALEX_ID = 'usr_synthetic_alex';
 export const SYNTHETIC_USER_PRIYA_ID = 'usr_synthetic_priya';

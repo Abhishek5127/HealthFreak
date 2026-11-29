@@ -134,46 +134,71 @@ export class CallService {
    */
   public static async endCall(params: EndCallParams): Promise<{ success: boolean; status: string }> {
     const { callId, reason = 'client_ended' } = params;
-
-    // Update in-memory session
     const memSession = db.getCallSession(callId);
-    if (memSession) {
-      db.updateCallSession(callId, {
-        status: 'completed',
-        endedAt: new Date().toISOString(),
-      });
-    }
-
     const userId = params.userId || memSession?.userId;
     const isSynthetic = !SupabaseDb.isTestPool() && (Boolean(userId && userId.startsWith('usr_syn')) || config.privacy.syntheticDataMode);
     const pool = isSynthetic ? null : SupabaseDb.getPool();
 
-    if (pool && userId) {
+    let hasUserTurns = false;
+
+    // Check in-memory transcript turns
+    if (memSession?.transcript) {
+      hasUserTurns = memSession.transcript.some(
+        (t: any) => t.speaker === 'user' || t.role === 'user'
+      );
+    }
+
+    // Check DB transcript turns
+    if (pool && !hasUserTurns) {
       try {
-        // 1. Mark calls row status as completed with ended_at
-        await pool.query(
-          `UPDATE calls 
-           SET status = 'completed', ended_at = NOW(), updated_at = NOW() 
-           WHERE id = $1;`,
+        const turnRes = await pool.query(
+          `SELECT COUNT(*)::int AS count FROM call_transcript_turns WHERE call_id = $1 AND role = 'user'`,
           [callId]
         );
+        if ((turnRes.rows[0]?.count || 0) > 0) {
+          hasUserTurns = true;
+        }
+      } catch {}
+    }
 
-        // 2. Enqueue call extraction job if not already present
+    const finalStatus = hasUserTurns ? 'completed' : 'abandoned';
+
+    // Update in-memory session
+    if (memSession) {
+      db.updateCallSession(callId, {
+        status: finalStatus as any,
+        endedAt: new Date().toISOString(),
+      });
+    }
+
+    if (pool && userId) {
+      try {
+        // 1. Mark calls row status with ended_at
         await pool.query(
-          `INSERT INTO call_extraction_jobs (call_id, user_id, status, created_at)
-           VALUES ($1, $2, 'pending', NOW())
-           ON CONFLICT (call_id) DO NOTHING;`,
-          [callId, userId]
+          `UPDATE calls 
+           SET status = $1, ended_at = NOW(), updated_at = NOW() 
+           WHERE id = $2;`,
+          [finalStatus, callId]
         );
 
-        console.log(`[CallService] Call ${callId} ended (${reason}), status=completed, extraction job queued.`);
+        // 2. Enqueue call extraction job ONLY if call actually completed with user turns
+        if (finalStatus === 'completed') {
+          await pool.query(
+            `INSERT INTO call_extraction_jobs (call_id, user_id, status, created_at)
+             VALUES ($1, $2, 'pending', NOW())
+             ON CONFLICT (call_id) DO NOTHING;`,
+            [callId, userId]
+          );
+        }
+
+        console.log(`[CallService] Call ${callId} ended (${reason}), status=${finalStatus}`);
       } catch (err: any) {
         missingRecordingTablesCounter++;
         console.error(`[CRITICAL CallService] Error finalizing call ${callId} (missing tables? count=${missingRecordingTablesCounter}):`, err.message);
       }
     }
 
-    return { success: true, status: 'completed' };
+    return { success: true, status: finalStatus };
   }
 
   /**
