@@ -1,14 +1,53 @@
 import { Router, Request, Response } from 'express';
 import { HealthSnapshotService, DailySyncPayloadSchema } from '../services/healthSnapshotService.js';
 import { CoachContextService } from '../services/coachContextService.js';
+import { BulkSyncService } from '../services/bulkSyncService.js';
+import { SupabaseDb } from '../db/supabaseClient.js';
 import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
 import { verifyCoachSignature, AuthenticatedCoachRequest } from '../middleware/coachAuthMiddleware.js';
 
 export const healthRouter = Router();
 
 /**
+ * POST /api/health/sync
+ * Bulk sync outbox endpoint: accepts up to 100 events and optional client_state.
+ * Validates local_date against user timezone and 35-day retention window.
+ * Applies GREATEST semantics for steps and cumulative metrics.
+ */
+healthRouter.post('/sync', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const result = await BulkSyncService.processBulkSync(userId, req.body || {});
+
+    if (result.stale_events > 0 && result.processed_events === 0) {
+      res.status(409).json({
+        success: false,
+        error: 'stale_date',
+        message: 'Event is older than daily retention window (35 days)',
+        result,
+      });
+      return;
+    }
+
+    if (result.rejected_future_events > 0 && result.processed_events === 0) {
+      res.status(400).json({
+        success: false,
+        error: 'future_date',
+        message: 'Event date is in the future relative to user timezone',
+        result,
+      });
+      return;
+    }
+
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || 'Error processing bulk sync' });
+  }
+});
+
+/**
  * POST /api/health/daily-sync
- * Authenticated & idempotent daily snapshot sync from mobile/web app.
+ * Authenticated & idempotent daily snapshot sync from mobile/web app (legacy wrapper).
  */
 healthRouter.post('/daily-sync', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
   try {
@@ -20,10 +59,81 @@ healthRouter.post('/daily-sync', authenticateSupabaseToken as any, async (req: R
       return;
     }
 
+    // Delegate to BulkSyncService for canonical GREATEST upsert and snapshot storage
+    const bulkResult = await BulkSyncService.processBulkSync(userId, {
+      events: [
+        {
+          event_type: 'daily_snapshot',
+          local_date: parsed.data.local_date,
+          payload: parsed.data,
+        },
+      ],
+      client_state: {
+        local_date: parsed.data.local_date,
+        steps: parsed.data.steps,
+        water_ml: parsed.data.water_ml,
+      },
+    });
+
+    if (bulkResult.stale_events > 0) {
+      res.status(409).json({ error: 'stale_date', message: 'Snapshot date is older than retention window' });
+      return;
+    }
+
     const snapshot = await HealthSnapshotService.syncDailySnapshot(userId, parsed.data);
-    res.json({ success: true, snapshot });
+    res.json({ success: true, snapshot, bulkResult });
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Error syncing snapshot' });
+  }
+});
+
+/**
+ * GET /api/health/sync-status
+ * Authenticated observability endpoint returning last synced timestamps and retention config.
+ */
+healthRouter.get('/sync-status', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const pool = SupabaseDb.getPool();
+
+    let lastSyncedAt: string | null = null;
+    let latestSnapshotDate: string | null = null;
+    let totalSnapshotsCount = 0;
+
+    if (pool) {
+      const snapRes = await pool.query(
+        `SELECT local_date, synced_at, updated_at
+         FROM daily_health_snapshots
+         WHERE user_id = $1
+         ORDER BY local_date DESC LIMIT 1;`,
+        [userId]
+      );
+      if (snapRes.rows[0]) {
+        lastSyncedAt = snapRes.rows[0].synced_at || snapRes.rows[0].updated_at || null;
+        latestSnapshotDate = snapRes.rows[0].local_date;
+      }
+
+      const countRes = await pool.query(
+        `SELECT COUNT(*)::int AS count FROM daily_health_snapshots WHERE user_id = $1;`,
+        [userId]
+      );
+      totalSnapshotsCount = countRes.rows[0]?.count || 0;
+    }
+
+    res.json({
+      success: true,
+      user_id: userId,
+      last_synced_at: lastSyncedAt,
+      latest_snapshot_date: latestSnapshotDate,
+      total_snapshots_count: totalSnapshotsCount,
+      retention: {
+        retention_days: BulkSyncService.getRetentionDays(),
+        delete_enabled: process.env.RETENTION_DELETE_ENABLED === 'true',
+        rollup_job_enabled: process.env.ROLLUP_JOB_ENABLED === 'true',
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || 'Error fetching sync status' });
   }
 });
 

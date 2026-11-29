@@ -40,10 +40,10 @@ export class HealthSnapshotService {
 
     if (pool) {
       try {
-        // Ensure user profile exists to avoid FK error
+        // Ensure user profile exists to avoid FK error (never invent height or body data)
         await pool.query(
           `INSERT INTO profiles (id, name, height_cm, created_at, updated_at)
-           VALUES ($1, $2, 175.0, NOW(), NOW())
+           VALUES ($1, $2, NULL, NOW(), NOW())
            ON CONFLICT (id) DO NOTHING;`,
           [userId, userId.replace('usr_', '')]
         );
