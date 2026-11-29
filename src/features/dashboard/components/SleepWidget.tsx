@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -12,17 +12,40 @@ import {
   ChevronRight,
   CheckCircle2,
   X,
-  Activity,
   Bed,
   Plus,
-  Clock,
   Sun,
 } from 'lucide-react-native';
+import Svg, { Path, Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { Colors } from '../../../theme/colors';
 import { Typography } from '../../../theme/typography';
 import { Spacing } from '../../../theme/spacing';
 import { SleepSession, AutoSleepPrompt } from '../../../services/sleepService';
 import { requestPinWidget } from 'react-native-android-widget';
+
+const ARC_WIDTH = 280;
+const ARC_HEIGHT = 178;
+const ARC_CX = 140;
+const ARC_CY = 132;
+const ARC_RADIUS = 102;
+const INNER_DASH_RADIUS = 85;
+const ARC_START_DEG = 160;
+const ARC_SWEEP_DEG = 220;
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = (angleDeg * Math.PI) / 180;
+  return {
+    x: cx + r * Math.cos(rad),
+    y: cy + r * Math.sin(rad),
+  };
+}
+
+function describeArc(cx: number, cy: number, r: number, startDeg: number, endDeg: number) {
+  const start = polarToCartesian(cx, cy, r, startDeg);
+  const end = polarToCartesian(cx, cy, r, endDeg);
+  const largeArcFlag = endDeg - startDeg <= 180 ? '0' : '1';
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArcFlag} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
 
 interface SleepWidgetProps {
   session: SleepSession;
@@ -45,6 +68,13 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
 }) => {
   const isSleeping = session.isSleeping;
   const hasLogged = session.durationMinutes > 0 && !isSleeping;
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!isSleeping) return;
+    const interval = setInterval(() => setNowMs(Date.now()), 60000);
+    return () => clearInterval(interval);
+  }, [isSleeping]);
 
   // Format last night's duration (real recorded time, 0h 0m if unlogged)
   const hours = Math.floor(session.durationMinutes / 60);
@@ -86,12 +116,39 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
     ? bedtimeStr
     : (isSleeping ? activeBedtimeStr : '10:08 PM');
 
-  const scheduleText = hasLogged && session.bedtimeIso && session.wakeTimeIso
-    ? `${bedtimeStr} → ${wakeTimeStr}`
-    : (isSleeping && session.bedtimeIso ? `${activeBedtimeStr} → ${wakeGoalDisplay}` : `${bedtimeDisplay} → ${wakeGoalDisplay}`);
-
   const effectiveRecovery = hasLogged ? session.recoveryScore : 0;
   const effectiveQuality = hasLogged ? session.qualityLabel : 'Incomplete Rest';
+
+  // Gauge progress (0..100)
+  const sleepingElapsedMinutes = isSleeping && session.bedtimeIso
+    ? Math.max(0, Math.round((nowMs - new Date(session.bedtimeIso).getTime()) / (1000 * 60)))
+    : 0;
+  const gaugeScore = isSleeping
+    ? Math.min(100, Math.round((sleepingElapsedMinutes / 480) * 100))
+    : hasLogged
+      ? (effectiveRecovery > 0 ? effectiveRecovery : Math.min(100, Math.round((session.durationMinutes / 480) * 100)))
+      : 0;
+  const clampedProgress = Math.max(0, Math.min(1, gaugeScore / 100));
+  const progressEndDeg = ARC_START_DEG + ARC_SWEEP_DEG * clampedProgress;
+
+  const trackArcPath = describeArc(ARC_CX, ARC_CY, ARC_RADIUS, ARC_START_DEG, ARC_START_DEG + ARC_SWEEP_DEG);
+  const innerDashedPath = describeArc(ARC_CX, ARC_CY, INNER_DASH_RADIUS, ARC_START_DEG, ARC_START_DEG + ARC_SWEEP_DEG);
+  const progressArcPath = clampedProgress > 0.005
+    ? describeArc(ARC_CX, ARC_CY, ARC_RADIUS, ARC_START_DEG, progressEndDeg)
+    : null;
+  const thumbPos = polarToCartesian(ARC_CX, ARC_CY, ARC_RADIUS, progressEndDeg);
+
+  const scorePillText = isSleeping
+    ? 'Sleeping · Tracking live'
+    : hasLogged
+      ? `Score ${effectiveRecovery} · ${effectiveQuality}`
+      : 'Score 0 · Ready to track';
+
+  const scheduleSummaryText = hasLogged && session.bedtimeIso && session.wakeTimeIso
+    ? `${bedtimeStr} – ${wakeTimeStr} · ${durationText} in bed`
+    : isSleeping && session.bedtimeIso
+      ? `${activeBedtimeStr} – ${wakeGoalDisplay} · 8h 00m target`
+      : `${bedtimeDisplay} – ${wakeGoalDisplay} · 8h 00m target`;
 
   const handlePinWidget = async () => {
     if (Platform.OS !== 'android') return;
@@ -189,52 +246,143 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
 
       {/* 3. Main Sleep Widget Card - Theme #1E2320 */}
       <View style={styles.sleepCard}>
-        {/* Top row: Last night badge and Right-side stacked pills */}
+        {/* Subtle night-hills & stars background */}
+        <View style={styles.cardBgLayer} pointerEvents="none">
+          <Svg width="100%" height="220" viewBox="0 0 360 220" preserveAspectRatio="none">
+            <Defs>
+              <SvgLinearGradient id="nightSkyGrad" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor="#26322A" stopOpacity="0.65" />
+                <Stop offset="1" stopColor="#1E2320" stopOpacity="0" />
+              </SvgLinearGradient>
+            </Defs>
+            <Path d="M 0 0 L 360 0 L 360 220 L 0 220 Z" fill="url(#nightSkyGrad)" />
+            <Circle cx="52" cy="34" r="1.1" fill="#C9D9CA" fillOpacity="0.22" />
+            <Circle cx="118" cy="22" r="0.9" fill="#C9D9CA" fillOpacity="0.18" />
+            <Circle cx="248" cy="28" r="1.2" fill="#C9D9CA" fillOpacity="0.24" />
+            <Circle cx="308" cy="46" r="1" fill="#C9D9CA" fillOpacity="0.18" />
+            <Circle cx="182" cy="18" r="0.8" fill="#C9D9CA" fillOpacity="0.16" />
+            <Path
+              d="M 0 135 Q 90 95 190 128 T 360 112 L 360 220 L 0 220 Z"
+              fill="#222C25"
+              fillOpacity="0.55"
+            />
+            <Path
+              d="M 0 160 Q 120 125 235 152 T 360 142 L 360 220 L 0 220 Z"
+              fill="#19201B"
+              fillOpacity="0.7"
+            />
+          </Svg>
+        </View>
+
+        {/* Top row: Status pill */}
         <View style={styles.cardTopRow}>
           <View style={[styles.lastNightPill, isSleeping && styles.sleepingPill]}>
             {isSleeping ? (
-              <Moon size={14} color="#F59E0B" style={{ marginRight: 6 }} />
+              <Moon size={13} color="#F59E0B" style={{ marginRight: 6 }} />
             ) : (
-              <Bed size={15} color="#22C55E" style={{ marginRight: 6 }} />
+              <Bed size={14} color="#7AE69E" style={{ marginRight: 6 }} />
             )}
             <Text style={[styles.lastNightPillText, isSleeping && styles.sleepingPillText]}>
               {isSleeping ? 'SLEEPING' : 'LAST NIGHT'}
             </Text>
           </View>
-
-          <View style={styles.rightPillsCol}>
-            <View style={styles.recoveryPill}>
-              <Activity
-                size={13}
-                color={effectiveRecovery > 0 ? '#4ADE80' : '#8FA395'}
-                style={{ marginRight: 5 }}
-              />
-              <Text style={[styles.recoveryPillText, effectiveRecovery > 0 && { color: '#4ADE80' }]}>
-                {isSleeping ? 'Tracking' : `${effectiveRecovery}% Recovery`}
-              </Text>
-            </View>
-
-            <View style={styles.qualityPill}>
-              <Text style={styles.qualityPillText}>
-                {isSleeping ? 'Resting...' : effectiveQuality}
-              </Text>
-            </View>
-          </View>
         </View>
 
-        {/* Center Hero: Duration & Schedule */}
-        <View style={styles.heroCenter}>
-          <View style={styles.heroDurationRow}>
-            <Text style={styles.heroDurationBig}>
-              {isSleeping ? 'Resting' : durationText}
-            </Text>
-            <Text style={styles.heroDurationTarget}>/ 8h 00m</Text>
+        {/* Center Hero: Semicircular Arc Gauge */}
+        <View style={styles.gaugeSection}>
+          <View style={styles.gaugeContainer}>
+            <Svg width={ARC_WIDTH} height={ARC_HEIGHT} viewBox={`0 0 ${ARC_WIDTH} ${ARC_HEIGHT}`}>
+              <Defs>
+                <SvgLinearGradient id="sleepArcGrad" x1="0" y1="0" x2="1" y2="0">
+                  <Stop offset="0" stopColor={isSleeping ? '#D97706' : '#4B7761'} />
+                  <Stop offset="1" stopColor={isSleeping ? '#FBBF24' : '#7AE69E'} />
+                </SvgLinearGradient>
+              </Defs>
+
+              {/* Background Track */}
+              <Path
+                d={trackArcPath}
+                stroke="#2A352E"
+                strokeWidth={13}
+                strokeLinecap="round"
+                fill="none"
+              />
+
+              {/* Inner Concentric Dashed Arc */}
+              <Path
+                d={innerDashedPath}
+                stroke="rgba(201, 217, 202, 0.16)"
+                strokeWidth={1.1}
+                strokeDasharray="3 5"
+                fill="none"
+              />
+
+              {/* Progress Arc */}
+              {progressArcPath && (
+                <Path
+                  d={progressArcPath}
+                  stroke="url(#sleepArcGrad)"
+                  strokeWidth={13}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              )}
+
+              {/* Glowing Thumb Knob */}
+              <Circle
+                cx={thumbPos.x}
+                cy={thumbPos.y}
+                r={12}
+                fill={isSleeping ? 'rgba(251, 191, 36, 0.28)' : 'rgba(122, 230, 158, 0.28)'}
+              />
+              <Circle
+                cx={thumbPos.x}
+                cy={thumbPos.y}
+                r={7.5}
+                fill={isSleeping ? '#FBBF24' : '#7AE69E'}
+              />
+              <Circle cx={thumbPos.x} cy={thumbPos.y} r={4.2} fill="#FFFFFF" />
+            </Svg>
+
+            {/* Centered Icon, Label, and Duration */}
+            <View style={styles.gaugeCenterContent} pointerEvents="none">
+              <View style={styles.gaugeMoonCircle}>
+                <Moon size={16} color={isSleeping ? '#FBBF24' : '#7AE69E'} />
+              </View>
+              <Text style={styles.gaugeSubLabel}>
+                {isSleeping ? 'SLEEPING NOW' : 'TOTAL SLEEP'}
+              </Text>
+              {isSleeping ? (
+                <Text style={styles.gaugeRestingText}>Resting</Text>
+              ) : (
+                <View style={styles.gaugeDurationRow}>
+                  <Text style={styles.gaugeDurationNum}>{hours}</Text>
+                  <Text style={styles.gaugeDurationUnit}>h </Text>
+                  <Text style={styles.gaugeDurationNum}>{minutes}</Text>
+                  <Text style={styles.gaugeDurationUnit}>m</Text>
+                </View>
+              )}
+            </View>
+
+            {/* 0 and 100 Scale Markers */}
+            <Text style={[styles.arcScaleLabel, styles.arcScaleLeft]}>0</Text>
+            <Text style={[styles.arcScaleLabel, styles.arcScaleRight]}>100</Text>
           </View>
 
-          <View style={styles.schedulePill}>
-            <Clock size={13} color="#8FA395" style={{ marginRight: 6 }} />
-            <Text style={styles.schedulePillText}>{scheduleText}</Text>
+          {/* Score Pill & Schedule Summary */}
+          <View style={[styles.scoreBadgePill, isSleeping && styles.scoreBadgePillSleeping]}>
+            <Text
+              style={[
+                styles.scoreBadgeText,
+                isSleeping && { color: '#FBBF24' },
+                !hasLogged && !isSleeping && { color: '#9EB0A3' },
+              ]}
+            >
+              {scorePillText}
+            </Text>
           </View>
+
+          <Text style={styles.scheduleSummaryText}>{scheduleSummaryText}</Text>
         </View>
 
         {/* Two Stat Cards: Bedtime & Wake Goal (8H Goal) */}
@@ -446,112 +594,148 @@ const styles = StyleSheet.create({
     borderWidth: 1.2,
     borderColor: '#2F3C33',
     padding: 20,
+    overflow: 'hidden',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 12,
     elevation: 3,
   },
+  cardBgLayer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 220,
+  },
   cardTopRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
   },
   lastNightPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#14271D',
+    backgroundColor: 'rgba(20, 39, 29, 0.85)',
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#224D35',
   },
   lastNightPillText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
-    color: '#22C55E',
+    color: '#7AE69E',
     letterSpacing: 0.6,
   },
   sleepingPill: {
-    backgroundColor: '#261F12',
+    backgroundColor: 'rgba(38, 31, 18, 0.9)',
     borderColor: '#4A3B1D',
   },
   sleepingPillText: {
     color: '#F59E0B',
   },
-  rightPillsCol: {
-    alignItems: 'flex-end',
-    gap: 6,
-  },
-  recoveryPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#26302A',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#34423A',
-  },
-  recoveryPillText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#9EB0A3',
-  },
-  qualityPill: {
-    backgroundColor: '#26302A',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#34423A',
-  },
-  qualityPillText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#9EB0A3',
-  },
 
-  // Center Hero Duration & Schedule
-  heroCenter: {
+  // Semicircular Arc Gauge Section
+  gaugeSection: {
     alignItems: 'center',
-    marginTop: 18,
-    marginBottom: 20,
+    marginTop: 6,
+    marginBottom: 18,
   },
-  heroDurationRow: {
+  gaugeContainer: {
+    width: ARC_WIDTH,
+    height: ARC_HEIGHT + 12,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    position: 'relative',
+  },
+  gaugeCenterContent: {
+    position: 'absolute',
+    top: 46,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  gaugeMoonCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#242E28',
+    borderWidth: 1,
+    borderColor: '#334239',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  gaugeSubLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1.6,
+    color: '#8CA091',
+    marginBottom: 2,
+  },
+  gaugeDurationRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'center',
   },
-  heroDurationBig: {
-    fontSize: 50,
-    fontWeight: '900',
-    color: '#FFFFFF',
+  gaugeDurationNum: {
+    fontSize: 44,
+    fontWeight: '800',
+    color: Colors.textPrimary,
     letterSpacing: -1,
     fontFamily: Typography.fontFamilies.sansBold,
   },
-  heroDurationTarget: {
-    fontSize: 18,
+  gaugeDurationUnit: {
+    fontSize: 22,
     fontWeight: '600',
-    color: '#7D9083',
-    marginLeft: 6,
+    color: Colors.lightSage,
   },
-  schedulePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  gaugeRestingText: {
+    fontSize: 34,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    letterSpacing: -0.5,
+    fontFamily: Typography.fontFamilies.sansBold,
+    marginTop: 2,
+  },
+  arcScaleLabel: {
+    position: 'absolute',
+    bottom: 0,
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#6E7F73',
+  },
+  arcScaleLeft: {
+    left: 36,
+  },
+  arcScaleRight: {
+    right: 28,
+  },
+  scoreBadgePill: {
     backgroundColor: '#252F29',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingVertical: 7,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#334239',
-    marginTop: 8,
+    borderColor: '#344239',
+    marginTop: 4,
   },
-  schedulePillText: {
-    color: '#A2B4A7',
+  scoreBadgePillSleeping: {
+    backgroundColor: '#261F12',
+    borderColor: '#4A3B1D',
+  },
+  scoreBadgeText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#7AE69E',
+  },
+  scheduleSummaryText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '500',
+    color: '#8CA091',
+    marginTop: 10,
   },
 
   // Two Stat Cards (Bedtime & Wake Goal)

@@ -1053,7 +1053,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const startSleep = async () => {
     triggerHaptic('impact');
-    const sess = await sleepService.startSleep();
+    const sess = await sleepService.startSleep(pedometerService.getState().steps);
     setSleepSession(sess);
 
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1311,6 +1311,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const unsubPedometer = pedometerService.subscribe((pState) => {
       setPedometerState(pState);
+      sleepService.handlePedometerSteps(pState.steps, pState.date).catch(() => {});
       setActivities((currentActivities) => {
         let acts = currentActivities;
         const goal = pState.stepGoal || 8000;

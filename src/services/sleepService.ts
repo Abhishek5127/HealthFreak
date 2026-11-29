@@ -13,6 +13,8 @@ export interface SleepSession {
   deepSleepMinutes: number;
   remSleepMinutes: number;
   lightSleepMinutes: number;
+  bedtimeSteps?: number;
+  bedtimeDateStr?: string;
 }
 
 export interface SleepHistoryItem {
@@ -53,6 +55,17 @@ const STORAGE_LAST_ACTIVE_KEY = 'HEALTHFREAK_LAST_ACTIVE_TIMESTAMP';
 const STORAGE_PROMPT_DISMISSED_KEY = 'HEALTHFREAK_PROMPT_DISMISSED_DATE';
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MAX_REALISTIC_SLEEP_MINUTES = 14 * 60; // 14 hours hard cap
+const DEFAULT_FORGOTTEN_SLEEP_MINUTES = 8 * 60; // 8 hours fallback if forgotten
+const MIN_SLEEP_BEFORE_PEDOMETER_WAKE_MINUTES = 90; // 1.5h minimum before step auto-wake
+const PEDOMETER_WAKE_STEP_THRESHOLD = 120; // ~1 min walking confirms user is awake
+
+function getLocalDateStr(d: Date = new Date()): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 export class SleepService {
   private static instance: SleepService;
@@ -195,6 +208,7 @@ export class SleepService {
             });
         }
       }
+      await this.resolveStaleSleepingSessionIfNeeded();
       await this.persist();
 
       // 3. Setup app state listener for inactivity tracking & widget sync
@@ -232,6 +246,7 @@ export class SleepService {
               parsedWidget &&
               (parsedWidget.isSleeping !== this.state.currentSession.isSleeping ||
                 parsedWidget.bedtimeIso !== this.state.currentSession.bedtimeIso ||
+                parsedWidget.wakeTimeIso !== this.state.currentSession.wakeTimeIso ||
                 parsedWidget.durationMinutes !== this.state.currentSession.durationMinutes)
             ) {
               this.state.currentSession = {
@@ -244,6 +259,24 @@ export class SleepService {
                   this.state.currentSession.qualityLabel = 'Incomplete Rest';
                 }
               }
+
+              // Also sync 7-day history if wakeUpFromWidget logged a new entry
+              const latestHistRaw = await AsyncStorage.getItem(STORAGE_HISTORY_KEY);
+              if (latestHistRaw) {
+                try {
+                  const parsedHist = JSON.parse(latestHistRaw);
+                  if (Array.isArray(parsedHist)) {
+                    this.state.history = parsedHist;
+                  }
+                } catch {}
+              }
+
+              // Keep SecureStore in sync with widget updates
+              await Promise.all([
+                expoSecureStoreAdapter.setItem(STORAGE_SESSION_KEY, JSON.stringify(this.state.currentSession)),
+                expoSecureStoreAdapter.setItem(STORAGE_HISTORY_KEY, JSON.stringify(this.state.history)),
+              ]).catch(() => {});
+
               this.notify();
             }
           }
@@ -251,6 +284,7 @@ export class SleepService {
           console.warn('[SleepService] widget resume sync note:', err);
         }
 
+        await this.resolveStaleSleepingSessionIfNeeded();
         await this.checkForInactivitySleep();
         try {
           await expoSecureStoreAdapter.setItem(STORAGE_LAST_ACTIVE_KEY, now.toString());
@@ -419,8 +453,9 @@ export class SleepService {
   /**
    * Manual bedtime tap: "Going to Bed"
    */
-  public async startSleep(): Promise<SleepSession> {
-    const nowIso = new Date().toISOString();
+  public async startSleep(currentSteps?: number): Promise<SleepSession> {
+    const now = new Date();
+    const nowIso = now.toISOString();
     this.state.currentSession = {
       ...this.state.currentSession,
       isSleeping: true,
@@ -429,6 +464,8 @@ export class SleepService {
       durationMinutes: 0,
       recoveryScore: 0,
       qualityLabel: 'Sleeping...',
+      bedtimeSteps: typeof currentSteps === 'number' ? currentSteps : 0,
+      bedtimeDateStr: getLocalDateStr(now),
     };
     await this.persist();
     this.notify();
@@ -436,16 +473,136 @@ export class SleepService {
   }
 
   /**
+   * Automatically resolves a sleeping session if the user forgot to tap "I Woke Up"
+   * for more than 14 hours (e.g., 3-4 days later) so it never logs 30h+ sleep.
+   */
+  public async resolveStaleSleepingSessionIfNeeded(): Promise<boolean> {
+    if (!this.state.currentSession.isSleeping || !this.state.currentSession.bedtimeIso) {
+      return false;
+    }
+
+    const now = new Date();
+    const bedtime = new Date(this.state.currentSession.bedtimeIso);
+    const elapsedMinutes = Math.round((now.getTime() - bedtime.getTime()) / (1000 * 60));
+
+    if (elapsedMinutes <= MAX_REALISTIC_SLEEP_MINUTES) {
+      return false;
+    }
+
+    const effectiveWake = new Date(bedtime.getTime() + DEFAULT_FORGOTTEN_SLEEP_MINUTES * 60000);
+    const wakeTimeIso = effectiveWake.toISOString();
+    const wakeDateStr = effectiveWake.toISOString().split('T')[0];
+    const todayStr = now.toISOString().split('T')[0];
+    const diffMinutes = DEFAULT_FORGOTTEN_SLEEP_MINUTES;
+    const { recoveryScore, qualityLabel } = this.calculateRecoveryScore(diffMinutes);
+    const deepSleepMinutes = Math.round(diffMinutes * 0.25);
+    const remSleepMinutes = Math.round(diffMinutes * 0.22);
+    const lightSleepMinutes = Math.max(0, diffMinutes - deepSleepMinutes - remSleepMinutes);
+
+    this.addOrUpdateTodayHistory({
+      id: `sleep_${Date.now()}`,
+      date: wakeDateStr,
+      dayLabel: DAY_NAMES[effectiveWake.getDay()],
+      bedtimeIso: bedtime.toISOString(),
+      wakeTimeIso,
+      durationMinutes: diffMinutes,
+      recoveryScore,
+      qualityLabel,
+      deepSleepMinutes,
+      remSleepMinutes,
+      lightSleepMinutes,
+      source: 'manual',
+    });
+
+    if (wakeDateStr === todayStr) {
+      this.state.currentSession = {
+        isSleeping: false,
+        bedtimeIso: bedtime.toISOString(),
+        wakeTimeIso,
+        durationMinutes: diffMinutes,
+        recoveryScore,
+        qualityLabel,
+        deepSleepMinutes,
+        remSleepMinutes,
+        lightSleepMinutes,
+      };
+    } else {
+      // Forgotten session from days ago: reset today cleanly instead of showing stale sleep
+      this.state.currentSession = {
+        isSleeping: false,
+        bedtimeIso: null,
+        wakeTimeIso: null,
+        durationMinutes: 0,
+        recoveryScore: 0,
+        qualityLabel: 'No sleep logged',
+        deepSleepMinutes: 0,
+        remSleepMinutes: 0,
+        lightSleepMinutes: 0,
+      };
+    }
+
+    await this.persist();
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Pedometer-based automatic wake-up detection:
+   * If the user is marked as sleeping for >= 90 mins and walks >= 120 steps,
+   * automatically end sleep and log their real wake-up time.
+   */
+  public async handlePedometerSteps(
+    currentSteps: number,
+    currentDateStr?: string
+  ): Promise<{ autoWokeUp: boolean; summaryText?: string }> {
+    if (!this.state.currentSession.isSleeping || !this.state.currentSession.bedtimeIso) {
+      return { autoWokeUp: false };
+    }
+
+    const now = new Date();
+    const bedtime = new Date(this.state.currentSession.bedtimeIso);
+    const elapsedMinutes = Math.round((now.getTime() - bedtime.getTime()) / (1000 * 60));
+
+    if (elapsedMinutes > MAX_REALISTIC_SLEEP_MINUTES) {
+      await this.resolveStaleSleepingSessionIfNeeded();
+      return { autoWokeUp: true };
+    }
+
+    if (elapsedMinutes < MIN_SLEEP_BEFORE_PEDOMETER_WAKE_MINUTES) {
+      return { autoWokeUp: false };
+    }
+
+    const todayLocal = currentDateStr || getLocalDateStr(now);
+    const bedtimeDateStr = this.state.currentSession.bedtimeDateStr || getLocalDateStr(bedtime);
+    const stepDelta =
+      bedtimeDateStr !== todayLocal
+        ? currentSteps
+        : currentSteps - (this.state.currentSession.bedtimeSteps ?? 0);
+
+    if (stepDelta >= PEDOMETER_WAKE_STEP_THRESHOLD) {
+      const { summaryText } = await this.wakeUp();
+      return { autoWokeUp: true, summaryText };
+    }
+
+    return { autoWokeUp: false };
+  }
+
+  /**
    * Manual wake-up tap: "I Woke Up"
    */
   public async wakeUp(): Promise<{ session: SleepSession; summaryText: string }> {
     const now = new Date();
-    const wakeTimeIso = now.toISOString();
     const bedtime = this.state.currentSession.bedtimeIso
       ? new Date(this.state.currentSession.bedtimeIso)
-      : new Date(now.getTime() - 8 * 3600 * 1000);
+      : new Date(now.getTime() - DEFAULT_FORGOTTEN_SLEEP_MINUTES * 60000);
 
-    const diffMinutes = Math.max(1, Math.round((now.getTime() - bedtime.getTime()) / (1000 * 60)));
+    const rawDiffMinutes = Math.max(1, Math.round((now.getTime() - bedtime.getTime()) / (1000 * 60)));
+    const isStaleSession = rawDiffMinutes > MAX_REALISTIC_SLEEP_MINUTES;
+    const diffMinutes = isStaleSession ? DEFAULT_FORGOTTEN_SLEEP_MINUTES : rawDiffMinutes;
+    const effectiveWakeDate = isStaleSession
+      ? new Date(bedtime.getTime() + DEFAULT_FORGOTTEN_SLEEP_MINUTES * 60000)
+      : now;
+    const wakeTimeIso = effectiveWakeDate.toISOString();
     const { recoveryScore, qualityLabel } = this.calculateRecoveryScore(diffMinutes);
 
     // If under 30 minutes, true sleep stages (deep/REM) haven't occurred yet
@@ -471,12 +628,12 @@ export class SleepService {
 
     this.state.currentSession = updatedSession;
 
-    // Add to 7-day history
-    const todayStr = now.toISOString().split('T')[0];
+    // Add to 7-day history under the effective wake date
+    const wakeDateStr = effectiveWakeDate.toISOString().split('T')[0];
     this.addOrUpdateTodayHistory({
       id: `sleep_${Date.now()}`,
-      date: todayStr,
-      dayLabel: DAY_NAMES[now.getDay()],
+      date: wakeDateStr,
+      dayLabel: DAY_NAMES[effectiveWakeDate.getDay()],
       bedtimeIso: bedtime.toISOString(),
       wakeTimeIso,
       durationMinutes: diffMinutes,

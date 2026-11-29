@@ -27,7 +27,15 @@ export interface SleepWidgetData {
   durationMinutes: number;
   recoveryScore: number;
   qualityLabel: string;
+  deepSleepMinutes?: number;
+  remSleepMinutes?: number;
+  lightSleepMinutes?: number;
+  bedtimeSteps?: number;
+  bedtimeDateStr?: string;
 }
+
+const MAX_REALISTIC_SLEEP_MINUTES = 14 * 60; // 14 hours hard cap
+const DEFAULT_FORGOTTEN_SLEEP_MINUTES = 8 * 60; // 8 hours fallback if user forgot to tap I Woke Up
 
 export interface WaterWidgetState {
   waterLoggedMl: number;
@@ -242,8 +250,14 @@ export async function getSleepWidgetState(): Promise<SleepWidgetData> {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed) {
-        const dur = typeof parsed.durationMinutes === 'number' ? parsed.durationMinutes : 0;
         const isSleep = !!parsed.isSleeping;
+        if (isSleep && parsed.bedtimeIso) {
+          const elapsedMin = Math.round((Date.now() - new Date(parsed.bedtimeIso).getTime()) / 60000);
+          if (elapsedMin > MAX_REALISTIC_SLEEP_MINUTES) {
+            return await wakeUpFromWidget();
+          }
+        }
+        const dur = typeof parsed.durationMinutes === 'number' ? parsed.durationMinutes : 0;
         const rec = dur < 30 && !isSleep ? 0 : (typeof parsed.recoveryScore === 'number' ? parsed.recoveryScore : 0);
         return {
           isSleeping: isSleep,
@@ -252,6 +266,8 @@ export async function getSleepWidgetState(): Promise<SleepWidgetData> {
           durationMinutes: dur,
           recoveryScore: rec,
           qualityLabel: dur < 30 && dur > 0 && !isSleep ? 'Incomplete Rest' : (parsed.qualityLabel || 'No sleep logged'),
+          bedtimeSteps: typeof parsed.bedtimeSteps === 'number' ? parsed.bedtimeSteps : undefined,
+          bedtimeDateStr: parsed.bedtimeDateStr || undefined,
         };
       }
     }
@@ -271,6 +287,10 @@ export async function startSleepFromWidget(): Promise<SleepWidgetData> {
     durationMinutes: 0,
     recoveryScore: 0,
     qualityLabel: 'Sleeping...',
+    deepSleepMinutes: 0,
+    remSleepMinutes: 0,
+    lightSleepMinutes: 0,
+    bedtimeDateStr: getLocalDateString(),
   };
 
   try {
@@ -283,15 +303,33 @@ export async function startSleepFromWidget(): Promise<SleepWidgetData> {
 }
 
 export async function wakeUpFromWidget(): Promise<SleepWidgetData> {
-  const current = await getSleepWidgetState();
-  const now = new Date();
-  const wakeTimeIso = now.toISOString();
-  const bedtime = current.bedtimeIso
-    ? new Date(current.bedtimeIso)
-    : new Date(now.getTime() - 8 * 3600 * 1000);
+  // Read raw storage directly to avoid recursion with getSleepWidgetState()
+  let currentBedtimeIso: string | null = null;
+  try {
+    const raw = await AsyncStorage.getItem(ASYNC_STORAGE_SLEEP_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      currentBedtimeIso = parsed?.bedtimeIso || null;
+    }
+  } catch {}
 
-  const diffMinutes = Math.max(1, Math.round((now.getTime() - bedtime.getTime()) / (1000 * 60)));
+  const now = new Date();
+  const bedtime = currentBedtimeIso
+    ? new Date(currentBedtimeIso)
+    : new Date(now.getTime() - DEFAULT_FORGOTTEN_SLEEP_MINUTES * 60000);
+
+  const rawDiffMinutes = Math.max(1, Math.round((now.getTime() - bedtime.getTime()) / (1000 * 60)));
+  // Guard against forgotten multi-day sessions (e.g. 30h+ after 3-4 days)
+  const isStaleSession = rawDiffMinutes > MAX_REALISTIC_SLEEP_MINUTES;
+  const diffMinutes = isStaleSession ? DEFAULT_FORGOTTEN_SLEEP_MINUTES : rawDiffMinutes;
+  const effectiveWakeDate = isStaleSession
+    ? new Date(bedtime.getTime() + DEFAULT_FORGOTTEN_SLEEP_MINUTES * 60000)
+    : now;
+  const wakeTimeIso = effectiveWakeDate.toISOString();
   const { score, label } = calculateSleepRecovery(diffMinutes);
+  const deepMinutes = diffMinutes >= 30 ? Math.round(diffMinutes * 0.25) : 0;
+  const remMinutes = diffMinutes >= 30 ? Math.round(diffMinutes * 0.22) : 0;
+  const lightMinutes = Math.max(0, diffMinutes - deepMinutes - remMinutes);
 
   const newState: SleepWidgetData = {
     isSleeping: false,
@@ -300,17 +338,17 @@ export async function wakeUpFromWidget(): Promise<SleepWidgetData> {
     durationMinutes: diffMinutes,
     recoveryScore: score,
     qualityLabel: label,
+    deepSleepMinutes: deepMinutes,
+    remSleepMinutes: remMinutes,
+    lightSleepMinutes: lightMinutes,
   };
 
   try {
     await AsyncStorage.setItem(ASYNC_STORAGE_SLEEP_STATE_KEY, JSON.stringify(newState));
 
-    // Also update history list in storage
+    // Also update history list in storage under the effective wake date
     const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const todayStr = now.toISOString().split('T')[0];
-    const deepMinutes = diffMinutes >= 30 ? Math.round(diffMinutes * 0.25) : 0;
-    const remMinutes = diffMinutes >= 30 ? Math.round(diffMinutes * 0.22) : 0;
-    const lightMinutes = Math.max(0, diffMinutes - deepMinutes - remMinutes);
+    const wakeDateStr = effectiveWakeDate.toISOString().split('T')[0];
 
     const rawHistory = await AsyncStorage.getItem(ASYNC_STORAGE_SLEEP_HISTORY_KEY);
     let historyList: any[] = [];
@@ -320,11 +358,11 @@ export async function wakeUpFromWidget(): Promise<SleepWidgetData> {
       } catch {}
     }
 
-    historyList = historyList.filter((h) => h.source !== 'historical' && h.date !== todayStr);
+    historyList = historyList.filter((h) => h.source !== 'historical' && h.date !== wakeDateStr);
     historyList.push({
       id: `sleep_${Date.now()}`,
-      date: todayStr,
-      dayLabel: DAY_NAMES[now.getDay()],
+      date: wakeDateStr,
+      dayLabel: DAY_NAMES[effectiveWakeDate.getDay()],
       bedtimeIso: bedtime.toISOString(),
       wakeTimeIso,
       durationMinutes: diffMinutes,
