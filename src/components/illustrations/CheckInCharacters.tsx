@@ -13,11 +13,11 @@ import { CheckInMood } from '../../types';
 import { RemoteAssets } from '../../constants/remoteAssets';
 
 export const MOOD_IMAGES: Record<CheckInMood, any> = {
-  energized: { uri: RemoteAssets.userMood.energized },
-  lowEnergy: { uri: RemoteAssets.userMood.lowEnergy },
-  balanced: { uri: RemoteAssets.userMood.balanced },
-  calm: { uri: RemoteAssets.userMood.calm },
-  tense: { uri: RemoteAssets.userMood.tense },
+  energized: require('../../../assets/userMood/Electrified Goat Power Pose.png'),
+  lowEnergy: require('../../../assets/userMood/Exhausted Sloth on Yellow Beanbag.png'),
+  balanced: require('../../../assets/userMood/Laughing Horse Balancing a Barbell.png'),
+  calm: require('../../../assets/userMood/Mystic Black Cat Meditation Pose.png'),
+  tense: require('../../../assets/userMood/Stressed-Out Squirrel Sticker.png'),
 };
 
 interface CharacterProps {

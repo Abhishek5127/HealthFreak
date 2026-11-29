@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -105,6 +105,15 @@ export const CheckInFlow: React.FC = () => {
     });
   };
 
+  const scrollViewRef = useRef<any>(null);
+
+  const handleNextMood = () => {
+    const currentIndex = MOODS.findIndex((m) => m.id === selectedMood);
+    const nextIndex = (currentIndex + 1) % MOODS.length;
+    handleSelectMood(MOODS[nextIndex].id);
+    scrollViewRef.current?.scrollTo({ x: nextIndex * 75, animated: true });
+  };
+
   const handleConfirm = () => {
     setUserMood(selectedMood);
     // Transition smoothly into matched workout session screen!
@@ -158,6 +167,7 @@ export const CheckInFlow: React.FC = () => {
         {/* Horizontal Mood Selector Row */}
         <View style={styles.selectorWrapper}>
           <ScrollView
+            ref={scrollViewRef}
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.selectorScroll}
@@ -216,7 +226,8 @@ export const CheckInFlow: React.FC = () => {
           {/* Quick Round Floating Next Button */}
           <Pressable
             style={styles.roundCoralFAB}
-            onPress={handleConfirm}
+            onPress={handleNextMood}
+            accessibilityLabel="Next mood"
           >
             <ArrowRight size={20} color="#FFFFFF" strokeWidth={2.6} />
           </Pressable>

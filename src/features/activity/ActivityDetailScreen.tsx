@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -22,6 +22,8 @@ import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
 import { PrimaryButton } from '../../components/common/PrimaryButton';
 import { ProgressRing } from '../../components/illustrations/ProgressRing';
+import { mockFeaturedWorkout } from '../../mock-data/healthData';
+import { ActivitySession } from '../../types';
 
 interface ActivityDetailScreenProps {
   activityId?: string;
@@ -39,6 +41,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     toggleActivityCompletion,
     triggerHaptic,
     activities,
+    userProfile,
   } = useApp();
 
   const handleDismiss = () => {
@@ -46,15 +49,71 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     else setActiveModal(null);
   };
 
+  // Provide a tailored fallback workout when no custom backend plan exists
+  const currentMood = userProfile?.currentMood || 'energized';
+  const fallbackWorkout = useMemo<ActivitySession>(() => {
+    if (currentMood === 'lowEnergy') {
+      return {
+        ...mockFeaturedWorkout,
+        id: 'session_restorative_yin',
+        title: 'Restorative Yin Yoga & Breathwork',
+        subtitle: 'Fits your gentle recovery mood',
+        intensity: 'Gentle recovery',
+        durationMinutes: 20,
+        tags: ['Restorative', 'Gentle', 'Recovery'],
+      };
+    }
+    if (currentMood === 'tense') {
+      return {
+        ...mockFeaturedWorkout,
+        id: 'session_fascial_release',
+        title: 'Deep Fascial Release & Calming Pranayama',
+        subtitle: 'Fits your decompressing mood',
+        intensity: 'Moderate release',
+        durationMinutes: 25,
+        tags: ['Fascial Release', 'Neck & Shoulders', 'Pranayama'],
+      };
+    }
+    if (currentMood === 'calm') {
+      return {
+        ...mockFeaturedWorkout,
+        id: 'session_gentle_vinyasa',
+        title: 'Gentle Vinyasa & Core Alignment',
+        subtitle: 'Fits your grounded mood',
+        intensity: 'Mindful flow',
+        durationMinutes: 30,
+        tags: ['Vinyasa', 'Core Balance', 'Mindfulness'],
+      };
+    }
+    if (currentMood === 'balanced') {
+      return {
+        ...mockFeaturedWorkout,
+        id: 'session_hatha_flow',
+        title: 'Hatha Flow & Posture Strengthening',
+        subtitle: 'Fits your focused mood',
+        intensity: 'Balanced strength',
+        durationMinutes: 35,
+        tags: ['Posture', 'Strength', 'Alignment'],
+      };
+    }
+    return mockFeaturedWorkout;
+  }, [currentMood]);
+
+  const activeWorkout = featuredWorkout || fallbackWorkout;
+  const steps = activeWorkout.steps || [];
+
   // Guided workout state
   const [isSessionActive, setIsSessionActive] = useState<boolean>(false);
   const [currentStepIndex, setCurrentStepIndex] = useState<number>(0);
-  const [secondsRemaining, setSecondsRemaining] = useState<number>(180);
+  const [secondsRemaining, setSecondsRemaining] = useState<number>(steps[0]?.durationSeconds || 180);
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [isCompleted, setIsCompleted] = useState<boolean>(false);
 
-  const steps = featuredWorkout?.steps || [];
-  const currentStep = steps[currentStepIndex] || steps[0];
+  const currentStep = steps[currentStepIndex] || steps[0] || {
+    title: 'Warmup & Centering',
+    durationSeconds: 180,
+    instructions: 'Take deep breaths and prepare for movement.',
+  };
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval>;
@@ -74,8 +133,10 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
 
   const handleStartSession = () => {
     triggerHaptic('impact');
-    setIsSessionActive(true);
-    setSecondsRemaining(steps[0].durationSeconds);
+    if (steps.length > 0) {
+      setIsSessionActive(true);
+      setSecondsRemaining(steps[0]?.durationSeconds || 180);
+    }
   };
 
   const handleNextStep = () => {
@@ -83,14 +144,14 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     if (currentStepIndex < steps.length - 1) {
       const nextIdx = currentStepIndex + 1;
       setCurrentStepIndex(nextIdx);
-      setSecondsRemaining(steps[nextIdx].durationSeconds);
+      setSecondsRemaining(steps[nextIdx]?.durationSeconds || 180);
     } else {
       // Workout completed!
       triggerHaptic('success');
       setIsCompleted(true);
       const workoutIdToComplete =
         activityId ||
-        featuredWorkout?.id ||
+        activeWorkout?.id ||
         activities.find((a) => a.category === 'movement')?.id ||
         'act_3';
       toggleActivityCompletion(workoutIdToComplete);
@@ -103,8 +164,9 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const stepProgress = currentStep.durationSeconds > 0
-    ? (currentStep.durationSeconds - secondsRemaining) / currentStep.durationSeconds
+  const stepDuration = currentStep?.durationSeconds || 180;
+  const stepProgress = stepDuration > 0
+    ? (stepDuration - secondsRemaining) / stepDuration
     : 1;
 
   // Render Celebratory Completion Screen
@@ -227,30 +289,6 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     );
   }
 
-  if (!featuredWorkout) {
-    return (
-      <View style={[styles.root, { paddingTop: Math.max(insets.top, 14), paddingBottom: insets.bottom }]}>
-        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingBottom: 16 }}>
-          <Pressable style={styles.closeCircleBtn} onPress={handleDismiss}>
-            <X size={18} color={Colors.textPrimary} />
-          </Pressable>
-        </View>
-        <View style={[styles.bottomMetaContainer, { justifyContent: 'center', alignItems: 'center', flex: 1, paddingHorizontal: 24 }]}>
-          <Text style={[styles.activityTitle, { textAlign: 'center' }]}>No plan yet</Text>
-          <Text style={[styles.metaText, { textAlign: 'center', marginTop: 8, marginBottom: 24 }]}>
-            You haven&apos;t generated a workout plan yet. Ask Coach Mack to create a customized routine.
-          </Text>
-          <PrimaryButton
-            title="Create Plan with Coach Mack"
-            variant="coral"
-            size="md"
-            onPress={handleDismiss}
-          />
-        </View>
-      </View>
-    );
-  }
-
   // Render Activity Preview Screen matching Video Frame 16
   return (
     <View style={[styles.root, { paddingTop: Math.max(insets.top, 14) }]}>
@@ -302,23 +340,23 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
 
       {/* Activity Title and Meta Section matching video */}
       <View style={styles.bottomMetaContainer}>
-        <Text style={styles.activityTitle}>{featuredWorkout.title}</Text>
+        <Text style={styles.activityTitle}>{activeWorkout.title}</Text>
 
         <View style={styles.metaRow}>
           <View style={styles.metaItem}>
             <Calendar size={14} color={Colors.textMuted} />
-            <Text style={styles.metaText}>{featuredWorkout.timeSlot}</Text>
+            <Text style={styles.metaText}>{activeWorkout.timeSlot}</Text>
           </View>
 
           <View style={styles.metaItem}>
             <BarChart2 size={14} color={Colors.textMuted} />
-            <Text style={styles.metaText}>{featuredWorkout.intensity}</Text>
+            <Text style={styles.metaText}>{activeWorkout.intensity}</Text>
           </View>
         </View>
 
         {/* Pill Tags: Energizing, Power, Strength */}
         <View style={styles.tagsContainer}>
-          {featuredWorkout.tags.map((tag, idx) => (
+          {(activeWorkout.tags || []).map((tag, idx) => (
             <View key={idx} style={styles.tagPill}>
               <Text style={styles.tagPillText}>{tag}</Text>
             </View>
