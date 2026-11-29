@@ -1,10 +1,13 @@
+import { Platform } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
 import {
   MealAnalysisResult,
   DailyNutritionSummary,
   FoodItem,
 } from '../types/meal';
-import { getAuthHeaders, fetchWithAuth } from './apiClient';
+import { getAuthHeaders, fetchWithAuth, getAccessToken, APP_VERSION } from './apiClient';
+import { supabase } from './supabaseClient';
 import { getBackendBaseUrl } from './aiChatService';
 
 export { getAuthHeaders };
@@ -54,49 +57,149 @@ export class MealScannerService {
     const preprocessed = await this.preprocessImage(imageUri);
     const backendBase = getBackendBaseUrl();
 
-    console.log(`[MealScannerService] Uploading multipart meal image to ${backendBase}/api/meals/analyze...`);
+    // 1. Primary Native Path: Native OkHttp / NSURLSession multipart upload via expo-file-system
+    // Completely avoids React Native / WinterCG `FormData` part incompatibilities
+    if (Platform.OS !== 'web') {
+      try {
+        console.log(`[MealScannerService] Native multipart upload to ${backendBase}/api/meals/analyze...`);
+        let token = await getAccessToken();
 
-    const formData = new FormData();
-    formData.append('image', {
-      uri: preprocessed.uri,
-      name: 'meal.jpg',
-      type: 'image/jpeg',
-    } as any);
+        let uploadResult = await FileSystem.uploadAsync(
+          `${backendBase}/api/meals/analyze`,
+          preprocessed.uri,
+          {
+            fieldName: 'image',
+            httpMethod: 'POST',
+            uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+            headers: {
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              'X-App-Version': APP_VERSION,
+            },
+            parameters: {
+              userName,
+              userId,
+              healthGoals: JSON.stringify(healthGoals),
+              ...(userNote?.trim() ? { userNote: userNote.trim() } : {}),
+            },
+          }
+        );
 
-    if (userName) formData.append('userName', userName);
-    if (userId) formData.append('userId', userId);
-    if (healthGoals && healthGoals.length > 0) {
-      formData.append('healthGoals', JSON.stringify(healthGoals));
+        // If token was expired, proactively refresh and retry once
+        if (uploadResult.status === 401 && token) {
+          console.warn('[MealScannerService] 401 from uploadAsync. Refreshing session and retrying once...');
+          const { data: refreshed } = await supabase.auth.refreshSession();
+          const newToken = refreshed.session?.access_token;
+          if (newToken) {
+            uploadResult = await FileSystem.uploadAsync(
+              `${backendBase}/api/meals/analyze`,
+              preprocessed.uri,
+              {
+                fieldName: 'image',
+                httpMethod: 'POST',
+                uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+                headers: {
+                  Authorization: `Bearer ${newToken}`,
+                  'X-App-Version': APP_VERSION,
+                },
+                parameters: {
+                  userName,
+                  userId,
+                  healthGoals: JSON.stringify(healthGoals),
+                  ...(userNote?.trim() ? { userNote: userNote.trim() } : {}),
+                },
+              }
+            );
+          }
+        }
+
+        if (uploadResult.status >= 200 && uploadResult.status < 300) {
+          const json = JSON.parse(uploadResult.body);
+          if (json.success && json.meal) {
+            const mealResult: MealAnalysisResult = json.meal;
+            mealResult.imageUri = preprocessed.uri;
+            return mealResult;
+          }
+          throw new Error(json.error || 'Failed to analyze meal from server');
+        }
+
+        let errJson: any = {};
+        try {
+          errJson = JSON.parse(uploadResult.body);
+        } catch {}
+
+        if (uploadResult.status === 429) {
+          throw new Error(errJson.error || 'Rate limit exceeded. Please wait a moment and try again.');
+        }
+
+        console.warn(`[MealScannerService] uploadAsync returned ${uploadResult.status}:`, errJson.error || uploadResult.body);
+      } catch (nativeErr: any) {
+        if (nativeErr?.message?.includes('Rate limit')) {
+          throw nativeErr;
+        }
+        console.warn('[MealScannerService] Native uploadAsync failed, falling back to base64 JSON upload:', nativeErr?.message);
+      }
     }
-    if (userNote?.trim()) {
-      formData.append('userNote', userNote.trim());
-    }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
-
+    // 2. Web & Universal Fallback: High-reliability Base64 JSON upload
+    // Transports payload safely through standard express.json parser
     try {
-      const response = await fetchWithAuth(`${backendBase}/api/meals/analyze`, {
-        method: 'POST',
-        body: formData,
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
+      console.log(`[MealScannerService] Uploading meal image via base64 JSON to ${backendBase}/api/meals/analyze...`);
+      let base64Data: string;
 
-      if (!response.ok) {
-        const errorJson = await response.json().catch(() => ({}));
-        throw new Error(errorJson.error || `Server responded with status ${response.status}`);
+      if (Platform.OS === 'web') {
+        const resp = await fetch(preprocessed.uri);
+        const blob = await resp.blob();
+        base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const res = (reader.result as string) || '';
+            resolve(res.replace(/^data:image\/\w+;base64,/, ''));
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      } else {
+        base64Data = await FileSystem.readAsStringAsync(preprocessed.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
       }
 
-      const json = await response.json();
-      if (json.success && json.meal) {
-        const mealResult: MealAnalysisResult = json.meal;
-        mealResult.imageUri = preprocessed.uri;
-        return mealResult;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+      try {
+        const response = await fetchWithAuth(`${backendBase}/api/meals/analyze`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageBase64: base64Data,
+            mimeType: 'image/jpeg',
+            userName,
+            userId,
+            healthGoals,
+            userNote: userNote?.trim() || undefined,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        if (!response.ok) {
+          const errorJson = await response.json().catch(() => ({}));
+          throw new Error(errorJson.error || `Server responded with status ${response.status}`);
+        }
+
+        const json = await response.json();
+        if (json.success && json.meal) {
+          const mealResult: MealAnalysisResult = json.meal;
+          mealResult.imageUri = preprocessed.uri;
+          return mealResult;
+        }
+        throw new Error(json.error || 'Failed to analyze meal from server');
+      } catch (postErr: any) {
+        clearTimeout(timeoutId);
+        throw postErr;
       }
-      throw new Error(json.error || 'Failed to analyze meal from server');
     } catch (err: any) {
-      clearTimeout(timeoutId);
       console.error('[MealScannerService] Meal analysis error:', err.message);
       throw new Error(err.message || 'Could not analyze meal photo. Please try again.');
     }
