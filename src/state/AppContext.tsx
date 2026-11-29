@@ -21,6 +21,7 @@ import { livekitVoiceClient } from '../services/livekitVoiceClient';
 import * as Speech from 'expo-speech';
 import { MealAnalysisResult } from '../types/meal';
 import { MealScannerService } from '../services/mealScannerService';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
 import { AppStorage } from '../storage';
 import { NavigationManager } from '../navigation/navigationManager';
@@ -41,6 +42,7 @@ import { ActivitySyncService } from '../features/activity/services/activitySyncS
 import { getLocalDateString } from '../features/activity/utils/stepDateUtils';
 import { HealthSyncService } from '../services/healthSyncService';
 import { keepAliveService } from '../services/keepAliveService';
+import { syncService } from '../sync/syncService';
 
 export function computeProgressMetrics(
   currentSteps: number,
@@ -457,7 +459,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', next.toString()).catch(() => {});
       expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
       syncWidgetStateToHomeScreen(next, waterTargetMl, amountMl).catch(() => {});
-      // Persist to database (Express / Supabase)
+      // Persist to database via durable SyncService outbox
+      syncService.recordWaterDelta(amountMl, next, today).catch(() => {});
       if (userProfileState.id) {
         ActivitySyncService.syncDailyWater(userProfileState.id, next, waterTargetMl, today).catch(() => {});
       }
@@ -488,9 +491,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const syncSurveyAssessmentToBackend = async (assessment: UserSurveyAssessment): Promise<boolean> => {
+    try {
+      const backendUrl = getBackendBaseUrl();
+      const payload = {
+        primary_goal: assessment.goal,
+        height_cm: assessment.heightCm,
+        weight_kg: assessment.currentWeightKg,
+        target_weight_kg: assessment.targetWeightKg,
+        gender: assessment.gender,
+        age: assessment.age,
+        diet_type: assessment.dietaryPreference,
+        activity_level: assessment.activityLevel,
+        water_goal_ml: assessment.waterIntakeLiters ? Math.round(assessment.waterIntakeLiters * 1000) : undefined,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
+      };
+      const res = await fetchWithAuth(`${backendUrl}/api/profile/onboarding`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        await AsyncStorage.setItem('@healthfreak_survey_synced', 'true');
+        return true;
+      }
+    } catch (err: any) {
+      console.warn('[AppContext] Failed to sync onboarding profile to backend:', err?.message);
+    }
+    return false;
+  };
+
   const applySurveyAssessment = async (assessment: UserSurveyAssessment) => {
     triggerHaptic('success');
     const plan = assessment.calculatedPlan;
+
+    // Configure biometrics for accurate distance/calorie calculation
+    pedometerService.setUserBiometrics(assessment.heightCm, assessment.currentWeightKg, assessment.gender);
 
     setUserProfileState((prev) => ({
       ...prev,
@@ -536,15 +572,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fetch real plan from backend /api/plans/active
     fetchActivePlan().catch(() => {});
 
-    // Persist assessment to secure storage
+    // Persist assessment to local storage & mark pending server sync
     try {
       await expoSecureStoreAdapter.setItem(
         'HEALTHFREAK_SURVEY_ASSESSMENT',
         JSON.stringify(assessment)
       );
+      await AsyncStorage.setItem('@healthfreak_survey_synced', 'false');
     } catch (err: any) {
       console.warn('[AppContext] Failed saving survey assessment locally:', err?.message);
     }
+
+    // Write-through to server
+    syncSurveyAssessmentToBackend(assessment).catch(() => {});
   };
 
   const fetchActivePlan = useCallback(async () => {
@@ -634,6 +674,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (raw) {
           const parsed: UserSurveyAssessment = JSON.parse(raw);
           if (parsed && parsed.calculatedPlan) {
+            // Configure biometrics
+            pedometerService.setUserBiometrics(parsed.heightCm, parsed.currentWeightKg, parsed.gender);
+
+            // Retry sync if previously unsynced
+            AsyncStorage.getItem('@healthfreak_survey_synced').then((synced) => {
+              if (synced !== 'true') {
+                syncSurveyAssessmentToBackend(parsed).catch(() => {});
+              }
+            }).catch(() => {});
+
             setUserProfileState((prev) => ({
               ...prev,
               selectedGoal: parsed.goal,
@@ -790,6 +840,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentMood: mood,
       lastCheckInTime: 'Just now',
     }));
+    syncService.recordMood(mood).catch(() => {});
   };
 
   const toggleActivityCompletion = (id: string) => {

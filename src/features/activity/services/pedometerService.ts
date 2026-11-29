@@ -18,6 +18,7 @@ import {
   calculateActiveCalories,
   calculateActiveMinutes,
 } from '../utils/activityCalculations';
+import { syncService } from '../../../sync/syncService';
 
 export type StepUpdateListener = (summary: PedometerState) => void;
 export type PedometerListener = StepUpdateListener;
@@ -47,10 +48,10 @@ export class PedometerService {
   private maxStepsSeenToday: number = 0;
   private isNativeTrackingActive: boolean = false;
 
-  // Default step-length baseline estimate when user profile height is unset (Rule H7)
-  private userHeightCm: number = 170;
-  private userWeightKg: number = 70;
-  private userSex: string = 'other';
+  // User biometrics: null/undefined when unset by user (never invent body data)
+  private userHeightCm?: number;
+  private userWeightKg?: number;
+  private userSex?: string;
 
   private constructor() {
     this.setupAppStateListener();
@@ -454,7 +455,7 @@ export class PedometerService {
 
   public async fetchRemoteCoachConfig(): Promise<void> {
     try {
-      const backendUrl = process.env.EXPO_PUBLIC_BACKEND_URL;
+      const backendUrl = process.env.EXPO_PUBLIC_BACKEND_URL || 'https://healthfreak-1.onrender.com';
       if (!backendUrl) return;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 2000);
@@ -658,6 +659,8 @@ export class PedometerService {
     this.persistTimer = setTimeout(async () => {
       await StepPersistenceService.saveCurrentSession(session);
       await StepPersistenceService.saveDailySummary(summary);
+      // Synchronize with durable SyncService outbox
+      syncService.recordSteps(summary.steps, summary.stepGoal, summary.date).catch(() => {});
     }, 1500);
   }
 
@@ -756,7 +759,17 @@ export class PedometerService {
   }
 
   private async handleMidnightRollover(): Promise<void> {
+    const prevDate = this.currentSession?.date;
+    const prevSteps = this.maxStepsSeenToday;
     await this.persistCurrentState();
+
+    // Flush previous day's steps before resetting counter
+    if (prevDate && prevSteps > 0) {
+      const goal = await StepPersistenceService.getStepGoal();
+      syncService.recordSteps(prevSteps, goal, prevDate).catch(() => {});
+      syncService.flush().catch(() => {});
+    }
+
     this.maxStepsSeenToday = 0;
     this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
     // Only restart hardware listener if not on Android native service

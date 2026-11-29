@@ -9,7 +9,26 @@ export const APP_VERSION = Constants.expoConfig?.version || '1.1.0';
 export async function getAccessToken(): Promise<string | null> {
   try {
     const { data } = await supabase.auth.getSession();
-    return data.session?.access_token || null;
+    if (data.session?.access_token) {
+      const expiresAt = data.session.expires_at;
+      // Proactively refresh if less than 60s remaining before expiration
+      if (expiresAt && expiresAt * 1000 < Date.now() + 60000) {
+        try {
+          const { data: refreshed } = await supabase.auth.refreshSession();
+          return refreshed.session?.access_token || data.session.access_token;
+        } catch {
+          return data.session.access_token;
+        }
+      }
+      return data.session.access_token;
+    }
+    // Attempt session refresh if token was not in memory
+    try {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      return refreshed.session?.access_token || null;
+    } catch {
+      return null;
+    }
   } catch (err: any) {
     console.warn('[ApiClient] Failed to get Supabase session:', err?.message || err);
     return null;
@@ -78,19 +97,21 @@ export async function fetchWithAuth(url: string, init: RequestInit = {}): Promis
         };
         const retryResponse = await fetch(url, retryInit);
 
-        if (retryResponse.status === 401) {
+        if (retryResponse.status === 401 && token) {
           console.warn(`[ApiClient] Retry to ${url} still returned 401. Signing out user...`);
           await supabase.auth.signOut();
         }
 
         return retryResponse;
-      } else {
+      } else if (token) {
         console.warn('[ApiClient] Session refresh failed. Signing out user...', error?.message);
         await supabase.auth.signOut();
       }
     } catch (refreshErr: any) {
       console.warn('[ApiClient] Error refreshing session. Signing out user...', refreshErr?.message || refreshErr);
-      await supabase.auth.signOut();
+      if (token) {
+        await supabase.auth.signOut();
+      }
     }
   }
 
