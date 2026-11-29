@@ -64,8 +64,10 @@ export const ProgressMetricCard: React.FC<ProgressMetricCardProps> = ({
       </View>
 
       <View style={styles.metricRow}>
-        <Text style={styles.valueText}>{value}</Text>
-        <Text style={styles.unitText}> {unit}</Text>
+        <Text style={styles.valueText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+          {value}
+          <Text style={styles.unitText}> {unit}</Text>
+        </Text>
       </View>
     </AnimatedPressable>
   );
@@ -74,11 +76,11 @@ export const ProgressMetricCard: React.FC<ProgressMetricCardProps> = ({
 const styles = StyleSheet.create({
   card: {
     flex: 1,
-    minWidth: 104,
+    minWidth: 0,
     backgroundColor: '#1E2320',
     borderRadius: Spacing.borderRadius.lg,
     paddingVertical: 14,
-    paddingHorizontal: 10,
+    paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { Calendar as CalendarIcon, Sparkles, Dumbbell, Utensils, Heart } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
 import { Colors } from '../../theme/colors';
@@ -128,7 +128,12 @@ export const PlanScreen: React.FC = () => {
       />
 
       {/* Routine Category Filter Pills */}
-      <View style={styles.filterBar}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filterBarScroll}
+        contentContainerStyle={styles.filterBar}
+      >
         <Pressable
           style={[styles.filterChip, filterCategory === 'all' && styles.filterChipActive]}
           onPress={() => setFilterCategory('all')}
@@ -167,7 +172,7 @@ export const PlanScreen: React.FC = () => {
             Habits
           </Text>
         </Pressable>
-      </View>
+      </ScrollView>
 
       <View style={styles.activitiesList}>
         {filteredActivities.length > 0 ? (
@@ -312,11 +317,15 @@ const styles = StyleSheet.create({
   activitiesList: {
     marginBottom: 30,
   },
+  filterBarScroll: {
+    flexGrow: 0,
+    marginBottom: 16,
+  },
   filterBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 16,
+    paddingRight: 16,
   },
   filterChip: {
     flexDirection: 'row',

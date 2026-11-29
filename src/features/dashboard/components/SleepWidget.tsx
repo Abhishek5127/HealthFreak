@@ -217,9 +217,9 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
           <View style={styles.headerIconCircle}>
             <Moon size={16} color={Colors.lightSage} />
           </View>
-          <View>
-            <Text style={styles.sectionTitle}>Sleep & Recovery</Text>
-            <Text style={styles.sectionSubtitle}>Last night&apos;s circadian metrics</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.sectionTitle} numberOfLines={1}>Sleep &amp; Recovery</Text>
+            <Text style={styles.sectionSubtitle} numberOfLines={1}>Last night&apos;s circadian metrics</Text>
           </View>
         </View>
 
@@ -529,6 +529,9 @@ const styles = StyleSheet.create({
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+    marginRight: 8,
   },
   headerIconCircle: {
     width: 32,
@@ -537,36 +540,38 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(75, 119, 97, 0.2)',
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 10,
+    marginRight: 8,
+    flexShrink: 0,
   },
   sectionTitle: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     color: Colors.textPrimary,
     letterSpacing: -0.2,
   },
   sectionSubtitle: {
-    fontSize: 12,
+    fontSize: 11,
     color: Colors.textSecondary,
     marginTop: 1,
   },
   headerRightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    flexShrink: 0,
+    gap: 5,
   },
   pinWidgetBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(74, 184, 122, 0.12)',
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 5,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'rgba(74, 184, 122, 0.3)',
   },
   pinWidgetText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
     color: '#7AE69E',
   },
@@ -574,14 +579,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   historyLinkText: {
-    fontSize: 12,
+    fontSize: 11,
     color: Colors.lightSage,
     fontWeight: '600',
     marginRight: 2,

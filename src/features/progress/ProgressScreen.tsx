@@ -64,9 +64,13 @@ export const ProgressScreen: React.FC = () => {
     <ScreenContainer scrollable={true}>
       {/* Header with Time Range Toggle */}
       <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.pageTitle}>Progress & Insights</Text>
-          <Text style={styles.pageSubtitle}>Long-term metabolic & habit trajectory</Text>
+        <View style={styles.headerTitleWrap}>
+          <Text style={styles.pageTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+            Progress &amp; Insights
+          </Text>
+          <Text style={styles.pageSubtitle} numberOfLines={1}>
+            Long-term metabolic &amp; habit trajectory
+          </Text>
         </View>
 
         {/* Range Toggle */}
@@ -351,6 +355,11 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     paddingTop: 8,
   },
+  headerTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+    marginRight: 10,
+  },
   pageTitle: {
     color: Colors.textPrimary,
     fontSize: Typography.fontSizes['2xl'],
@@ -365,6 +374,7 @@ const styles = StyleSheet.create({
   },
   rangeToggle: {
     flexDirection: 'row',
+    flexShrink: 0,
     backgroundColor: '#1E2320',
     borderRadius: Spacing.borderRadius.round,
     padding: 3,
