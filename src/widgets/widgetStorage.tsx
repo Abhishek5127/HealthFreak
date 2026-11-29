@@ -290,7 +290,7 @@ export async function startSleepFromWidget(): Promise<SleepWidgetData> {
     deepSleepMinutes: 0,
     remSleepMinutes: 0,
     lightSleepMinutes: 0,
-    bedtimeDateStr: getLocalDateString(),
+    bedtimeDateStr: getDeviceLocalDate(),
   };
 
   try {
