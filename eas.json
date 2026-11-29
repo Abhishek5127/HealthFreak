@@ -17,12 +17,15 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://healthfreak-staging.onrender.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://healthfreak-1.onrender.com"
       }
     },
     "production": {
       "android": {
         "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_BACKEND_URL": "https://healthfreak-1.onrender.com"
       }
     }
   }
