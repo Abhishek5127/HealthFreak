@@ -54,7 +54,8 @@ class KeepAliveService {
     try {
       const baseUrl = getBackendBaseUrl();
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
+      // Render free-tier can take up to 35-40 seconds to spin up from cold sleep
+      const timeoutId = setTimeout(() => controller.abort(), 40000);
 
       const res = await fetch(`${baseUrl}/health`, {
         method: 'GET',

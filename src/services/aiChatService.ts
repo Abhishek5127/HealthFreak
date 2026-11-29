@@ -112,7 +112,7 @@ export async function askHealthCoachAI(
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    const timeoutId = setTimeout(() => controller.abort(), 35000);
 
     const res = await fetchWithAuth(`${backendUrl}/api/voice/chat`, {
       method: 'POST',
@@ -144,6 +144,12 @@ export async function askHealthCoachAI(
           audioUrl: data.audioUrl,
         };
       }
+    } else if (res.status === 401) {
+      return {
+        text: 'Session expired or sign-in required. Please sign in to chat with Coach Mack.',
+        suggestions: ['Sign in again'],
+        isError: true,
+      };
     }
   } catch (err: any) {
     if (__DEV__) {
@@ -297,7 +303,22 @@ export async function streamHealthCoachAI(params: {
           text: accumulatedText.trim(),
           suggestions,
         };
+      } else {
+        const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
+        if (signal?.aborted) return { text: '', suggestions: [] };
+        onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
+        return fallback;
       }
+    } else {
+      if (res.status === 401) {
+        const authMsg = 'Session expired or sign-in required. Please sign in to chat with Coach Mack.';
+        onComplete?.({ fullText: authMsg, suggestions: ['Sign in again'] });
+        return { text: authMsg, suggestions: ['Sign in again'] };
+      }
+      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
+      if (signal?.aborted) return { text: '', suggestions: [] };
+      onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
+      return fallback;
     }
   } catch (err: any) {
     if (signal?.aborted || err?.name === 'AbortError') {
@@ -310,7 +331,9 @@ export async function streamHealthCoachAI(params: {
       onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
       return fallback;
     } catch {
-      return { text: '', suggestions: [] };
+      const errorMsg = 'Coach Mack is temporarily unreachable. Please check your network and try again.';
+      onComplete?.({ fullText: errorMsg, suggestions: ['Try asking again', 'Check connection'] });
+      return { text: errorMsg, suggestions: ['Try asking again'] };
     }
   }
 

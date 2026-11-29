@@ -182,7 +182,7 @@ Return STRICT JSON matching this schema:
    */
   public static buildNutritionReport(
     visionData: VisionResponse,
-    userContext?: { name: string; healthGoals: string[] }
+    userContext?: { name: string; healthGoals: string[]; userId?: string }
   ): MealAnalysisResult {
     const mealId = `meal_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
