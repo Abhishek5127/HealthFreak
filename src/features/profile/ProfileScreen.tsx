@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -30,6 +30,7 @@ import { AppAvatar } from '../../components/common/AppAvatar';
 import { CartoonAvatarView } from '../../components/illustrations/CartoonAvatar';
 import { GlassButton } from '../../components/common/GlassButton';
 import { PROMPT_VERSION } from '../../constants/version';
+import { syncService } from '../../sync/syncService';
 
 export const ProfileScreen: React.FC = () => {
   const {
@@ -40,6 +41,22 @@ export const ProfileScreen: React.FC = () => {
   } = useApp();
   const { signOut, profile: authProfile, user } = useAuth();
   const [isAvatarPickerOpen, setIsAvatarPickerOpen] = useState<boolean>(false);
+  const [lastSyncText, setLastSyncText] = useState<string>('Sync: In near real-time');
+
+  useEffect(() => {
+    syncService
+      .getStatusSummary()
+      .then((summary) => {
+        if (summary.lastSyncedAt) {
+          const date = new Date(summary.lastSyncedAt);
+          const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          setLastSyncText(`Last synced at ${timeStr}`);
+        } else {
+          setLastSyncText('Sync: Active (Connected)');
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const displayName = authProfile?.name || userProfile.name;
   const displayEmail = authProfile?.email || user?.email || 'alex.sharma@healthfreak.com';
@@ -209,6 +226,11 @@ export const ProfileScreen: React.FC = () => {
       <Text style={styles.versionFooter}>
         HealthFreak v1.0.0 • Prompt: {PROMPT_VERSION}
       </Text>
+      {lastSyncText && (
+        <Text style={[styles.versionFooter, { marginTop: 3, color: Colors.forestGreenLight }]}>
+          {lastSyncText}
+        </Text>
+      )}
 
       {/* Bottom Sheet Modal: 15 Fictional Cartoon Mascots */}
       <Modal

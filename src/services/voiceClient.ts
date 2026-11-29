@@ -20,6 +20,7 @@ import {
   isSelfEcho,
   cleanCoachReplyOnly,
 } from './aiChatService';
+import { syncService } from '../sync/syncService';
 
 export type VoiceConnectionStatus =
   | 'idle'
@@ -1384,10 +1385,14 @@ export class VoiceClientService {
       } catch {}
 
       try {
+        // Pre-call flush (3s timeout) to ensure server context has today's metrics
+        await syncService.flushPreCall(3000).catch(() => {});
+        const clientState = syncService.getImmediateState();
+
         const res = await fetchWithAuth(`${backendUrl}/api/voice/session`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userName }),
+          body: JSON.stringify({ userName, client_state: clientState }),
         });
 
         if (res.ok) {
@@ -1395,9 +1400,11 @@ export class VoiceClientService {
           this.callId = data.callId;
           this.provider = data.provider || 'sarvam';
           this.isSynthetic = data.isSynthetic ?? true;
+        } else if (res.status === 401) {
+          console.warn('[VoiceClient] 401 on /api/voice/session: User authentication required.');
         }
-      } catch {
-        // Local mode
+      } catch (err: any) {
+        console.warn('[VoiceClient] Notice establishing backend session:', err?.message || err);
       }
     }
 
@@ -1417,7 +1424,7 @@ export class VoiceClientService {
     if (!isLocalhostOnNative) {
       try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 12000);
+        const timeout = setTimeout(() => controller.abort(), 25000);
         const greetRes = await fetch(`${backendUrl}/api/voice/greeting`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
