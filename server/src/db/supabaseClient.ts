@@ -1,6 +1,10 @@
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { config } from '../config/index.js';
+
+// Configure PostgreSQL DATE parser (OID 1082) to strictly return 'YYYY-MM-DD' strings
+// to avoid local/UTC timezone distortion across date boundaries
+types.setTypeParser(1082, (val: string) => val);
 
 let pool: Pool | null = null;
 let supabaseClient: SupabaseClient | null = null;
@@ -187,7 +191,7 @@ export class SupabaseDb {
       // 1. Ensure user profile exists to satisfy foreign key
       await p.query(
         `INSERT INTO profiles (id, name, height_cm, created_at, updated_at)
-         VALUES ($1, $2, 175.0, NOW(), NOW())
+         VALUES ($1, $2, NULL, NOW(), NOW())
          ON CONFLICT (id) DO NOTHING;`,
         [meal.userId, meal.userId.replace('usr_', '')]
       );

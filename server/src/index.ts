@@ -11,11 +11,13 @@ import { planRouter } from './routes/planRoutes.js';
 import { followupRouter } from './routes/followupRoutes.js';
 import { authRouter } from './routes/authRoutes.js';
 import { activityRouter } from './routes/activityRoutes.js';
+import { profileRouter } from './routes/profileRoutes.js';
 import { ScheduledCallQueue } from './queue/scheduledCallQueue.js';
 import { aiCallRouter } from './routes/aiCallRoutes.js';
 import { AICallScheduler } from './queue/aiCallScheduler.js';
 import { VoiceAgentProcess } from './services/voiceAgentProcess.js';
 import { coachRouter } from './routes/coachRoutes.js';
+import { CallService } from './services/callService.js';
 import { PROMPT_VERSION } from './config/version.js';
 import { SupabaseDb } from './db/supabaseClient.js';
 import { oauthNonceRelay } from './auth/oauthNonceRelay.js';
@@ -336,6 +338,7 @@ app.use('/api/followups', followupRouter);
 // Supabase Google OAuth & Authentication Routes
 app.use('/api/auth', authRouter);
 app.use('/api/activity', activityRouter);
+app.use('/api/profile', profileRouter);
 
 // Server-to-Server Signed Coach Agent Routes (P2/P3/P4)
 app.use('/api/coach', coachRouter);
@@ -465,6 +468,13 @@ async function startServer() {
   } catch (err: any) {
     console.warn('[VoiceAgentProcess] Auto-start note:', err?.message || err);
   }
+
+  // Periodic background reconciler for stale calls (>15m stuck in initiating/in_progress)
+  setInterval(() => {
+    CallService.reconcileStaleCalls(15).catch((err) => {
+      console.warn('[CallService] Background stale calls reconcile note:', err?.message || err);
+    });
+  }, 5 * 60 * 1000);
 
   return server;
 }
