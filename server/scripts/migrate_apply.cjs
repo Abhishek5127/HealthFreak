@@ -222,6 +222,11 @@ async function main() {
       rollback: '010_rollback_enable_rls_all_public_tables.sql',
       description: 'Enable RLS and strict owner/catalog policies on all remaining public tables',
     },
+    {
+      file: '011_daily_sync_v2_and_period_summaries.sql',
+      rollback: 'rollbacks/011_rollback_daily_sync_v2_and_period_summaries.sql',
+      description: 'Profile onboarding attributes, daily snapshot extensions, and health period summaries',
+    },
   ];
 
   console.log(`\n[STEP 2: PLANNED MIGRATIONS INVENTORY]`);
