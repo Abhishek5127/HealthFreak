@@ -4,8 +4,15 @@ exports.LiveKitTokenService = void 0;
 const livekit_server_sdk_1 = require("livekit-server-sdk");
 const index_js_1 = require("../config/index.js");
 const index_js_2 = require("../db/index.js");
-const supabaseClient_js_1 = require("../db/supabaseClient.js");
+const callService_js_1 = require("../services/callService.js");
+let callInsertFailureCounter = 0;
 class LiveKitTokenService {
+    static getCallInsertFailureCount() {
+        return callInsertFailureCounter;
+    }
+    static resetCallInsertFailureCount() {
+        callInsertFailureCounter = 0;
+    }
     /**
      * Generates a short-lived LiveKit token with admission control and concurrency checks.
      */
@@ -68,43 +75,45 @@ class LiveKitTokenService {
             purpose: params.purpose || 'checkin',
             scheduled_call_id: params.scheduledCallId || null,
         });
-        // 5. Generate LiveKit AccessToken
-        const at = new livekit_server_sdk_1.AccessToken(index_js_1.config.livekit.apiKey, index_js_1.config.livekit.apiSecret, {
-            identity: participantIdentity,
-            name: user.name,
-            ttl: `${index_js_1.config.callingLimits.maxDurationSeconds}s`,
-            metadata: JSON.stringify({
-                userId: user.id,
-                callId,
-                callType: params.callType,
-                purpose: params.purpose || 'checkin',
-                scheduledCallId: params.scheduledCallId || null,
-                provider,
-                syntheticMode: index_js_1.config.privacy.syntheticDataMode,
-            }),
-        });
-        at.addGrant({
-            roomJoin: true,
-            room: roomName,
-            canPublish: true,
-            canSubscribe: true,
-            canPublishData: true,
-        });
-        const jwtToken = await at.toJwt();
-        // 5b. Explicit Agent Dispatch with server-minted metadata
-        // Only dispatch if explicitly requested (e.g. for scheduled LiveKit calls) to avoid clogging worker daemon
-        const shouldDispatch = params.dispatchAgent === true;
-        if (shouldDispatch && index_js_1.config.coach.explicitDispatchEnabled && index_js_1.config.livekit.apiKey && index_js_1.config.livekit.apiSecret) {
-            try {
-                const hostUrl = index_js_1.config.livekit.url.replace(/^ws/, 'http');
-                const dispatchClient = new livekit_server_sdk_1.AgentDispatchClient(hostUrl, index_js_1.config.livekit.apiKey, index_js_1.config.livekit.apiSecret);
-                await dispatchClient.createDispatch(roomName, index_js_1.config.coach.agentName, {
-                    metadata: dispatchMetadata,
-                });
-                console.log(`[LiveKitTokenService] Explicit agent dispatch created for '${index_js_1.config.coach.agentName}' in room '${roomName}'`);
-            }
-            catch (err) {
-                console.warn(`[LiveKitTokenService] Explicit agent dispatch notice (dev/fallback active):`, err.message);
+        // 5. Generate LiveKit AccessToken and Dispatch Agent only when COACH_LIVEKIT_ENABLED is true
+        let jwtToken = '';
+        if (index_js_1.config.coach.livekitEnabled && index_js_1.config.livekit.apiKey && index_js_1.config.livekit.apiSecret) {
+            const at = new livekit_server_sdk_1.AccessToken(index_js_1.config.livekit.apiKey, index_js_1.config.livekit.apiSecret, {
+                identity: participantIdentity,
+                name: user.name,
+                ttl: `${index_js_1.config.callingLimits.maxDurationSeconds}s`,
+                metadata: JSON.stringify({
+                    userId: user.id,
+                    callId,
+                    callType: params.callType,
+                    purpose: params.purpose || 'checkin',
+                    scheduledCallId: params.scheduledCallId || null,
+                    provider,
+                    syntheticMode: index_js_1.config.privacy.syntheticDataMode,
+                }),
+            });
+            at.addGrant({
+                roomJoin: true,
+                room: roomName,
+                canPublish: true,
+                canSubscribe: true,
+                canPublishData: true,
+            });
+            jwtToken = await at.toJwt();
+            // 5b. Explicit Agent Dispatch with server-minted metadata
+            const shouldDispatch = params.dispatchAgent === true;
+            if (shouldDispatch && index_js_1.config.coach.explicitDispatchEnabled) {
+                try {
+                    const hostUrl = index_js_1.config.livekit.url.replace(/^ws/, 'http');
+                    const dispatchClient = new livekit_server_sdk_1.AgentDispatchClient(hostUrl, index_js_1.config.livekit.apiKey, index_js_1.config.livekit.apiSecret);
+                    await dispatchClient.createDispatch(roomName, index_js_1.config.coach.agentName, {
+                        metadata: dispatchMetadata,
+                    });
+                    console.log(`[LiveKitTokenService] Explicit agent dispatch created for '${index_js_1.config.coach.agentName}' in room '${roomName}'`);
+                }
+                catch (err) {
+                    console.warn(`[LiveKitTokenService] Explicit agent dispatch notice (dev/fallback active):`, err.message);
+                }
             }
         }
         // 6. Record or update session in DB
@@ -129,23 +138,17 @@ class LiveKitTokenService {
                 attemptNumber: 1,
             });
         }
-        // Sync to PostgreSQL calls table
-        const pool = supabaseClient_js_1.SupabaseDb.getPool();
-        if (pool) {
-            try {
-                await pool.query(`INSERT INTO calls (id, user_id, channel, purpose, scheduled_call_id, status, started_at)
-           VALUES ($1, $2, $3, $4, $5, 'initiating', NOW())
-           ON CONFLICT (id) DO UPDATE SET status = 'initiating', updated_at = NOW();`, [
-                    callId,
-                    user.id,
-                    params.callType === 'pstn_outbound' ? 'phone' : 'app',
-                    params.purpose || 'checkin',
-                    params.scheduledCallId || null,
-                ]);
-            }
-            catch (err) {
-                console.warn('[LiveKitTokenService] Notice writing call row to Postgres:', err.message);
-            }
+        // Record call via shared CallService (Rule H4: decouple call recording from LiveKit)
+        const callRes = await callService_js_1.CallService.createOrGetCall({
+            callId,
+            userId: user.id,
+            channel: params.callType === 'pstn_outbound' ? 'phone' : 'app',
+            purpose: params.purpose || 'checkin',
+            scheduledCallId: params.scheduledCallId || null,
+        });
+        if (!callRes.success) {
+            callInsertFailureCounter++;
+            console.error(`[CRITICAL TokenService] Call record creation failed (missing tables?), proceeding with session: ${callRes.error}`);
         }
         return {
             success: true,

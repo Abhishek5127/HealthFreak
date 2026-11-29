@@ -5,6 +5,7 @@ const express_1 = require("express");
 const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const authMiddleware_js_1 = require("../middleware/authMiddleware.js");
+const bulkSyncService_js_1 = require("../services/bulkSyncService.js");
 exports.activityRouter = (0, express_1.Router)();
 exports.activityRouter.use(authMiddleware_js_1.authenticateSupabaseToken);
 const memoryStore = healthMemoryStore_js_1.HealthMemoryStore.getInstance();
@@ -23,17 +24,34 @@ exports.activityRouter.get('/today', async (req, res) => {
     try {
         const userId = req.userId;
         const date = req.query.date || getTodayDateString();
-        // 1. Try Supabase
-        if (supabaseClient_js_1.SupabaseDb.isConfigured()) {
-            const client = supabaseClient_js_1.SupabaseDb.getClient();
-            const { data, error } = await client
-                .from('daily_activity')
-                .select('*')
-                .eq('user_id', userId)
-                .eq('activity_date', date)
-                .maybeSingle();
-            if (!error && data) {
-                return res.json({ record: data });
+        // 1. Try PostgreSQL canonical daily_health_snapshots
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        if (pool) {
+            try {
+                const snapRes = await pool.query(`SELECT * FROM daily_health_snapshots WHERE user_id = $1 AND local_date = $2 LIMIT 1;`, [userId, date]);
+                if (snapRes.rows[0]) {
+                    const row = snapRes.rows[0];
+                    const steps = row.steps || 0;
+                    return res.json({
+                        record: {
+                            id: row.id,
+                            user_id: row.user_id,
+                            activity_date: row.local_date,
+                            steps: steps,
+                            step_goal: row.step_goal || 10000,
+                            distance_meters: Math.round(steps * 0.74),
+                            active_minutes: row.active_minutes || 0,
+                            calories_burned: row.calories_in || 0,
+                            water_intake_ml: row.water_ml || 0,
+                            water_target_ml: 3000,
+                            source: row.source || 'device',
+                            updated_at: row.updated_at,
+                        },
+                    });
+                }
+            }
+            catch (dbErr) {
+                // Fallback if query error
             }
         }
         // 2. Fallback to in-memory store
@@ -80,6 +98,7 @@ exports.activityRouter.get('/today', async (req, res) => {
 /**
  * POST /api/activity/sync
  * Upserts a batch of activity records from device offline cache.
+ * Wraps and delegates to canonical BulkSyncService.
  */
 exports.activityRouter.post('/sync', async (req, res) => {
     try {
@@ -89,7 +108,21 @@ exports.activityRouter.post('/sync', async (req, res) => {
             return res.status(400).json({ error: 'records array is required' });
         }
         const effectiveUserId = userId;
-        let upsertedCount = 0;
+        const events = records.map((rec) => ({
+            event_type: 'daily_snapshot',
+            local_date: rec.activity_date,
+            payload: {
+                steps: rec.steps,
+                step_goal: rec.step_goal,
+                water_ml: rec.water_intake_ml,
+                active_minutes: rec.active_minutes,
+                calories_in: rec.calories_burned,
+                source: rec.source || 'device',
+            },
+        }));
+        // 1. Process via canonical BulkSyncService
+        const bulkResult = await bulkSyncService_js_1.BulkSyncService.processBulkSync(effectiveUserId, { events });
+        // 2. Also update in-memory store for instant sync cache
         for (const rec of records) {
             if (!rec.activity_date)
                 continue;
@@ -100,7 +133,6 @@ exports.activityRouter.post('/sync', async (req, res) => {
             const calories = Math.max(0, Number(rec.calories_burned) || Math.round(steps * 70 * 0.0005));
             const activeMinutes = Math.max(0, parseInt(rec.active_minutes, 10) || Math.round(steps / 105));
             const source = rec.source || 'device';
-            // 1. In-memory store upsert
             const key = `${effectiveUserId}_${dateStr}`;
             const existingMem = memoryStore.dailyActivities.get(key);
             const safeSteps = existingMem ? Math.max(existingMem.steps, steps) : steps;
@@ -126,31 +158,8 @@ exports.activityRouter.post('/sync', async (req, res) => {
                 updatedAt: new Date().toISOString(),
             };
             memoryStore.dailyActivities.set(key, memEntity);
-            // 2. Supabase DB Upsert
-            if (supabaseClient_js_1.SupabaseDb.isConfigured()) {
-                try {
-                    const client = supabaseClient_js_1.SupabaseDb.getClient();
-                    await client.from('daily_activity').upsert({
-                        user_id: effectiveUserId,
-                        activity_date: dateStr,
-                        steps: safeSteps,
-                        step_goal: stepGoal,
-                        distance_meters: distance,
-                        active_minutes: activeMinutes,
-                        calories_burned: calories,
-                        water_intake_ml: waterIntakeMl,
-                        water_target_ml: waterTargetMl,
-                        source,
-                        updated_at: new Date().toISOString(),
-                    }, { onConflict: 'user_id,activity_date' });
-                }
-                catch (supabaseErr) {
-                    // Log and continue with in-memory persistence
-                }
-            }
-            upsertedCount++;
         }
-        return res.json({ success: true, syncedCount: upsertedCount });
+        return res.json({ success: true, syncedCount: bulkResult.processed_events, bulkResult });
     }
     catch (err) {
         return res.status(500).json({ error: err?.message || 'Sync failed' });

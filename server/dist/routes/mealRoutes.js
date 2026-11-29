@@ -4,6 +4,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.mealRouter = void 0;
+exports.getLegacyMealJsonCount = getLegacyMealJsonCount;
+exports.resetLegacyMealJsonCountForTesting = resetLegacyMealJsonCountForTesting;
 const express_1 = require("express");
 const multer_1 = __importDefault(require("multer"));
 const geminiVisionService_js_1 = require("../services/geminiVisionService.js");
@@ -12,27 +14,94 @@ const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
 const nutritionDatabase_js_1 = require("../services/nutritionDatabase.js");
 const mealFollowupService_js_1 = require("../nutrition/mealFollowupService.js");
 const authMiddleware_js_1 = require("../middleware/authMiddleware.js");
+const imageValidator_js_1 = require("../nutrition/imageValidator.js");
+const mealRateLimiter_js_1 = require("../nutrition/mealRateLimiter.js");
+const secrets_js_1 = require("../config/secrets.js");
 exports.mealRouter = (0, express_1.Router)();
+// Track legacy base64 JSON uploads during rollout migration window
+let legacyMealJsonUsageCounter = 0;
+function getLegacyMealJsonCount() {
+    return legacyMealJsonUsageCounter;
+}
+function resetLegacyMealJsonCountForTesting() {
+    legacyMealJsonUsageCounter = 0;
+}
+/**
+ * GET /api/meals/legacy-stats
+ * Returns telemetry on legacy JSON base64 upload usage (Internal admin key only, Rule X4)
+ */
+exports.mealRouter.get('/legacy-stats', (req, res) => {
+    const internalSecret = (0, secrets_js_1.getCoachHmacSecret)();
+    const adminKey = req.headers['x-internal-admin-key'];
+    if (!(0, secrets_js_1.safeCompareSecrets)(adminKey, internalSecret)) {
+        return res.status(401).json({ success: false, error: 'Unauthorized: internal admin key required' });
+    }
+    res.json({
+        legacy_uses: legacyMealJsonUsageCounter,
+        allow_legacy: process.env.ALLOW_LEGACY_MEAL_JSON !== 'false',
+    });
+});
 exports.mealRouter.use(authMiddleware_js_1.authenticateSupabaseToken);
-// Multer in-memory storage config (max 10MB) - Transient memory only, NEVER stored to disk
+// Multer memory storage config: max 4MB, 1 file, strict mime allowlist
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const upload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
-    limits: { fileSize: 10 * 1024 * 1024 },
+    limits: {
+        fileSize: 4 * 1024 * 1024, // 4MB strictly
+        files: 1,
+    },
     fileFilter: (_req, file, cb) => {
-        if (file.mimetype.startsWith('image/')) {
+        if (ALLOWED_MIME_TYPES.has(file.mimetype.toLowerCase())) {
             cb(null, true);
         }
         else {
-            cb(new Error('Only image files (JPEG, PNG, WebP) are allowed!'));
+            cb(new Error('Invalid file format. Only JPEG, PNG, and WebP images are allowed.'));
         }
     },
 });
+const handleUpload = (req, res, next) => {
+    upload.single('image')(req, res, (err) => {
+        if (err) {
+            if (err instanceof multer_1.default.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+                return res.status(400).json({
+                    success: false,
+                    error: 'File size exceeds maximum allowed limit of 4MB.',
+                });
+            }
+            return res.status(400).json({
+                success: false,
+                error: err.message || 'File upload error',
+            });
+        }
+        next();
+    });
+};
 const mealStore = mealStore_js_1.MealStore.getInstance();
 /**
  * POST /api/meals/analyze
  * STRICT ZERO IMAGE RETENTION: Buffer is analyzed transiently and cleared immediately.
  */
-exports.mealRouter.post('/analyze', upload.single('image'), async (req, res) => {
+exports.mealRouter.post('/analyze', handleUpload, async (req, res) => {
+    const userId = req.userId || req.body?.userId || 'anonymous';
+    // 1. Per-user rate limiting (max 10 analyses / user / minute)
+    const rateLimit = mealRateLimiter_js_1.mealAnalysisLimiter.checkUserRateLimit(userId);
+    if (!rateLimit.allowed) {
+        res.status(429).json({
+            success: false,
+            error: 'Rate limit exceeded: Maximum 10 meal analyses per minute.',
+        });
+        return;
+    }
+    // 2. Global concurrency limiter (max 3 concurrent analyses across the server)
+    if (!mealRateLimiter_js_1.mealAnalysisLimiter.acquireConcurrencySlot()) {
+        res.setHeader('Retry-After', '5');
+        res.status(429).json({
+            success: false,
+            error: 'Maximum concurrent meal analyses (3) reached. Please retry in a few seconds.',
+            retryAfter: 5,
+        });
+        return;
+    }
     let imageBuffer = null;
     let mimeType = 'image/jpeg';
     try {
@@ -41,6 +110,15 @@ exports.mealRouter.post('/analyze', upload.single('image'), async (req, res) => 
             mimeType = req.file.mimetype;
         }
         else if (req.body?.imageBase64) {
+            if (process.env.ALLOW_LEGACY_MEAL_JSON === 'false') {
+                res.status(400).json({
+                    success: false,
+                    error: 'Legacy JSON base64 meal upload is deprecated and disabled. Please update your app to upload multipart/form-data images.',
+                });
+                return;
+            }
+            legacyMealJsonUsageCounter++;
+            console.warn(`[Meal API DEPRECATION] Legacy JSON base64 meal upload received (count: ${legacyMealJsonUsageCounter}). Please migrate to multipart/form-data.`);
             const cleanedBase64 = req.body.imageBase64.replace(/^data:image\/\w+;base64,/, '');
             imageBuffer = Buffer.from(cleanedBase64, 'base64');
             if (req.body.mimeType) {
@@ -50,19 +128,49 @@ exports.mealRouter.post('/analyze', upload.single('image'), async (req, res) => 
         if (!imageBuffer) {
             res.status(400).json({
                 success: false,
-                error: 'No image provided. Please upload an image file or base64 data.',
+                error: 'No image provided. Please upload an image file.',
             });
             return;
         }
-        const userName = req.body?.userName || 'Alex';
+        // Check file size strictly
+        if (imageBuffer.length > 4 * 1024 * 1024) {
+            res.status(400).json({
+                success: false,
+                error: 'File size exceeds maximum allowed limit of 4MB.',
+            });
+            return;
+        }
+        // 3. Magic byte check (first 4-12 bytes)
+        const magic = (0, imageValidator_js_1.isValidImageMagicBytes)(imageBuffer);
+        if (!magic.valid) {
+            res.status(400).json({
+                success: false,
+                error: 'Invalid image format: Magic byte validation failed. Must be JPEG, PNG, or WebP.',
+            });
+            return;
+        }
+        const userName = req.body?.userName || 'Friend';
         const userNote = req.body?.userNote || undefined;
-        const healthGoals = req.body?.healthGoals
-            ? Array.isArray(req.body.healthGoals)
-                ? req.body.healthGoals
-                : [req.body.healthGoals]
-            : ['Weight management', 'Cardiovascular endurance'];
+        let healthGoals = ['Weight management', 'Cardiovascular endurance'];
+        if (req.body?.healthGoals) {
+            try {
+                if (typeof req.body.healthGoals === 'string' && req.body.healthGoals.trim().startsWith('[')) {
+                    healthGoals = JSON.parse(req.body.healthGoals);
+                }
+                else if (Array.isArray(req.body.healthGoals)) {
+                    healthGoals = req.body.healthGoals;
+                }
+                else {
+                    healthGoals = [req.body.healthGoals];
+                }
+            }
+            catch {
+                healthGoals = ['Weight management', 'Cardiovascular endurance'];
+            }
+        }
         console.log(`[Meal API] Starting meal analysis for ${userName} (${imageBuffer.length} bytes)${userNote ? ` with note: "${userNote}"` : ''}...`);
         const mealResult = await geminiVisionService_js_1.GeminiMealVisionProvider.analyzeMealImage(imageBuffer, mimeType, {
+            userId,
             name: userName,
             healthGoals,
             userNote,
@@ -85,7 +193,8 @@ exports.mealRouter.post('/analyze', upload.single('image'), async (req, res) => 
         });
     }
     finally {
-        // Immediately garbage-collect temporary image buffer
+        // Release concurrency slot and clean buffer
+        mealRateLimiter_js_1.mealAnalysisLimiter.releaseConcurrencySlot();
         imageBuffer = null;
     }
 });

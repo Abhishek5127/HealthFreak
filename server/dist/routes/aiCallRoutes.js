@@ -15,8 +15,12 @@ exports.aiCallRouter = (0, express_1.Router)();
  */
 exports.aiCallRouter.post('/schedule', async (req, res) => {
     try {
-        const { userId = 'usr_synthetic_alex', scheduledTime, // ISO string or unix ms
+        const { userId = req.userId, scheduledTime, // ISO string or unix ms
         topic = 'General Wellness & Nutrition Check-in', language = 'English', } = req.body;
+        if (!userId) {
+            res.status(400).json({ error: 'userId is required' });
+            return;
+        }
         if (!scheduledTime) {
             res.status(400).json({ error: 'scheduledTime is required' });
             return;
@@ -61,7 +65,11 @@ exports.aiCallRouter.post('/schedule', async (req, res) => {
  */
 exports.aiCallRouter.get('/upcoming', (req, res) => {
     try {
-        const userId = req.query.userId || 'usr_synthetic_alex';
+        const userId = req.query.userId || req.userId;
+        if (!userId) {
+            res.status(400).json({ error: 'userId is required' });
+            return;
+        }
         const list = [];
         for (const session of index_js_1.db.callSessions.values()) {
             if (session.userId === userId && (session.status === 'scheduled' || session.status === 'ringing')) {
@@ -82,7 +90,11 @@ exports.aiCallRouter.get('/upcoming', (req, res) => {
  */
 exports.aiCallRouter.get('/active-incoming', (req, res) => {
     try {
-        const userId = req.query.userId || 'usr_synthetic_alex';
+        const userId = req.query.userId || req.userId;
+        if (!userId) {
+            res.status(400).json({ error: 'userId is required' });
+            return;
+        }
         const ringingCall = aiCallScheduler_js_1.AICallScheduler.getActiveRingingCall(userId);
         if (ringingCall) {
             res.json({ success: true, hasIncomingCall: true, call: ringingCall });
@@ -101,7 +113,11 @@ exports.aiCallRouter.get('/active-incoming', (req, res) => {
  */
 exports.aiCallRouter.post('/token', async (req, res) => {
     try {
-        const { userId = 'usr_synthetic_alex', callId, roomName } = req.body;
+        const { userId = req.userId, callId, roomName } = req.body;
+        if (!userId) {
+            res.status(400).json({ error: 'userId is required' });
+            return;
+        }
         const result = await tokenService_js_1.LiveKitTokenService.createCallSessionAndToken({
             userId,
             callType: 'in_app',
@@ -129,7 +145,11 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
         let session = index_js_1.db.getCallSession(callId);
         if (!session) {
             // Auto-create in-app direct call session for immediate connection
-            const userId = req.body?.userId || req.query?.userId || 'usr_synthetic_alex';
+            const userId = req.body?.userId || req.query?.userId || req.userId;
+            if (!userId) {
+                res.status(400).json({ error: 'userId is required' });
+                return;
+            }
             const roomName = `room_${userId}_${Date.now()}`;
             session = {
                 id: callId,
@@ -329,7 +349,11 @@ exports.aiCallRouter.post('/:id/end', (req, res) => {
  */
 exports.aiCallRouter.get('/history', (req, res) => {
     try {
-        const userId = req.query.userId || 'usr_synthetic_alex';
+        const userId = req.query.userId || req.userId;
+        if (!userId) {
+            res.status(400).json({ error: 'userId is required' });
+            return;
+        }
         const list = [];
         for (const session of index_js_1.db.callSessions.values()) {
             if (session.userId === userId && ['completed', 'rejected', 'unanswered', 'failed'].includes(session.status)) {
@@ -349,7 +373,11 @@ exports.aiCallRouter.get('/history', (req, res) => {
  */
 exports.aiCallRouter.post('/push-token', (req, res) => {
     try {
-        const { userId = 'usr_synthetic_alex', token, platform } = req.body;
+        const { userId = req.userId, token, platform } = req.body;
+        if (!userId) {
+            res.status(400).json({ error: 'userId is required' });
+            return;
+        }
         if (!token) {
             res.status(400).json({ error: 'Push token is required' });
             return;
@@ -367,7 +395,11 @@ exports.aiCallRouter.post('/push-token', (req, res) => {
  */
 exports.aiCallRouter.post('/trigger-test', async (req, res) => {
     try {
-        const { userId = 'usr_synthetic_alex', delaySeconds = 0 } = req.body;
+        const { userId = req.userId, delaySeconds = 0 } = req.body;
+        if (!userId) {
+            res.status(400).json({ error: 'userId is required' });
+            return;
+        }
         const callId = `call_${userId}_${Date.now()}`;
         const roomName = `room_${userId}_${Date.now()}`;
         const session = {

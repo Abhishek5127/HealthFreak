@@ -189,7 +189,7 @@ Return STRICT JSON matching this schema:
         const coachInsight = nutritionDatabase_js_1.MealNutritionService.generateCoachInsight(userContext?.name || 'Alex', userContext?.healthGoals || ['Metabolic fitness', 'Weight management'], totalNutrition, visionData.mealType);
         return {
             id: mealId,
-            userId: 'usr_synthetic_alex',
+            userId: userContext?.userId || '',
             mealName: visionData.mealName,
             mealType: visionData.mealType,
             timestamp: now,

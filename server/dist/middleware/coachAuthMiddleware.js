@@ -5,9 +5,9 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.verifyCoachSignature = verifyCoachSignature;
 const crypto_1 = __importDefault(require("crypto"));
-const index_js_1 = require("../config/index.js");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
-const index_js_2 = require("../db/index.js");
+const index_js_1 = require("../db/index.js");
+const secrets_js_1 = require("../config/secrets.js");
 const INACTIVE_STATUSES = new Set([
     'completed',
     'failed',
@@ -44,7 +44,7 @@ async function fetchCallRecord(callId) {
         catch { }
     }
     // 3. Fallback to in-memory call sessions
-    const memSession = index_js_2.db.getCallSession(callId);
+    const memSession = index_js_1.db.getCallSession(callId);
     if (memSession) {
         return { userId: memSession.userId, status: memSession.status };
     }
@@ -82,7 +82,7 @@ async function verifyCoachSignature(req, res, next) {
         return;
     }
     // 3. HMAC Secret Check
-    const secret = process.env.COACH_HMAC_SECRET || index_js_1.config.coach?.hmacSecret || '';
+    const secret = (0, secrets_js_1.getCoachHmacSecret)();
     if (!secret) {
         res.status(401).json({ success: false, error: 'COACH_HMAC_SECRET not configured on server' });
         return;

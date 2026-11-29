@@ -40,7 +40,7 @@ exports.authRouter.post('/sync-profile', authMiddleware_js_1.authenticateSupabas
                         authProvider: row.auth_provider || 'google',
                         dateOfBirth: row.date_of_birth,
                         age: row.age,
-                        heightCm: parseFloat(row.height_cm || '170.0'),
+                        heightCm: row.height_cm ? parseFloat(row.height_cm) : null,
                         biologicalSex: row.biological_sex,
                         preferredLanguage: row.preferred_language || 'hinglish',
                         timezone: row.timezone || 'Asia/Kolkata',
@@ -55,7 +55,7 @@ exports.authRouter.post('/sync-profile', authMiddleware_js_1.authenticateSupabas
                     // Idempotent insertion for first-time sign-in
                     const insertResult = await pool.query(`INSERT INTO profiles (
                 id, name, email, avatar_url, onboarding_completed, auth_provider, height_cm, created_at, updated_at
-              ) VALUES ($1, $2, $3, $4, FALSE, 'google', 170.0, NOW(), NOW())
+              ) VALUES ($1, $2, $3, $4, FALSE, 'google', NULL, NOW(), NOW())
               ON CONFLICT (id) DO UPDATE SET
                 email = COALESCE(profiles.email, EXCLUDED.email),
                 avatar_url = COALESCE(profiles.avatar_url, EXCLUDED.avatar_url),
@@ -69,7 +69,7 @@ exports.authRouter.post('/sync-profile', authMiddleware_js_1.authenticateSupabas
                         avatarUrl: newRow.avatar_url,
                         onboardingCompleted: Boolean(newRow.onboarding_completed),
                         authProvider: newRow.auth_provider || 'google',
-                        heightCm: parseFloat(newRow.height_cm || '170.0'),
+                        heightCm: newRow.height_cm ? parseFloat(newRow.height_cm) : null,
                         preferredLanguage: newRow.preferred_language || 'hinglish',
                         timezone: newRow.timezone || 'Asia/Kolkata',
                         createdAt: newRow.created_at?.toISOString?.() || new Date().toISOString(),
@@ -91,7 +91,7 @@ exports.authRouter.post('/sync-profile', authMiddleware_js_1.authenticateSupabas
                 avatarUrl: googleAvatar,
                 onboardingCompleted: false,
                 authProvider: 'google',
-                heightCm: 170.0,
+                heightCm: null,
                 preferredLanguage: 'hinglish',
                 timezone: 'Asia/Kolkata',
                 createdAt: new Date().toISOString(),
@@ -104,6 +104,45 @@ exports.authRouter.post('/sync-profile', authMiddleware_js_1.authenticateSupabas
             isNewUser: !profile.onboardingCompleted,
             profile,
         });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+/**
+ * POST /api/auth/update-avatar
+ * Persists user chosen avatar to memory and database
+ */
+exports.authRouter.post('/update-avatar', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        if (!userId) {
+            res.status(401).json({ success: false, error: 'Unauthorized' });
+            return;
+        }
+        const { avatarUrl } = req.body;
+        if (!avatarUrl) {
+            res.status(400).json({ success: false, error: 'avatarUrl is required' });
+            return;
+        }
+        // Update in-memory
+        let profile = healthMemoryStore_js_1.healthMemoryStore.profiles.get(userId);
+        if (profile) {
+            profile.avatarUrl = avatarUrl;
+            profile.updatedAt = new Date().toISOString();
+            healthMemoryStore_js_1.healthMemoryStore.profiles.set(userId, profile);
+        }
+        // Update in database
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        if (pool) {
+            try {
+                await pool.query(`UPDATE profiles SET avatar_url = $1, updated_at = NOW() WHERE id = $2;`, [avatarUrl, userId]);
+            }
+            catch (dbErr) {
+                console.warn('[AuthRouter] update-avatar DB error:', dbErr.message);
+            }
+        }
+        res.json({ success: true, avatarUrl });
     }
     catch (err) {
         res.status(500).json({ success: false, error: err.message });

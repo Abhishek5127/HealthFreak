@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MealStore = void 0;
 const nutritionDatabase_js_1 = require("../services/nutritionDatabase.js");
+const syntheticUsers_js_1 = require("../fixtures/syntheticUsers.js");
 class MealStore {
     static instance;
     meals = new Map();
@@ -48,7 +49,7 @@ class MealStore {
         const bfMicros = nutritionDatabase_js_1.MealNutritionService.calculateMicronutrients(breakfastFoods);
         const breakfastMeal = {
             id: 'meal_seed_breakfast_today',
-            userId: 'usr_synthetic_alex',
+            userId: syntheticUsers_js_1.SYNTHETIC_USER_ALEX_ID,
             mealName: 'Poha & Boiled Eggs Breakfast',
             mealType: 'breakfast',
             timestamp: `${today}T08:30:00.000Z`,

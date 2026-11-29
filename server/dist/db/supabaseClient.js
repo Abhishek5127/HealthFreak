@@ -4,6 +4,9 @@ exports.SupabaseDb = void 0;
 const pg_1 = require("pg");
 const supabase_js_1 = require("@supabase/supabase-js");
 const index_js_1 = require("../config/index.js");
+// Configure PostgreSQL DATE parser (OID 1082) to strictly return 'YYYY-MM-DD' strings
+// to avoid local/UTC timezone distortion across date boundaries
+pg_1.types.setTypeParser(1082, (val) => val);
 let pool = null;
 let supabaseClient = null;
 class SupabaseDb {
@@ -15,6 +18,14 @@ class SupabaseDb {
             supabaseClient = (0, supabase_js_1.createClient)(index_js_1.config.supabase.url || 'https://placeholder.supabase.co', index_js_1.config.supabase.serviceRoleKey || index_js_1.config.supabase.anonKey || 'placeholder');
         }
         return supabaseClient;
+    }
+    static testPoolActive = false;
+    static setPoolForTesting(testPool) {
+        pool = testPool;
+        this.testPoolActive = Boolean(testPool);
+    }
+    static isTestPool() {
+        return this.testPoolActive;
     }
     static getPool() {
         if (!index_js_1.config.supabase.databaseUrl) {
@@ -75,6 +86,7 @@ class SupabaseDb {
                 'call_transcript_turns', // 005
                 'call_extraction_jobs', // 005
                 'issue_history', // 006
+                'user_commitments', // 008
             ];
             const tableRes = await p.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY($1)`, [requiredTables]);
             const existingTables = new Set(tableRes.rows.map((r) => r.table_name));
@@ -83,14 +95,18 @@ class SupabaseDb {
                     missing.push(`table:${t}`);
                 }
             }
-            // Check migration 006 specific columns
+            // Check migration 005 and 006 specific columns
             const requiredColumns = [
+                { table: 'calls', column: 'summary' },
+                { table: 'calls', column: 'key_takeaways' },
                 { table: 'scheduled_followups', column: 'issue_id' },
                 { table: 'health_conditions', column: 'source_issue_id' },
                 { table: 'exercise_plans', column: 'constraint_issue_ids' },
                 { table: 'exercise_plans', column: 'is_stale' },
             ];
             const colRes = await p.query(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND (table_name, column_name) IN (
+          ('calls', 'summary'),
+          ('calls', 'key_takeaways'),
           ('scheduled_followups', 'issue_id'),
           ('health_conditions', 'source_issue_id'),
           ('exercise_plans', 'constraint_issue_ids'),
@@ -101,6 +117,23 @@ class SupabaseDb {
                 if (!existingCols.has(`${req.table}.${req.column}`)) {
                     missing.push(`column:${req.table}.${req.column}`);
                 }
+            }
+            // Check migration 009 profile column state (Rule H2: name nullable, height_cm default removed)
+            const profColRes = await p.query(`SELECT column_name, is_nullable, column_default FROM information_schema.columns 
+         WHERE table_schema = 'public' AND table_name = 'profiles' AND column_name IN ('name', 'height_cm')`);
+            for (const row of profColRes.rows) {
+                if (row.column_name === 'name' && row.is_nullable !== 'YES') {
+                    missing.push('constraint:profiles.name_is_not_nullable');
+                }
+                if (row.column_name === 'height_cm' && row.column_default !== null) {
+                    missing.push('constraint:profiles.height_cm_has_default');
+                }
+            }
+            // Check migration 007 security policies (zero synthetic alex backdoor policies)
+            const backdoorPattern = `%${['usr', 'synthetic', 'alex'].join('_')}%`;
+            const polRes = await p.query(`SELECT count(*)::int as count FROM pg_policies WHERE qual LIKE $1 OR with_check LIKE $1`, [backdoorPattern]);
+            if (polRes.rows[0]?.count > 0) {
+                missing.push(`security:backdoor_policies_detected(${polRes.rows[0].count})`);
             }
             return {
                 migrations_ok: missing.length === 0,
@@ -124,7 +157,7 @@ class SupabaseDb {
         try {
             // 1. Ensure user profile exists to satisfy foreign key
             await p.query(`INSERT INTO profiles (id, name, height_cm, created_at, updated_at)
-         VALUES ($1, $2, 175.0, NOW(), NOW())
+         VALUES ($1, $2, NULL, NOW(), NOW())
          ON CONFLICT (id) DO NOTHING;`, [meal.userId, meal.userId.replace('usr_', '')]);
             // 2. Upsert Meal
             await p.query(`

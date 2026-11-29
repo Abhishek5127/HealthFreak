@@ -62,10 +62,9 @@ class HealthHistoryService {
         const latestWeight = [...measurements]
             .filter((m) => m.measurementType === 'weight_kg')
             .sort((a, b) => new Date(b.measuredDate).getTime() - new Date(a.measuredDate).getTime())[0];
-        const heightCm = profile?.heightCm || 175;
-        if (!latestWeight)
+        if (!profile?.heightCm || !latestWeight)
             return null;
-        const heightM = heightCm / 100;
+        const heightM = profile.heightCm / 100;
         const bmi = Math.round((latestWeight.value / (heightM * heightM)) * 10) / 10;
         let category = 'Normal';
         if (bmi < 18.5)
