@@ -8,7 +8,9 @@ import {
   TextInput,
   BackHandler,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { Image as ExpoImage } from 'expo-image';
 import { RemoteAssets } from '../../constants/remoteAssets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -210,7 +212,8 @@ export const OnboardingFlow: React.FC = () => {
     let isMounted = true;
     const urls = goalsList.map((g) => g.image.uri);
 
-    Promise.allSettled(urls.map((u) => ExpoImage.prefetch(u)))
+    // Prefetch all images with memory-disk cache policy so they remain immediately available
+    Promise.allSettled(urls.map((u) => ExpoImage.prefetch(u, 'memory-disk')))
       .then(() => {
         if (isMounted) setIsImagesLoading(false);
       })
@@ -218,9 +221,10 @@ export const OnboardingFlow: React.FC = () => {
         if (isMounted) setIsImagesLoading(false);
       });
 
+    // Generous fallback safety timeout (12s) to prevent locking in completely offline / airplane mode
     const timer = setTimeout(() => {
       if (isMounted) setIsImagesLoading(false);
-    }, 2500);
+    }, 12000);
 
     return () => {
       isMounted = false;
@@ -358,6 +362,33 @@ export const OnboardingFlow: React.FC = () => {
   const isHairGoal = selectedGoal === 'hair_health';
   const isHormonalGoal = selectedGoal === 'pcos_pcod';
 
+  // Strict Photo Loading Gate: Keep the entire form hidden until photos are prefetched & cached
+  if (currentStep === 1 && isImagesLoading) {
+    return (
+      <View
+        style={[
+          styles.root,
+          styles.centerFullLoading,
+          { backgroundColor: Colors.background, paddingTop: insets.top, paddingBottom: insets.bottom },
+        ]}
+      >
+        <StatusBar style="light" />
+        <View style={styles.centerLoadingContainer}>
+          <ExpoImage
+            source={{ uri: RemoteAssets.logo.mascotGif }}
+            style={styles.loadingLogoGif}
+            contentFit="contain"
+            autoplay
+            cachePolicy="memory-disk"
+          />
+          <Text style={styles.loadingBrandTitle}>Health Freak</Text>
+          <Text style={styles.loadingSubtitle}>Personalizing your wellness journey...</Text>
+          <ActivityIndicator size="small" color={Colors.forestGreenLight} style={{ marginTop: 24 }} />
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.root, { backgroundColor: Colors.background }]}>
       {/* Top Header & Step Progress Bar */}
@@ -396,79 +427,71 @@ export const OnboardingFlow: React.FC = () => {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* new comment*/}
+        {/* STEP 1: PRIMARY GOAL SELECTION */}
         {currentStep === 1 && (
-          isImagesLoading ? (
-            <View style={styles.centerLoadingContainer}>
-              <ExpoImage
-                source={{ uri: RemoteAssets.logo.mascotGif }}
-                style={styles.loadingLogoGif}
-                contentFit="contain"
-                autoplay
-                cachePolicy="memory-disk"
-              />
-              <Text style={styles.loadingBrandTitle}>Health Freak</Text>
-              <Text style={styles.loadingSubtitle}>Personalizing your wellness journey...</Text>
+          <View>
+            <View style={styles.questionHeader}>
+              <Text style={styles.stepQuestion}>
+                What is your <Text style={styles.serifAccent}>primary focus</Text>?
+              </Text>
+              <Text style={styles.stepSubtitle}>
+                Select your core health goal. We’ll calibrate your exact daily calories, protein targets, carbs, and habits accordingly.
+              </Text>
             </View>
-          ) : (
-            <View>
-              <View style={styles.questionHeader}>
-                <Text style={styles.stepQuestion}>
-                  What is your <Text style={styles.serifAccent}>primary focus</Text>?
-                </Text>
-                <Text style={styles.stepSubtitle}>
-                  Select your core health goal. We’ll calibrate your exact daily calories, protein targets, carbs, and habits accordingly.
-                </Text>
-              </View>
 
-              <View style={styles.goalsList}>
-                {goalsList.map((g) => {
-                  const isSelected = !isNoneSelected && selectedGoal === g.id;
-                  return (
-                    <Pressable
-                      key={g.id}
-                      style={[
-                        styles.goalCard,
-                        isSelected && [styles.goalCardActive, { borderColor: g.color }],
-                      ]}
-                      onPress={() => {
-                        triggerHaptic('selection');
-                        setIsNoneSelected(false);
-                        setSelectedGoal(g.id);
-                        // Set smart default target weights based on goal
-                        if (g.id === 'weight_gain' && targetWeightKg <= currentWeightKg) {
-                          setTargetWeightKg(currentWeightKg + 6);
-                        } else if (g.id === 'weight_loss' && targetWeightKg >= currentWeightKg) {
-                          setTargetWeightKg(Math.max(45, currentWeightKg - 6));
-                        }
-                      }}
-                    >
-                      {/* Header Row: Title on Left, Radio Indicator on Right */}
-                      <View style={styles.goalHeaderRow}>
-                        <Text
-                          style={[styles.goalCardTitle, isSelected && { color: '#FFFFFF' }]}
-                          numberOfLines={1}
-                        >
-                          {g.title}
-                        </Text>
-                        <View style={[styles.radioCircle, isSelected && { borderColor: g.color }]}>
-                          {isSelected && <View style={[styles.radioDot, { backgroundColor: g.color }]} />}
-                        </View>
+            <View style={styles.goalsList}>
+              {goalsList.map((g) => {
+                const isSelected = !isNoneSelected && selectedGoal === g.id;
+                return (
+                  <Pressable
+                    key={g.id}
+                    style={[
+                      styles.goalCard,
+                      isSelected && [styles.goalCardActive, { borderColor: g.color }],
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      setIsNoneSelected(false);
+                      setSelectedGoal(g.id);
+                      // Set smart default target weights based on goal
+                      if (g.id === 'weight_gain' && targetWeightKg <= currentWeightKg) {
+                        setTargetWeightKg(currentWeightKg + 6);
+                      } else if (g.id === 'weight_loss' && targetWeightKg >= currentWeightKg) {
+                        setTargetWeightKg(Math.max(45, currentWeightKg - 6));
+                      }
+                    }}
+                  >
+                    {/* Header Row: Title on Left, Radio Indicator on Right */}
+                    <View style={styles.goalHeaderRow}>
+                      <Text
+                        style={[styles.goalCardTitle, isSelected && { color: '#FFFFFF' }]}
+                        numberOfLines={1}
+                      >
+                        {g.title}
+                      </Text>
+                      <View style={[styles.radioCircle, isSelected && { borderColor: g.color }]}>
+                        {isSelected && <View style={[styles.radioDot, { backgroundColor: g.color }]} />}
                       </View>
+                    </View>
 
-                      {/* Full-width 16:9 Illustration (Full Natural Height) */}
-                      <View style={styles.goalImageContainer}>
-                        <ExpoImage
-                          source={g.image}
-                          style={styles.goalImage}
-                          contentFit="cover"
-                          cachePolicy="memory-disk"
-                          transition={200}
-                        />
-                      </View>
-                    </Pressable>
-                  );
-                })}
+                    {/* Full-width 16:9 Illustration (Full Natural Height) */}
+                    <View style={styles.goalImageContainer}>
+                      <ActivityIndicator
+                        size="small"
+                        color={Colors.forestGreenLight}
+                        style={styles.imageLoaderPlaceholder}
+                      />
+                      <ExpoImage
+                        source={g.image}
+                        style={styles.goalImage}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                        transition={200}
+                      />
+                    </View>
+                  </Pressable>
+                );
+              })}
 
               {/* None of the Above Option */}
               <Pressable
@@ -513,7 +536,7 @@ export const OnboardingFlow: React.FC = () => {
               </Pressable>
             </View>
           </View>
-        ))}
+        )}
 
         {/* ============================================================== */}
         {/* STEP 2: DYNAMIC SUB-OPTIONS & MEASUREMENTS                    */}
@@ -1429,11 +1452,15 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingBottom: 24,
   },
+  centerFullLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   centerLoadingContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 100,
-    minHeight: 460,
+    paddingVertical: 40,
   },
   loadingLogoGif: {
     width: 140,
@@ -1501,7 +1528,18 @@ const styles = StyleSheet.create({
     aspectRatio: 1672 / 941,
     borderRadius: 14,
     overflow: 'hidden',
-    backgroundColor: '#121714',
+    backgroundColor: '#161C18',
+    position: 'relative',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  imageLoaderPlaceholder: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    marginTop: -10,
+    marginLeft: -10,
+    zIndex: 1,
   },
   goalImage: {
     width: '100%',

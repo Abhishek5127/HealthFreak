@@ -55,7 +55,9 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const waveScale2 = useSharedValue(1);
   const isMountedRef = useRef<boolean>(true);
   const userProfileRef = useRef(userProfile);
-  userProfileRef.current = userProfile;
+  useEffect(() => {
+    userProfileRef.current = userProfile;
+  }, [userProfile]);
 
   const callId = call?.id;
   const callUserId = call?.userId;
