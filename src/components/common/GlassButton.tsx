@@ -23,8 +23,6 @@ import * as Haptics from 'expo-haptics';
 import { Typography } from '../../theme/typography';
 import {
   getGlassTheme,
-  SPECULAR_LEFT,
-  SPECULAR_RIGHT,
   GRAIN_TEXTURE,
 } from '../../utils/glassTheme';
 
@@ -111,8 +109,6 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     transform: [{ scale: scale.value }],
   }));
 
-  const specularCapWidth = Math.min(borderRadius, 32);
-
   return (
     <Animated.View
       style={[
@@ -170,25 +166,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
           pointerEvents="none"
         />
 
-        {/* 3. Inset 3D Specular Curvature Caps */}
-        <View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, styles.specularWrapper, { borderRadius }]}
-        >
-          <Image
-            source={SPECULAR_LEFT}
-            style={[styles.specularCap, { width: specularCapWidth, height }]}
-            contentFit="fill"
-          />
-          <View style={styles.specularFlexSpacer} />
-          <Image
-            source={SPECULAR_RIGHT}
-            style={[styles.specularCap, { width: specularCapWidth, height }]}
-            contentFit="fill"
-          />
-        </View>
-
-        {/* 4. Top Specular Sheen Line */}
+        {/* 3. Top Specular Sheen Line */}
         <View
           pointerEvents="none"
           style={[
@@ -266,18 +244,6 @@ const styles = StyleSheet.create({
   },
   grainTexture: {
     opacity: 0.055,
-  },
-  specularWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    opacity: 0.22,
-  },
-  specularCap: {
-    opacity: 0.9,
-  },
-  specularFlexSpacer: {
-    flex: 1,
   },
   topSheenLine: {
     position: 'absolute',

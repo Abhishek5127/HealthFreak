@@ -22,8 +22,6 @@ import Animated, {
 import * as Haptics from 'expo-haptics';
 import { ChevronsUpDown } from 'lucide-react-native';
 
-const SPECULAR_LEFT = require('../../../assets/liquidGlass/specular-map-left.png');
-const SPECULAR_RIGHT = require('../../../assets/liquidGlass/specular-map-right.png');
 const GRAIN_TEXTURE = require('../../../assets/images/glass_grain_texture.png');
 
 export type IOSGlassVariant = 'frostedDark' | 'frostedOlive' | 'frostedCoral';
@@ -166,25 +164,10 @@ export const IOSControlCenterGlassButton: React.FC<IOSControlCenterGlassButtonPr
           pointerEvents="none"
         />
 
-        {/* 3. Inset 3D Specular Curvature Caps (from liquid-glass lens reflections) */}
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.specularWrapper, { borderRadius }]}>
-          <Image
-            source={SPECULAR_LEFT}
-            style={[styles.specularCap, { width: height / 2, height }]}
-            contentFit="fill"
-          />
-          <View style={styles.specularFlexSpacer} />
-          <Image
-            source={SPECULAR_RIGHT}
-            style={[styles.specularCap, { width: height / 2, height }]}
-            contentFit="fill"
-          />
-        </View>
-
-        {/* 4. Top Specular Sheen Line (Incidence Light) */}
+        {/* 3. Top Specular Sheen Line (Incidence Light) */}
         <View pointerEvents="none" style={styles.topSheenLine} />
 
-        {/* 5. Capsule Content */}
+        {/* 4. Capsule Content */}
         {loading ? (
           <View style={styles.contentRow}>
             <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 10 }} />
@@ -292,19 +275,6 @@ const styles = StyleSheet.create({
   // Grain Texture
   grainTexture: {
     opacity: 0.055,
-  },
-  // Specular Curvature Maps
-  specularWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    opacity: 0.22,
-  },
-  specularCap: {
-    opacity: 0.9,
-  },
-  specularFlexSpacer: {
-    flex: 1,
   },
   // Top Specular Sheen
   topSheenLine: {

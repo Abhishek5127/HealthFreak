@@ -1,7 +1,5 @@
 import { Platform } from 'react-native';
 
-export const SPECULAR_LEFT = require('../../assets/liquidGlass/specular-map-left.png');
-export const SPECULAR_RIGHT = require('../../assets/liquidGlass/specular-map-right.png');
 export const GRAIN_TEXTURE = require('../../assets/images/glass_grain_texture.png');
 
 export interface GlassTheme {

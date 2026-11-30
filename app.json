@@ -95,8 +95,7 @@
             }
           ]
         }
-      ],
-      "./plugins/withWidgetIcon"
+      ]
     ],
     "extra": {
       "eas": {

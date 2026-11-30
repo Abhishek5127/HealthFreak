@@ -19,8 +19,6 @@ import { TabType } from '../../types';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
-const SPECULAR_LEFT = require('../../../assets/liquidGlass/specular-map-left.png');
-const SPECULAR_RIGHT = require('../../../assets/liquidGlass/specular-map-right.png');
 const GRAIN_TEXTURE = require('../../../assets/images/glass_grain_texture.png');
 
 interface BottomTabBarProps {
@@ -81,25 +79,10 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
             pointerEvents="none"
           />
 
-          {/* 3. Inset 3D Specular Curvature Caps from physical liquid glass lens maps */}
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.specularWrapper]}>
-            <Image
-              source={SPECULAR_LEFT}
-              style={styles.specularCap}
-              contentFit="fill"
-            />
-            <View style={styles.specularFlexSpacer} />
-            <Image
-              source={SPECULAR_RIGHT}
-              style={styles.specularCap}
-              contentFit="fill"
-            />
-          </View>
-
-          {/* 4. Top Specular Sheen Line (Incidence Light) */}
+          {/* 3. Top Specular Sheen Line (Incidence Light) */}
           <View pointerEvents="none" style={styles.topSheenLine} />
 
-          {/* 5. Interactive Tab Buttons */}
+          {/* 4. Interactive Tab Buttons */}
           <View style={styles.tabBarInner}>
             {TABS.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -199,21 +182,6 @@ const styles = StyleSheet.create({
   grainTexture: {
     opacity: 0.055,
     borderRadius: 32,
-  },
-  specularWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    opacity: 0.22,
-    borderRadius: 32,
-  },
-  specularCap: {
-    width: 32,
-    height: 64,
-    opacity: 0.9,
-  },
-  specularFlexSpacer: {
-    flex: 1,
   },
   topSheenLine: {
     position: 'absolute',

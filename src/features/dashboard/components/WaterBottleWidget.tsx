@@ -28,8 +28,6 @@ import { Colors } from '../../../theme/colors';
 import { Typography } from '../../../theme/typography';
 import { GlassButton } from '../../../components/common/GlassButton';
 import {
-  SPECULAR_LEFT,
-  SPECULAR_RIGHT,
   GRAIN_TEXTURE,
 } from '../../../utils/glassTheme';
 
@@ -138,25 +136,10 @@ export const WaterBottleWidget: React.FC<WaterBottleWidgetProps> = ({
           pointerEvents="none"
         />
 
-        {/* 3. Inset 3D Specular Curvature Caps */}
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.specularWrapper]}>
-          <Image
-            source={SPECULAR_LEFT}
-            style={styles.specularCap}
-            contentFit="fill"
-          />
-          <View style={styles.specularFlexSpacer} />
-          <Image
-            source={SPECULAR_RIGHT}
-            style={styles.specularCap}
-            contentFit="fill"
-          />
-        </View>
-
-        {/* 4. Top Specular Sheen Line (Incidence Light) */}
+        {/* 3. Top Specular Sheen Line (Incidence Light) */}
         <View pointerEvents="none" style={styles.topSheenLine} />
 
-        {/* 5. Card Content Inner */}
+        {/* 4. Card Content Inner */}
         <View style={styles.contentInner}>
           {/* Top Header */}
           <View style={styles.headerRow}>
@@ -364,21 +347,6 @@ const styles = StyleSheet.create({
   grainTexture: {
     opacity: 0.055,
     borderRadius: 24,
-  },
-  specularWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    opacity: 0.22,
-    borderRadius: 24,
-  },
-  specularCap: {
-    width: 24,
-    height: '100%',
-    opacity: 0.9,
-  },
-  specularFlexSpacer: {
-    flex: 1,
   },
   topSheenLine: {
     position: 'absolute',
