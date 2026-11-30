@@ -517,6 +517,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         diet_type: assessment.dietaryPreference,
         activity_level: assessment.activityLevel,
         water_goal_ml: assessment.waterIntakeLiters ? Math.round(assessment.waterIntakeLiters * 1000) : undefined,
+        language: (assessment.language || 'Hinglish').toLowerCase(),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
       };
       const res = await fetchWithAuth(`${backendUrl}/api/profile/onboarding`, {

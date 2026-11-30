@@ -64,6 +64,7 @@ export interface UserSurveyAssessment {
   gender: GenderType;
   activityLevel: ActivityLevel;
   dietaryPreference: DietaryPreference;
+  language?: LanguagePreference;
   weightPace?: 'steady' | 'moderate' | 'rapid';
   skinType?: SkinType;
   skinConcerns?: string[];

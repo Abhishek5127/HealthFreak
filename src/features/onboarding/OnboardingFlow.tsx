@@ -293,6 +293,7 @@ export const OnboardingFlow: React.FC = () => {
         gender,
         activityLevel,
         dietaryPreference,
+        language: selectedLang,
         weightPace,
         skinType,
         skinConcerns: selectedSkinConcerns,

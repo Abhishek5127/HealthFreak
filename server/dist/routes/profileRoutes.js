@@ -46,8 +46,11 @@ exports.profileRouter.post('/onboarding', async (req, res) => {
         // Map fields
         const biologicalSex = data.gender || null;
         const goal = data.primary_goal || null;
-        const preferredLang = data.language || null;
-        const tz = data.timezone || null;
+        const rawLang = data.language ? data.language.trim().toLowerCase() : null;
+        const preferredLang = rawLang
+            ? (rawLang.startsWith('en') ? 'en' : (rawLang.startsWith('hi') && !rawLang.includes('ing') ? 'hi' : 'hinglish'))
+            : null;
+        const tz = data.timezone ? data.timezone.trim() : null;
         let updatedProfile = null;
         if (pool) {
             // 1. Check existing profile row
@@ -91,9 +94,9 @@ exports.profileRouter.post('/onboarding', async (req, res) => {
                 addField('step_goal', data.step_goal);
             if (data.water_goal_ml !== undefined)
                 addField('water_goal_ml', data.water_goal_ml);
-            if (preferredLang !== undefined)
+            if (preferredLang)
                 addField('preferred_language', preferredLang);
-            if (tz !== undefined)
+            if (tz)
                 addField('timezone', tz);
             if (data.preferred_call_time !== undefined)
                 addField('preferred_call_time', data.preferred_call_time);
@@ -111,6 +114,15 @@ exports.profileRouter.post('/onboarding', async (req, res) => {
                 updatedProfile = uRes.rows[0];
             }
             else {
+                // Ensure NOT NULL columns have valid defaults for new profile rows
+                if (!fields.some((f) => f.startsWith('preferred_language'))) {
+                    values.push('hinglish');
+                    fields.push(`preferred_language = $${values.length}`);
+                }
+                if (!fields.some((f) => f.startsWith('timezone'))) {
+                    values.push('Asia/Kolkata');
+                    fields.push(`timezone = $${values.length}`);
+                }
                 // Insert new profile
                 const cols = ['id', ...fields.map(f => f.split(' = ')[0])];
                 const valPlaceholders = ['$1', ...fields.map((_, i) => `$${i + 2}`)];
@@ -191,8 +203,8 @@ exports.profileRouter.post('/onboarding', async (req, res) => {
                 dateOfBirth: data.date_of_birth ?? p.dateOfBirth,
                 age: data.age ?? p.age,
                 biologicalSex: biologicalSex ?? p.biologicalSex,
-                preferredLanguage: preferredLang ?? p.preferredLanguage,
-                timezone: tz ?? p.timezone,
+                preferredLanguage: preferredLang || p.preferredLanguage || 'hinglish',
+                timezone: tz || p.timezone || 'Asia/Kolkata',
                 onboardingCompleted: true,
             };
             healthMemoryStore_js_1.healthMemoryStore.profiles.set(userId, memProfile);
