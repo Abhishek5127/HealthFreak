@@ -7,6 +7,7 @@ import {
   ScrollView,
   TextInput,
   BackHandler,
+  Alert,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { RemoteAssets } from '../../constants/remoteAssets';
@@ -29,7 +30,9 @@ import {
   Sun,
   Compass,
   Zap,
+  LogOut,
 } from 'lucide-react-native';
+import { useAuth } from '../../state/AuthContext';
 import { useApp } from '../../state/AppContext';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
@@ -48,7 +51,8 @@ import { calculatePersonalizedNutrition } from '../../services/nutritionCalculat
 
 export const OnboardingFlow: React.FC = () => {
   const insets = useSafeAreaInsets();
-  const { applySurveyAssessment, setActiveModal, triggerHaptic } = useApp();
+  const { userProfile, applySurveyAssessment, setActiveModal, triggerHaptic } = useApp();
+  const { signOut } = useAuth();
 
   const [currentStep, setCurrentStep] = useState<number>(1);
 
@@ -302,23 +306,52 @@ export const OnboardingFlow: React.FC = () => {
     }
   };
 
+  const canGoBack = currentStep > 1 || Boolean(userProfile?.onboardingCompleted);
+
+  const handleSignOut = () => {
+    Alert.alert(
+      'Sign Out',
+      'Are you sure you want to sign out and exit onboarding?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out',
+          style: 'destructive',
+          onPress: () => {
+            signOut().catch(() => {});
+          },
+        },
+      ]
+    );
+  };
+
   const handleBack = () => {
     triggerHaptic('selection');
     if (currentStep > 1) {
       setCurrentStep(currentStep - 1);
-    } else {
+    } else if (userProfile?.onboardingCompleted) {
       setActiveModal(null);
+    } else {
+      handleSignOut();
     }
   };
 
   // Intercept Android hardware back button to navigate backwards through onboarding steps
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      handleBack();
+      if (currentStep > 1) {
+        handleBack();
+        return true;
+      }
+      if (userProfile?.onboardingCompleted) {
+        setActiveModal(null);
+        return true;
+      }
+      handleSignOut();
       return true;
     });
     return () => sub.remove();
-  }, [currentStep]);
+  }, [currentStep, userProfile?.onboardingCompleted]);
 
   const isWeightGoal = selectedGoal === 'weight_gain' || selectedGoal === 'weight_loss';
   const isSkinGoal = selectedGoal === 'acne_control' || selectedGoal === 'skincare_glow';
@@ -329,9 +362,15 @@ export const OnboardingFlow: React.FC = () => {
     <View style={[styles.root, { backgroundColor: Colors.background }]}>
       {/* Top Header & Step Progress Bar */}
       <View style={[styles.headerRow, { paddingTop: Math.max(insets.top, 14) }]}>
-        <Pressable style={styles.backButton} onPress={handleBack} hitSlop={12}>
-          <ChevronLeft size={22} color={Colors.textPrimary} />
-        </Pressable>
+        {canGoBack ? (
+          <Pressable style={styles.backButton} onPress={handleBack} hitSlop={12}>
+            <ChevronLeft size={22} color={Colors.textPrimary} />
+          </Pressable>
+        ) : (
+          <Pressable style={styles.backButton} onPress={handleSignOut} hitSlop={12}>
+            <LogOut size={18} color={Colors.textSecondary} />
+          </Pressable>
+        )}
 
         <View style={styles.progressContainer}>
           <View style={styles.progressTrack}>

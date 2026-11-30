@@ -56,6 +56,7 @@ import { LoadingOverlay } from './src/components/common/LoadingScreen';
 
 const MainAppContent: React.FC = () => {
   const {
+    userProfile,
     activeTab,
     setActiveTab,
     activeModal,
@@ -112,6 +113,21 @@ const MainAppContent: React.FC = () => {
         return <DashboardScreen />;
     }
   };
+
+  // Mandatory Onboarding Gate: If user has not completed onboarding survey, lock app until filled
+  if (!userProfile?.onboardingCompleted) {
+    return (
+      <View style={styles.appContainer}>
+        <StatusBar style="light" />
+        <OnboardingFlow />
+        <LoadingOverlay
+          visible={globalLoading.visible}
+          message={globalLoading.message}
+          submessage={globalLoading.submessage}
+        />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.appContainer}>

@@ -587,6 +587,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Persist assessment to local storage & mark pending server sync
     try {
+      const activeUserId = authProfile?.id || userProfileState.id;
+      if (activeUserId) {
+        await expoSecureStoreAdapter.setItem(
+          `HEALTHFREAK_SURVEY_ASSESSMENT_${activeUserId}`,
+          JSON.stringify(assessment)
+        );
+        await expoSecureStoreAdapter.setItem(
+          `HEALTHFREAK_ONBOARDING_COMPLETED_${activeUserId}`,
+          'true'
+        );
+      }
       await expoSecureStoreAdapter.setItem(
         'HEALTHFREAK_SURVEY_ASSESSMENT',
         JSON.stringify(assessment)
@@ -683,7 +694,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       fetchActivePlan().catch(() => {});
 
       try {
-        const raw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_SURVEY_ASSESSMENT');
+        const activeUserId = authProfile?.id;
+        let raw: string | null = null;
+        if (activeUserId) {
+          raw = await expoSecureStoreAdapter.getItem(`HEALTHFREAK_SURVEY_ASSESSMENT_${activeUserId}`);
+        }
+        if (!raw && (!authProfile || authProfile.onboardingCompleted)) {
+          raw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_SURVEY_ASSESSMENT');
+        }
+
         if (raw) {
           const parsed: UserSurveyAssessment = JSON.parse(raw);
           if (parsed && parsed.calculatedPlan) {
@@ -774,7 +793,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               if (savedActiveAvatar) {
                 parsedProfile.avatarUrl = savedActiveAvatar;
               }
-              setUserProfileState((prev) => ({ ...prev, ...parsedProfile }));
+              setUserProfileState((prev) => ({
+                ...prev,
+                ...parsedProfile,
+                onboardingCompleted:
+                  typeof authProfile?.onboardingCompleted === 'boolean'
+                    ? authProfile.onboardingCompleted
+                    : Boolean(parsedProfile.onboardingCompleted),
+              }));
             }
           } else if (savedActiveAvatar) {
             setUserProfileState((prev) => ({ ...prev, avatarUrl: savedActiveAvatar }));

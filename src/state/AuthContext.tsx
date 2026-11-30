@@ -9,6 +9,7 @@ import {
   signOutFromSupabase,
 } from '../services/auth/googleAuth';
 import { UserProfile } from '../types';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { voiceClient } from '../services/voiceClient';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
 import { getBackendBaseUrl } from '../services/aiChatService';
@@ -154,6 +155,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (response.ok) {
         const json = await response.json();
         if (json.success && json.profile) {
+          const isComplete = Boolean(json.profile.onboardingCompleted);
+          if (isComplete) {
+            expoSecureStoreAdapter
+              .setItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${json.profile.id}`, 'true')
+              .catch(() => {});
+          } else {
+            expoSecureStoreAdapter
+              .removeItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${json.profile.id}`)
+              .catch(() => {});
+          }
+
           const synced: UserProfile = {
             id: json.profile.id,
             name: json.profile.name,
@@ -163,7 +175,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             selectedGoal: 'metabolic_fitness',
             goalLabel: 'Metabolic Fitness & Energy',
             language: 'Hinglish',
-            onboardingCompleted: Boolean(json.profile.onboardingCompleted),
+            onboardingCompleted: isComplete,
             currentMood: 'balanced',
             healthConditions: ['sedentary_desk_job'],
             authProvider: 'google',
@@ -197,7 +209,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       selectedGoal: 'metabolic_fitness',
       goalLabel: 'Metabolic Fitness & Energy',
       language: 'Hinglish',
-      onboardingCompleted: true,
+      onboardingCompleted: false,
       currentMood: 'balanced',
       healthConditions: [],
       authProvider: 'google',
@@ -236,6 +248,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         expoSecureStoreAdapter.setItem(`HEALTHFREAK_USER_AVATAR_${newSession.user.id}`, customAvatar).catch(() => {});
       }
 
+      // Check if this specific user has previously completed onboarding locally
+      const storedOnboarding = await expoSecureStoreAdapter
+        .getItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${newSession.user.id}`)
+        .catch(() => null);
+      const isLocallyCompleted = storedOnboarding === 'true';
+
       // Instant optimistic profile with preserved custom avatar
       const initialProfile: UserProfile = {
         id: newSession.user.id,
@@ -249,7 +267,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         selectedGoal: 'metabolic_fitness',
         goalLabel: 'Metabolic Fitness & Energy',
         language: 'Hinglish',
-        onboardingCompleted: true,
+        onboardingCompleted: isLocallyCompleted,
         currentMood: 'balanced',
         healthConditions: [],
         authProvider: 'google',
@@ -466,8 +484,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.warn('[AuthContext] Voice disconnect error:', voiceErr.message);
       }
 
-      // 1b. Clean up any leftover guest session keys
+      // 1b. Clean up any leftover guest session keys and survey data
       await purgeLegacyGuestStorage();
+      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_SURVEY_ASSESSMENT').catch(() => {});
+      await AsyncStorage.removeItem('@healthfreak_survey_synced').catch(() => {});
 
       // 2. Clear remote Supabase session
       await signOutFromSupabase();
@@ -496,6 +516,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!prev) return null;
       return { ...prev, ...updates };
     });
+
+    if (typeof updates.onboardingCompleted === 'boolean') {
+      const activeId = user?.id || profile?.id;
+      if (activeId) {
+        if (updates.onboardingCompleted) {
+          expoSecureStoreAdapter.setItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${activeId}`, 'true').catch(() => {});
+        } else {
+          expoSecureStoreAdapter.removeItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${activeId}`).catch(() => {});
+        }
+      }
+    }
 
     if (updates.avatarUrl) {
       const avatarUrl = updates.avatarUrl;
