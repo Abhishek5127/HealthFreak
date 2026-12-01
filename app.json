@@ -77,9 +77,9 @@
               "label": "HealthFreak Water Tracker",
               "description": "Tap bottle to add 150ml water and track daily hydration with dynamic smiling bottle",
               "minWidth": "120dp",
-              "minHeight": "120dp",
+              "minHeight": "80dp",
               "targetCellWidth": 2,
-              "targetCellHeight": 2,
+              "targetCellHeight": 1,
               "previewImage": "./assets/water_widget_preview.png",
               "updatePeriodMillis": 1800000
             },
@@ -87,10 +87,20 @@
               "name": "SleepTrackingWidget",
               "label": "HealthFreak Sleep Tracker",
               "description": "1-tap bedtime and wake-up sleep tracker for restorative cellular recovery",
-              "minWidth": "160dp",
-              "minHeight": "110dp",
-              "targetCellWidth": 3,
-              "targetCellHeight": 2,
+              "minWidth": "120dp",
+              "minHeight": "80dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 1,
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "FoodScannerWidget",
+              "label": "HealthFreak Food Scanner",
+              "description": "1-tap AI meal scanner to log food calories and macros instantly",
+              "minWidth": "120dp",
+              "minHeight": "80dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 1,
               "updatePeriodMillis": 1800000
             }
           ]
@@ -99,8 +109,9 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "795b6406-b121-4e16-9d07-0fba0525956e"
+        "projectId": "8943d9e4-d9bd-4449-89f6-bb3e64a0137d"
       }
     },
-    "owner": "decade5127"  }
+    "owner": "aryan-18.2006"
+  }
 }

@@ -17,7 +17,7 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
 }) => {
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>{title}</Text>
+      <Text style={styles.title} numberOfLines={1}>{title}</Text>
       {actionText && (
         <Pressable
           onPress={onActionPress}
@@ -40,6 +40,9 @@ const styles = StyleSheet.create({
     marginVertical: 14,
   },
   title: {
+    flex: 1,
+    minWidth: 0,
+    marginRight: 8,
     color: Colors.textPrimary,
     fontSize: Typography.fontSizes.lg,
     fontFamily: Typography.fontFamilies.serif,
@@ -48,6 +51,7 @@ const styles = StyleSheet.create({
   actionButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
     gap: 2,
   },
   actionPressed: {

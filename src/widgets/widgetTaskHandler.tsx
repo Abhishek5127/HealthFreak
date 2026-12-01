@@ -2,17 +2,45 @@ import React from 'react';
 import type { WidgetTaskHandlerProps } from 'react-native-android-widget';
 import { WaterBottleWidget } from './WaterBottleWidget';
 import { SleepTrackingWidget } from './SleepTrackingWidget';
+import { FoodScannerWidget } from './FoodScannerWidget';
 import {
   getWaterWidgetState,
   addWaterFromWidget,
   getSleepWidgetState,
   startSleepFromWidget,
   wakeUpFromWidget,
+  getNutritionWidgetState,
 } from './widgetStorage';
 
 export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
   const { widgetAction, clickAction, renderWidget, widgetInfo } = props;
   const widgetName = widgetInfo?.widgetName;
+
+  // -------------------------------------------------------------
+  // 0. FOOD SCANNER WIDGET
+  // -------------------------------------------------------------
+  if (widgetName === 'FoodScannerWidget') {
+    switch (widgetAction) {
+      case 'WIDGET_ADDED':
+      case 'WIDGET_UPDATE':
+      case 'WIDGET_RESIZED': {
+        const nutritionState = await getNutritionWidgetState();
+        renderWidget(
+          <FoodScannerWidget
+            caloriesLogged={nutritionState.caloriesLogged}
+            caloriesTarget={nutritionState.caloriesTarget}
+            widgetWidth={widgetInfo?.width}
+            widgetHeight={widgetInfo?.height}
+          />
+        );
+        break;
+      }
+      case 'WIDGET_DELETED':
+      default:
+        break;
+    }
+    return;
+  }
 
   // -------------------------------------------------------------
   // 1. SLEEP TRACKING WIDGET

@@ -251,9 +251,9 @@ export const DashboardScreen: React.FC = () => {
           />
         </Pressable>
 
-        <View style={styles.greetingContainer}>
-          <Text style={styles.welcomeLabel}>{userProfile.name?.trim() ? 'Welcome back' : 'Welcome to HealthFreak'}</Text>
-          {userProfile.name?.trim() ? <Text style={styles.userNameText}>{userProfile.name}</Text> : null}
+        <View style={[styles.greetingContainer, { flex: 1, minWidth: 0, marginRight: 8 }]}>
+          <Text style={styles.welcomeLabel} numberOfLines={1}>{userProfile.name?.trim() ? 'Welcome back' : 'Welcome to HealthFreak'}</Text>
+          {userProfile.name?.trim() ? <Text style={styles.userNameText} numberOfLines={1}>{userProfile.name}</Text> : null}
         </View>
 
         <View style={styles.headerActions}>
@@ -395,12 +395,12 @@ export const DashboardScreen: React.FC = () => {
             <View style={styles.compactFlameIconBox}>
               <Flame size={16} color={Colors.coralCTA} />
             </View>
-            <View>
-              <Text style={styles.compactKcalValue}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.compactKcalValue} numberOfLines={1}>
                 {todaysNutrition.caloriesTotal}{' '}
                 <Text style={styles.compactKcalTarget}>/ {todaysNutrition.caloriesTarget} kcal</Text>
               </Text>
-              <Text style={styles.compactKcalSub}>
+              <Text style={styles.compactKcalSub} numberOfLines={1}>
                 {Math.max(0, todaysNutrition.caloriesTarget - todaysNutrition.caloriesTotal)} kcal left • {caloriePct}% consumed
               </Text>
             </View>

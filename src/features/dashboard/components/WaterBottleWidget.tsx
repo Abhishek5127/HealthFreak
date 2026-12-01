@@ -143,13 +143,13 @@ export const WaterBottleWidget: React.FC<WaterBottleWidgetProps> = ({
         <View style={styles.contentInner}>
           {/* Top Header */}
           <View style={styles.headerRow}>
-            <View style={styles.headerLeft}>
+            <View style={[styles.headerLeft, { flex: 1, minWidth: 0, marginRight: 8 }]}>
               <View style={[styles.iconCircle, isGoalMet && styles.iconCircleGoalMet]}>
                 <Droplet size={18} color={isGoalMet ? '#FFFFFF' : '#4FA3E2'} />
               </View>
-              <View>
-                <Text style={styles.widgetSubLabel}>SMART HYDRATION WIDGET</Text>
-                <Text style={styles.widgetTitle}>Daily Water Bottle</Text>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.widgetSubLabel} numberOfLines={1}>SMART HYDRATION WIDGET</Text>
+                <Text style={styles.widgetTitle} numberOfLines={1}>Daily Water Bottle</Text>
               </View>
             </View>
 

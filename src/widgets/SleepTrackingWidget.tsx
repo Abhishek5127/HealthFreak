@@ -38,30 +38,22 @@ export function SleepTrackingWidget({
     ? hours > 0
       ? `${hours}h ${mins}m`
       : `${mins}m`
-    : '0h 0m';
+    : 'No sleep';
 
   const bedtimeFormatted = state?.bedtimeIso
     ? new Date(state.bedtimeIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     : '--:--';
 
-  const wakeTimeFormatted = state?.wakeTimeIso
-    ? new Date(state.wakeTimeIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : '--:--';
-
-  const scheduleText = hasLogged && state?.bedtimeIso && state?.wakeTimeIso
-    ? `${bedtimeFormatted} → ${wakeTimeFormatted}`
-    : 'No sleep logged yet';
-
   const recoveryScore = state?.recoveryScore ?? 0;
 
-  const moonSvg = generateMoonSvg('#7AE69E', 18);
-  const moonWhiteSvg = generateMoonSvg('#FFFFFF', 14);
-  const sunSvg = generateSunSvg('#FFFFFF', 15);
+  const moonSvg = generateMoonSvg('#7AE69E', 15);
+  const moonWhiteSvg = generateMoonSvg('#FFFFFF', 13);
+  const sunSvg = generateSunSvg('#FFFFFF', 13);
   const bedSvg = generateBedSvg('#7AE69E', 15);
 
   if (isSleeping) {
     // -------------------------------------------------------------
-    // ACTIVE NIGHT / SLEEP IN PROGRESS MODE
+    // ACTIVE NIGHT / SLEEP IN PROGRESS MODE (Compact & Simplified)
     // -------------------------------------------------------------
     return (
       <FlexWidget
@@ -74,13 +66,13 @@ export function SleepTrackingWidget({
             orientation: 'TL_BR',
           },
           borderColor: '#4B7761',
-          borderWidth: 1.8,
-          borderRadius: 24,
-          padding: 12,
+          borderWidth: 1.5,
+          borderRadius: 20,
+          padding: 10,
           justifyContent: 'space-between',
         }}
       >
-        {/* Header row: Moon indicator + Status */}
+        {/* Top row: Moon + Status + Bedtime */}
         <FlexWidget
           style={{
             flexDirection: 'row',
@@ -90,44 +82,23 @@ export function SleepTrackingWidget({
           }}
         >
           <FlexWidget style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <SvgWidget svg={moonSvg} style={{ width: 18, height: 18 }} />
+            <SvgWidget svg={moonSvg} style={{ width: 15, height: 15 }} />
             <TextWidget
-              text="SLEEP IN PROGRESS"
+              text="Sleeping"
               style={{
                 color: '#7AE69E',
-                fontSize: 10,
+                fontSize: 13,
                 fontWeight: 'bold',
                 marginLeft: 5,
-                letterSpacing: 0.5,
               }}
             />
           </FlexWidget>
 
           <TextWidget
-            text="Tracking..."
-            style={{
-              color: '#A8B5AB',
-              fontSize: 10,
-            }}
-          />
-        </FlexWidget>
-
-        {/* Center content */}
-        <FlexWidget style={{ width: 'match_parent', marginVertical: 4 }}>
-          <TextWidget
-            text="Resting Deeply"
-            style={{
-              color: '#FFFFFF',
-              fontSize: 16,
-              fontWeight: 'bold',
-            }}
-          />
-          <TextWidget
-            text={`Bedtime logged at ${bedtimeFormatted}`}
+            text={bedtimeFormatted}
             style={{
               color: '#A8B5AB',
               fontSize: 11,
-              marginTop: 2,
             }}
           />
         </FlexWidget>
@@ -142,20 +113,20 @@ export function SleepTrackingWidget({
             backgroundColor: '#4B7761',
             borderColor: '#7AE69E',
             borderWidth: 1,
-            borderRadius: 14,
-            paddingVertical: 10,
-            paddingHorizontal: 16,
+            borderRadius: 12,
+            paddingVertical: 8,
+            paddingHorizontal: 10,
             width: 'match_parent',
           }}
         >
-          <SvgWidget svg={sunSvg} style={{ width: 15, height: 15 }} />
+          <SvgWidget svg={sunSvg} style={{ width: 13, height: 13 }} />
           <TextWidget
             text="I Woke Up"
             style={{
               color: '#FFFFFF',
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: 'bold',
-              marginLeft: 6,
+              marginLeft: 5,
             }}
           />
         </FlexWidget>
@@ -164,7 +135,7 @@ export function SleepTrackingWidget({
   }
 
   // ---------------------------------------------------------------
-  // NORMAL DAYTIME / AWAKE MODE
+  // NORMAL DAYTIME / AWAKE MODE (Compact & Simplified)
   // ---------------------------------------------------------------
   return (
     <FlexWidget
@@ -178,12 +149,12 @@ export function SleepTrackingWidget({
         },
         borderColor: 'rgba(75, 119, 97, 0.4)',
         borderWidth: 1.5,
-        borderRadius: 24,
-        padding: 12,
+        borderRadius: 20,
+        padding: 10,
         justifyContent: 'space-between',
       }}
     >
-      {/* Header row: Bed icon + Recovery Score */}
+      {/* Top row: Bed icon + Duration + Recovery % */}
       <FlexWidget
         style={{
           flexDirection: 'row',
@@ -195,45 +166,34 @@ export function SleepTrackingWidget({
         <FlexWidget style={{ flexDirection: 'row', alignItems: 'center' }}>
           <SvgWidget svg={bedSvg} style={{ width: 15, height: 15 }} />
           <TextWidget
-            text="SLEEP TRACKER"
+            text={durationText}
             style={{
-              color: '#A8B5AB',
-              fontSize: 10,
+              color: '#FFFFFF',
+              fontSize: 16,
               fontWeight: 'bold',
-              marginLeft: 5,
-              letterSpacing: 0.5,
+              marginLeft: 6,
             }}
           />
         </FlexWidget>
 
-        <TextWidget
-          text={hasLogged ? `${recoveryScore}% Recovery` : 'Target: 8h'}
-          style={{
-            color: hasLogged && recoveryScore > 0 ? '#7AE69E' : '#738276',
-            fontSize: 10,
-            fontWeight: 'bold',
-          }}
-        />
-      </FlexWidget>
-
-      {/* Main duration & schedule */}
-      <FlexWidget style={{ width: 'match_parent', marginVertical: 3 }}>
-        <TextWidget
-          text={durationText}
-          style={{
-            color: '#FFFFFF',
-            fontSize: 22,
-            fontWeight: 'bold',
-          }}
-        />
-        <TextWidget
-          text={scheduleText}
-          style={{
-            color: '#A8B5AB',
-            fontSize: 11,
-            marginTop: 1,
-          }}
-        />
+        {hasLogged && recoveryScore > 0 ? (
+          <TextWidget
+            text={`${recoveryScore}%`}
+            style={{
+              color: '#7AE69E',
+              fontSize: 12,
+              fontWeight: 'bold',
+            }}
+          />
+        ) : (
+          <TextWidget
+            text="Sleep"
+            style={{
+              color: '#738276',
+              fontSize: 11,
+            }}
+          />
+        )}
       </FlexWidget>
 
       {/* Action Button: GOING TO BED */}
@@ -245,21 +205,21 @@ export function SleepTrackingWidget({
           justifyContent: 'center',
           backgroundColor: '#27382F',
           borderColor: '#4B7761',
-          borderWidth: 1.2,
-          borderRadius: 14,
-          paddingVertical: 9,
-          paddingHorizontal: 16,
+          borderWidth: 1,
+          borderRadius: 12,
+          paddingVertical: 8,
+          paddingHorizontal: 10,
           width: 'match_parent',
         }}
       >
-        <SvgWidget svg={moonWhiteSvg} style={{ width: 14, height: 14 }} />
+        <SvgWidget svg={moonWhiteSvg} style={{ width: 13, height: 13 }} />
         <TextWidget
           text="Going to Bed"
           style={{
             color: '#FFFFFF',
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: 'bold',
-            marginLeft: 6,
+            marginLeft: 5,
           }}
         />
       </FlexWidget>

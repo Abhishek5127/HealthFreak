@@ -153,3 +153,4 @@ export function generateWaterBottleSvg(
     <line x1="26" y1="65" x2="36" y2="65" stroke="#FFFFFF" stroke-width="1.8" opacity="0.4" />
   </svg>`;
 }
+

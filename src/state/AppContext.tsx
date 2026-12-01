@@ -42,6 +42,7 @@ import {
   syncWidgetStateToHomeScreen,
   getWaterWidgetState,
   drainPendingWidgetIncrements,
+  syncNutritionWidgetToHomeScreen,
 } from '../widgets/widgetStorage';
 import { WidgetStateManager } from '../widgets/widgetStateManager';
 import { ActivitySyncService } from '../features/activity/services/activitySyncService';
@@ -308,6 +309,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fiberTarget: 35,
     mealsCount: 0,
   });
+
+  useEffect(() => {
+    syncNutritionWidgetToHomeScreen(
+      todaysNutrition.caloriesTotal,
+      todaysNutrition.caloriesTarget
+    ).catch(() => {});
+  }, [todaysNutrition.caloriesTotal, todaysNutrition.caloriesTarget]);
 
   const [recentMeals, setRecentMeals] = useState<MealAnalysisResult[]>([]);
 

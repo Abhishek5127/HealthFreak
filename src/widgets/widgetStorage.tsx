@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requestWidgetUpdate } from 'react-native-android-widget';
 import { WaterBottleWidget } from './WaterBottleWidget';
 import { SleepTrackingWidget } from './SleepTrackingWidget';
+import { FoodScannerWidget } from './FoodScannerWidget';
 import {
   getDeviceLocalDate,
   WidgetStateManager,
@@ -424,5 +425,66 @@ export async function drainPendingWidgetIncrements(): Promise<PendingIncrement[]
     return Array.isArray(queue) ? queue : [];
   } catch {
     return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// FOOD SCANNER WIDGET STORAGE & SYNC
+// ---------------------------------------------------------------------------
+
+const ASYNC_STORAGE_NUTRITION_WIDGET_KEY = 'HEALTHFREAK_NUTRITION_WIDGET_V1';
+
+export interface NutritionWidgetState {
+  caloriesLogged: number;
+  caloriesTarget: number;
+  date: string;
+}
+
+export async function getNutritionWidgetState(): Promise<NutritionWidgetState> {
+  const todayStr = getDeviceLocalDate();
+  try {
+    const raw = await AsyncStorage.getItem(ASYNC_STORAGE_NUTRITION_WIDGET_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.date === todayStr) {
+        return {
+          caloriesLogged: typeof parsed.caloriesLogged === 'number' ? parsed.caloriesLogged : 0,
+          caloriesTarget: typeof parsed.caloriesTarget === 'number' ? parsed.caloriesTarget : 2200,
+          date: todayStr,
+        };
+      }
+    }
+  } catch (e) {
+    console.warn('[NutritionWidgetStorage] getNutritionWidgetState error:', e);
+  }
+  return { caloriesLogged: 0, caloriesTarget: 2200, date: todayStr };
+}
+
+export async function syncNutritionWidgetToHomeScreen(
+  caloriesLogged: number,
+  caloriesTarget: number
+): Promise<void> {
+  const todayStr = getDeviceLocalDate();
+  try {
+    await AsyncStorage.setItem(
+      ASYNC_STORAGE_NUTRITION_WIDGET_KEY,
+      JSON.stringify({ caloriesLogged, caloriesTarget, date: todayStr })
+    );
+    if (Platform.OS === 'android') {
+      requestWidgetUpdate({
+        widgetName: 'FoodScannerWidget',
+        renderWidget: (widgetInfo) => (
+          <FoodScannerWidget
+            caloriesLogged={caloriesLogged}
+            caloriesTarget={caloriesTarget}
+            widgetWidth={widgetInfo?.width}
+            widgetHeight={widgetInfo?.height}
+          />
+        ),
+        widgetNotFound: () => {},
+      });
+    }
+  } catch (e: any) {
+    console.warn('[NutritionWidgetStorage] syncNutritionWidgetToHomeScreen note:', e?.message || e);
   }
 }
