@@ -2,6 +2,7 @@ import { AppState, AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { expoSecureStoreAdapter } from './auth/secureStorageAdapter';
 import { syncSleepWidgetToHomeScreen } from '../widgets/widgetStorage';
+import { syncService } from '../sync/syncService';
 
 export interface SleepSession {
   isSleeping: boolean;
@@ -249,6 +250,7 @@ export class SleepService {
                 parsedWidget.wakeTimeIso !== this.state.currentSession.wakeTimeIso ||
                 parsedWidget.durationMinutes !== this.state.currentSession.durationMinutes)
             ) {
+              const prevWakeIso = this.state.currentSession.wakeTimeIso;
               this.state.currentSession = {
                 ...this.state.currentSession,
                 ...parsedWidget,
@@ -277,6 +279,30 @@ export class SleepService {
                 expoSecureStoreAdapter.setItem(STORAGE_HISTORY_KEY, JSON.stringify(this.state.history)),
               ]).catch(() => {});
 
+              // Sync completed widget sleep session to backend if newly woken
+              if (
+                !this.state.currentSession.isSleeping &&
+                this.state.currentSession.bedtimeIso &&
+                this.state.currentSession.wakeTimeIso &&
+                this.state.currentSession.wakeTimeIso !== prevWakeIso &&
+                this.state.currentSession.durationMinutes > 0
+              ) {
+                const wakeDate = new Date(this.state.currentSession.wakeTimeIso);
+                const durationHours = +(this.state.currentSession.durationMinutes / 60).toFixed(2);
+                const qualityRating = this.state.currentSession.recoveryScore > 0
+                  ? Math.max(1, Math.min(5, Math.round(this.state.currentSession.recoveryScore / 20)))
+                  : undefined;
+                syncService.recordSleep(
+                  {
+                    bedTime: this.state.currentSession.bedtimeIso,
+                    wakeTime: this.state.currentSession.wakeTimeIso,
+                    durationHours,
+                    qualityRating,
+                  },
+                  getLocalDateStr(wakeDate)
+                ).catch(() => {});
+              }
+
               this.notify();
             }
           }
@@ -301,7 +327,7 @@ export class SleepService {
   public async checkForInactivitySleep(): Promise<void> {
     try {
       const now = new Date();
-      const todayStr = now.toISOString().split('T')[0];
+      const todayStr = getLocalDateStr(now);
 
       // 1. If sleep is already recorded for today or user is currently sleeping, DO NOT prompt
       if (this.state.currentSession.isSleeping || this.state.currentSession.durationMinutes > 0) {
@@ -391,7 +417,7 @@ export class SleepService {
   public async confirmAutoSleep(): Promise<SleepSession> {
     const prompt = this.state.autoSleepPrompt;
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
+    const todayStr = getLocalDateStr(now);
 
     const bedtimeIso = prompt?.bedtimeIso || new Date(now.getTime() - 8.5 * 3600 * 1000).toISOString();
     const wakeTimeIso = prompt?.wakeTimeIso || now.toISOString();
@@ -436,6 +462,15 @@ export class SleepService {
     this.state.autoSleepPrompt = null;
     await expoSecureStoreAdapter.setItem(STORAGE_PROMPT_DISMISSED_KEY, todayStr);
     await this.persist();
+    syncService.recordSleep(
+      {
+        bedTime: bedtimeIso,
+        wakeTime: wakeTimeIso,
+        durationHours: +(durationMinutes / 60).toFixed(2),
+        qualityRating: recoveryScore > 0 ? Math.max(1, Math.min(5, Math.round(recoveryScore / 20))) : undefined,
+      },
+      todayStr
+    ).catch(() => {});
     this.notify();
     return newSession;
   }
@@ -444,7 +479,7 @@ export class SleepService {
    * User dismisses auto-detected sleep prompt
    */
   public async dismissAutoSleep(): Promise<void> {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getLocalDateStr(new Date());
     this.state.autoSleepPrompt = null;
     await expoSecureStoreAdapter.setItem(STORAGE_PROMPT_DISMISSED_KEY, todayStr);
     this.notify();
@@ -491,8 +526,8 @@ export class SleepService {
 
     const effectiveWake = new Date(bedtime.getTime() + DEFAULT_FORGOTTEN_SLEEP_MINUTES * 60000);
     const wakeTimeIso = effectiveWake.toISOString();
-    const wakeDateStr = effectiveWake.toISOString().split('T')[0];
-    const todayStr = now.toISOString().split('T')[0];
+    const wakeDateStr = getLocalDateStr(effectiveWake);
+    const todayStr = getLocalDateStr(now);
     const diffMinutes = DEFAULT_FORGOTTEN_SLEEP_MINUTES;
     const { recoveryScore, qualityLabel } = this.calculateRecoveryScore(diffMinutes);
     const deepSleepMinutes = Math.round(diffMinutes * 0.25);
@@ -629,7 +664,7 @@ export class SleepService {
     this.state.currentSession = updatedSession;
 
     // Add to 7-day history under the effective wake date
-    const wakeDateStr = effectiveWakeDate.toISOString().split('T')[0];
+    const wakeDateStr = getLocalDateStr(effectiveWakeDate);
     this.addOrUpdateTodayHistory({
       id: `sleep_${Date.now()}`,
       date: wakeDateStr,
@@ -646,6 +681,15 @@ export class SleepService {
     });
 
     await this.persist();
+    syncService.recordSleep(
+      {
+        bedTime: bedtime.toISOString(),
+        wakeTime: wakeTimeIso,
+        durationHours: +(diffMinutes / 60).toFixed(2),
+        qualityRating: recoveryScore > 0 ? Math.max(1, Math.min(5, Math.round(recoveryScore / 20))) : undefined,
+      },
+      wakeDateStr
+    ).catch(() => {});
     this.notify();
     return { session: updatedSession, summaryText };
   }
@@ -684,7 +728,7 @@ export class SleepService {
       }
     });
 
-    const todayDateStr = now.toISOString().split('T')[0];
+    const todayDateStr = getLocalDateStr(now);
     const weeklyItems: SleepHistoryItem[] = [];
 
     for (let i = 0; i < 7; i++) {

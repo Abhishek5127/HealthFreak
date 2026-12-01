@@ -1,7 +1,17 @@
 import { Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getBackendBaseUrl } from './aiChatService';
 import { fetchWithAuth } from './apiClient';
+import { StepPersistenceService } from '../features/activity/services/stepPersistenceService';
+import { expoSecureStoreAdapter } from './auth/secureStorageAdapter';
+import { getWaterWidgetState } from '../widgets/widgetStorage';
+import { syncService } from '../sync/syncService';
+
+function getLocalDateStr(d: Date = new Date()): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 export interface DailyHealthSyncData {
   local_date: string;
@@ -37,7 +47,7 @@ export class HealthSyncService {
     this.lastSyncTimestamp = now;
 
     try {
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = getLocalDateStr();
       const baseUrl = getBackendBaseUrl();
       const isLocalhostOnNative =
         Platform.OS !== 'web' && (baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1'));
@@ -46,22 +56,45 @@ export class HealthSyncService {
         return false;
       }
 
+      // First flush any queued sync events (steps, water deltas, sleep, mood)
+      await syncService.flush().catch(() => {});
+
       // Read local cached metrics if not provided
       let steps = data?.steps ?? 0;
+      let stepGoal = data?.step_goal ?? 10000;
       let waterMl = data?.water_ml ?? 0;
 
       if (!data) {
-        const cachedSteps = await AsyncStorage.getItem('@healthfreak_steps_today');
-        if (cachedSteps) steps = parseInt(cachedSteps, 10) || 0;
+        try {
+          const [session, goal, dailySummary] = await Promise.all([
+            StepPersistenceService.getOrCreateTodaySession(),
+            StepPersistenceService.getStepGoal(),
+            StepPersistenceService.getDailySummary(todayStr),
+          ]);
+          const sessionSteps = (session?.accumulatedSteps || 0) + (session?.sessionSteps || 0);
+          steps = Math.max(sessionSteps, dailySummary?.steps || 0);
+          stepGoal = goal || dailySummary?.stepGoal || 10000;
+        } catch {}
 
-        const cachedWater = await AsyncStorage.getItem('@healthfreak_water_today');
-        if (cachedWater) waterMl = parseInt(cachedWater, 10) || 0;
+        try {
+          const widgetWater = await getWaterWidgetState();
+          if (typeof widgetWater.waterLoggedMl === 'number' && widgetWater.waterLoggedMl > 0) {
+            waterMl = widgetWater.waterLoggedMl;
+          } else {
+            const rawWater = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED');
+            if (rawWater) waterMl = parseInt(rawWater, 10) || 0;
+          }
+        } catch {}
+
+        const imm = syncService.getImmediateState();
+        if (typeof imm.steps === 'number') steps = Math.max(steps, imm.steps);
+        if (typeof imm.water_ml === 'number') waterMl = Math.max(waterMl, imm.water_ml);
       }
 
       const payload: DailyHealthSyncData = {
         local_date: data?.local_date || todayStr,
         steps: steps || data?.steps || 0,
-        step_goal: data?.step_goal || 10000,
+        step_goal: stepGoal,
         calories_in: data?.calories_in || 0,
         calorie_target: data?.calorie_target || 2000,
         protein_g: data?.protein_g || 0,
@@ -74,7 +107,7 @@ export class HealthSyncService {
         source: Platform.OS === 'web' ? 'web' : 'mobile_app',
       };
 
-      const res = await fetchWithAuth(`${baseUrl}/health/daily-sync`, {
+      const res = await fetchWithAuth(`${baseUrl}/api/health/daily-sync`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -419,10 +419,15 @@ export class BulkSyncService {
    * Sleep session event.
    */
   private static async upsertSleepEvent(pool: any, userId: string, localDate: string, eventId: string, p: any): Promise<void> {
-    const bedTime = p.bed_time ? new Date(p.bed_time) : new Date();
-    const wakeTime = p.wake_time ? new Date(p.wake_time) : new Date();
-    const durationHours = parseFloat(p.duration_hours) || 7.0;
-    const quality = p.quality_rating ? parseInt(p.quality_rating, 10) : null;
+    const rawBed = p.bed_time ?? p.bedTime;
+    const rawWake = p.wake_time ?? p.wakeTime;
+    const bedTime = rawBed ? new Date(rawBed) : new Date();
+    const wakeTime = rawWake ? new Date(rawWake) : new Date();
+    const parsedDur = parseFloat(p.duration_hours ?? p.durationHours);
+    const durationHours = !isNaN(parsedDur) && parsedDur >= 0 ? parsedDur : 7.0;
+    const rawQuality = p.quality_rating ?? p.qualityRating;
+    const parsedQuality = rawQuality !== undefined && rawQuality !== null ? parseInt(String(rawQuality), 10) : NaN;
+    const quality = !isNaN(parsedQuality) ? parsedQuality : null;
 
     await pool.query(
       `INSERT INTO sleep_logs (id, user_id, local_date, bed_time, wake_time, duration_hours, quality_rating)

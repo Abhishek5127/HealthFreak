@@ -187,19 +187,39 @@ activityRouter.get('/history', async (req: Request, res: Response) => {
     const userId = (req as AuthenticatedRequest).userId!;
     const daysCount = parseInt(req.query.days as string, 10) || 7;
 
-    // 1. Try Supabase
-    if (SupabaseDb.isConfigured()) {
-      const client = SupabaseDb.getClient();
-      const { data, error } = await client
-        .from('daily_activity')
-        .select('*')
-        .eq('user_id', userId)
-        .order('activity_date', { ascending: true })
-        .limit(daysCount);
-
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return res.json({ records: data });
-      }
+    // 1. Try PostgreSQL canonical daily_health_snapshots
+    const pool = SupabaseDb.getPool();
+    if (pool) {
+      try {
+        const snapRes = await pool.query(
+          `SELECT * FROM daily_health_snapshots
+           WHERE user_id = $1
+           ORDER BY local_date DESC
+           LIMIT $2;`,
+          [userId, daysCount]
+        );
+        if (snapRes.rows.length > 0) {
+          const records = snapRes.rows
+            .map((row: any) => {
+              const steps = row.steps || 0;
+              return {
+                id: row.id,
+                user_id: row.user_id,
+                activity_date: row.local_date,
+                steps,
+                step_goal: row.step_goal || 10000,
+                distance_meters: Math.round(steps * 0.74),
+                active_minutes: row.active_minutes || 0,
+                calories_burned: row.calories_in || 0,
+                water_intake_ml: row.water_ml || 0,
+                source: row.source || 'device',
+                updated_at: row.updated_at,
+              };
+            })
+            .reverse();
+          return res.json({ records });
+        }
+      } catch {}
     }
 
     // 2. Fallback to in-memory store
@@ -251,13 +271,21 @@ activityRouter.put('/goal', async (req: Request, res: Response) => {
       memoryStore.dailyActivities.set(key, existingMem);
     }
 
-    if (SupabaseDb.isConfigured()) {
-      const client = SupabaseDb.getClient();
-      await client
-        .from('daily_activity')
-        .update({ step_goal: stepGoal, updated_at: new Date().toISOString() })
-        .eq('user_id', effectiveUserId)
-        .eq('activity_date', today);
+    const pool = SupabaseDb.getPool();
+    if (pool) {
+      await pool.query(
+        `UPDATE profiles SET step_goal = $1, updated_at = NOW() WHERE id = $2;`,
+        [stepGoal, effectiveUserId]
+      ).catch(() => {});
+      await pool.query(
+        `INSERT INTO daily_health_snapshots (user_id, local_date, step_goal, synced_at, updated_at)
+         VALUES ($1, $2, $3, NOW(), NOW())
+         ON CONFLICT (user_id, local_date) DO UPDATE SET
+           step_goal = EXCLUDED.step_goal,
+           synced_at = NOW(),
+           updated_at = NOW();`,
+        [effectiveUserId, today, stepGoal]
+      ).catch(() => {});
     }
 
     return res.json({ success: true, stepGoal });

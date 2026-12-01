@@ -198,7 +198,16 @@ export class SyncService {
     localDate?: string
   ): Promise<void> {
     const date = localDate || getTodayLocalDate();
-    await SyncQueue.enqueue('sleep_session', date, sleep);
+    await SyncQueue.enqueue('sleep_session', date, {
+      bed_time: sleep.bedTime,
+      wake_time: sleep.wakeTime,
+      duration_hours: sleep.durationHours,
+      quality_rating: sleep.qualityRating,
+      bedTime: sleep.bedTime,
+      wakeTime: sleep.wakeTime,
+      durationHours: sleep.durationHours,
+      qualityRating: sleep.qualityRating,
+    });
     this.triggerDebouncedFlush();
   }
 

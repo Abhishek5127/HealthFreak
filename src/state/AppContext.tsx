@@ -467,6 +467,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const logWater = (amountMl: number = 100) => {
     triggerHaptic('success');
     const today = getLocalDateString();
+    const activeId = userProfile.id || authProfile?.id;
     setWaterLoggedMl((prev) => {
       const next = Math.max(0, Math.min(8000, prev + amountMl));
       expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', next.toString()).catch(() => {});
@@ -474,8 +475,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncWidgetStateToHomeScreen(next, waterTargetMl, amountMl).catch(() => {});
       // Persist to database via durable SyncService outbox
       syncService.recordWaterDelta(amountMl, next, today).catch(() => {});
-      if (userProfileState.id) {
-        ActivitySyncService.syncDailyWater(userProfileState.id, next, waterTargetMl, today).catch(() => {});
+      if (activeId) {
+        ActivitySyncService.syncDailyWater(activeId, next, waterTargetMl, today).catch(() => {});
       }
       return next;
     });
@@ -484,30 +485,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setCustomWaterTarget = async (ml: number) => {
     triggerHaptic('success');
     const today = getLocalDateString();
+    const activeId = userProfile.id || authProfile?.id;
     setWaterTargetMl(ml);
     await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_TARGET_ML', ml.toString());
     syncWidgetStateToHomeScreen(waterLoggedMl, ml).catch(() => {});
-    if (userProfileState.id) {
-      ActivitySyncService.syncDailyWater(userProfileState.id, waterLoggedMl, ml, today).catch(() => {});
+    if (activeId) {
+      ActivitySyncService.syncDailyWater(activeId, waterLoggedMl, ml, today).catch(() => {});
     }
   };
 
   const resetWaterLogged = async () => {
     triggerHaptic('selection');
     const today = getLocalDateString();
+    const activeId = userProfile.id || authProfile?.id;
     setWaterLoggedMl(0);
     await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', '0');
     await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today);
     syncWidgetStateToHomeScreen(0, waterTargetMl).catch(() => {});
-    if (userProfileState.id) {
-      ActivitySyncService.syncDailyWater(userProfileState.id, 0, waterTargetMl, today).catch(() => {});
+    syncService.updateImmediateState({ water_ml: 0 });
+    if (activeId) {
+      ActivitySyncService.syncDailyWater(activeId, 0, waterTargetMl, today).catch(() => {});
     }
   };
 
   const syncSurveyAssessmentToBackend = async (assessment: UserSurveyAssessment): Promise<boolean> => {
     try {
       const backendUrl = getBackendBaseUrl();
+      const activeUserId = authProfile?.id || userProfileState.id;
       const payload = {
+        name: authProfile?.name || userProfileState.name || undefined,
         primary_goal: assessment.goal,
         height_cm: assessment.heightCm,
         weight_kg: assessment.currentWeightKg,
@@ -527,7 +533,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (res.ok) {
         await AsyncStorage.setItem('@healthfreak_survey_synced', 'true');
+        if (activeUserId) {
+          await AsyncStorage.setItem(`@healthfreak_survey_synced_${activeUserId}`, 'true');
+        }
+        if (updateProfileState) {
+          updateProfileState({ onboardingCompleted: true });
+        }
         return true;
+      } else {
+        const errText = await res.text().catch(() => '');
+        console.warn(`[AppContext] Onboarding sync returned ${res.status}:`, errText);
       }
     } catch (err: any) {
       console.warn('[AppContext] Failed to sync onboarding profile to backend:', err?.message);
@@ -598,6 +613,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           `HEALTHFREAK_ONBOARDING_COMPLETED_${activeUserId}`,
           'true'
         );
+        await AsyncStorage.setItem(`@healthfreak_survey_synced_${activeUserId}`, 'false');
       }
       await expoSecureStoreAdapter.setItem(
         'HEALTHFREAK_SURVEY_ASSESSMENT',
@@ -685,37 +701,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Restore saved survey assessment and active plan on startup
+  // One-time startup initialization (migrations, keep-alive, chat & meals restore)
   useEffect(() => {
-    async function loadSavedAssessment() {
-      // Run one-time idempotent migration (SecureStore -> AsyncStorage)
+    async function initAppStorage() {
       await AppStorage.runOneTimeMigration().catch(() => {});
 
-      // Load active plan from backend
+      try {
+        const restoredMeals = await AppStorage.getTodaysMeals<MealAnalysisResult>([]);
+        if (restoredMeals.length > 0) {
+          setRecentMeals(restoredMeals);
+          const totals = recalculateDailyNutrition(restoredMeals);
+          setTodaysNutrition((prev) => ({
+            ...prev,
+            ...totals,
+          }));
+        }
+      } catch {}
+
+      try {
+        const parsedChats = await AppStorage.getChatMessages<ChatMessage>([]);
+        if (Array.isArray(parsedChats) && parsedChats.length > 0) {
+          setChatMessages(parsedChats);
+        }
+      } catch {}
+    }
+
+    initAppStorage();
+    keepAliveService.start();
+
+    return () => {
+      keepAliveService.stop();
+    };
+  }, []);
+
+  // Restore user-scoped survey assessment, retry unsynced onboarding, and flush metrics once auth resolves
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function loadUserAssessmentAndSync() {
+      const activeUserId = authProfile?.id;
+      if (!activeUserId) return;
+
+      // Load active plan from backend with valid auth session
       fetchActivePlan().catch(() => {});
 
       try {
-        const activeUserId = authProfile?.id;
-        let raw: string | null = null;
-        if (activeUserId) {
-          raw = await expoSecureStoreAdapter.getItem(`HEALTHFREAK_SURVEY_ASSESSMENT_${activeUserId}`);
-        }
-        if (!raw && (!authProfile || authProfile.onboardingCompleted)) {
-          raw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_SURVEY_ASSESSMENT');
+        let raw = await expoSecureStoreAdapter.getItem(`HEALTHFREAK_SURVEY_ASSESSMENT_${activeUserId}`);
+        if (!raw) {
+          const legacyRaw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_SURVEY_ASSESSMENT');
+          const syncedGlobal = await AsyncStorage.getItem('@healthfreak_survey_synced').catch(() => null);
+          if (legacyRaw && (authProfile?.onboardingCompleted || syncedGlobal === 'false')) {
+            raw = legacyRaw;
+          }
         }
 
-        if (raw) {
+        if (raw && !isCancelled) {
           const parsed: UserSurveyAssessment = JSON.parse(raw);
           if (parsed && parsed.calculatedPlan) {
             // Configure biometrics
             pedometerService.setUserBiometrics(parsed.heightCm, parsed.currentWeightKg, parsed.gender);
 
-            // Retry sync if previously unsynced
-            AsyncStorage.getItem('@healthfreak_survey_synced').then((synced) => {
-              if (synced !== 'true') {
-                syncSurveyAssessmentToBackend(parsed).catch(() => {});
-              }
-            }).catch(() => {});
+            // Ensure survey assessment is synced to backend (retries any failed onboarding/gender upload)
+            const [syncedGlobal, syncedUser] = await Promise.all([
+              AsyncStorage.getItem('@healthfreak_survey_synced').catch(() => null),
+              AsyncStorage.getItem(`@healthfreak_survey_synced_${activeUserId}`).catch(() => null),
+            ]);
+            if (syncedGlobal !== 'true' || syncedUser !== 'true' || !authProfile?.onboardingCompleted) {
+              syncSurveyAssessmentToBackend(parsed).catch(() => {});
+            }
 
             setUserProfileState((prev) => ({
               ...prev,
@@ -725,31 +778,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               surveyAssessment: parsed,
             }));
 
-            // Restore saved meals if any exist
-            let restoredMeals: MealAnalysisResult[] = [];
-            try {
-              restoredMeals = await AppStorage.getTodaysMeals<MealAnalysisResult>([]);
-            } catch {}
-
-            setRecentMeals(restoredMeals);
-            const totals = recalculateDailyNutrition(restoredMeals);
-
-            setTodaysNutrition({
-              ...totals,
+            setTodaysNutrition((prev) => ({
+              ...prev,
               caloriesTarget: parsed.calculatedPlan.dailyCalories,
               proteinTarget: parsed.calculatedPlan.proteinGrams,
               carbsTarget: parsed.calculatedPlan.carbsGrams,
               fatTarget: parsed.calculatedPlan.fatGrams,
               fiberTarget: parsed.calculatedPlan.fiberGrams,
-            });
+            }));
 
             // Restore stored hydration metrics (synchronized with desktop widget storage & daily reset)
             try {
               const today = getLocalDateString();
               const savedDate = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED_DATE');
-              
+
               if (savedDate && savedDate !== today) {
-                // Midnight rollover detected: reset daily bottle
                 setWaterLoggedMl(0);
                 await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', '0');
                 await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today);
@@ -759,14 +802,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 const pendingIncrements = await drainPendingWidgetIncrements();
                 let effectiveWater = widgetState.waterLoggedMl;
                 if (pendingIncrements.length > 0) {
+                  const deltaSum = pendingIncrements.reduce((sum, item) => sum + (item.amountMl || 0), 0);
                   const reconciled = WidgetStateManager.reconcilePendingIncrements(
                     effectiveWater,
                     pendingIncrements
                   );
                   effectiveWater = reconciled.reconciledWaterMl;
                   syncWidgetStateToHomeScreen(effectiveWater, waterTargetMl).catch(() => {});
+                  if (deltaSum > 0) {
+                    syncService.recordWaterDelta(deltaSum, effectiveWater, today).catch(() => {});
+                  }
                 }
                 setWaterLoggedMl(effectiveWater);
+                if (effectiveWater > 0) {
+                  syncService.updateImmediateState({ water_ml: effectiveWater });
+                }
 
                 if (widgetState.waterTargetMl && widgetState.waterTargetMl > 0) {
                   setWaterTargetMl(widgetState.waterTargetMl);
@@ -788,7 +838,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const savedProfileRaw = await expoSecureStoreAdapter.getItem('HEALTHFREAK_USER_PROFILE');
           const savedActiveAvatar = await expoSecureStoreAdapter.getItem('HEALTHFREAK_ACTIVE_AVATAR');
-          if (savedProfileRaw) {
+          if (savedProfileRaw && !isCancelled) {
             const parsedProfile: UserProfile = JSON.parse(savedProfileRaw);
             if (parsedProfile) {
               if (savedActiveAvatar) {
@@ -803,31 +853,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     : Boolean(parsedProfile.onboardingCompleted),
               }));
             }
-          } else if (savedActiveAvatar) {
+          } else if (savedActiveAvatar && !isCancelled) {
             setUserProfileState((prev) => ({ ...prev, avatarUrl: savedActiveAvatar }));
           }
         } catch {}
 
-        // Restore saved chat messages from storage (capped at 100)
+        // Push current today's steps & flush outbox now that auth session is active
         try {
-          const parsedChats = await AppStorage.getChatMessages<ChatMessage>([]);
-          if (Array.isArray(parsedChats) && parsedChats.length > 0) {
-            setChatMessages(parsedChats);
+          const summary = await pedometerService.getCurrentTodaySummary();
+          if (summary && summary.steps > 0) {
+            await syncService.recordSteps(summary.steps, summary.stepGoal, summary.date);
           }
+          await syncService.flush();
         } catch {}
       } catch (err: any) {
         console.warn('[AppContext] Could not restore saved survey or profile:', err?.message);
       }
     }
-    loadSavedAssessment();
-    keepAliveService.start();
+
+    loadUserAssessmentAndSync();
 
     return () => {
-      keepAliveService.stop();
+      isCancelled = true;
     };
-  }, []);
+  }, [authProfile?.id, authProfile?.onboardingCompleted]);
 
-  // Sync hydration state when app comes to foreground from home screen widget interaction
+  // Sync hydration, steps & snapshot when app comes to foreground
   useEffect(() => {
     const handleAppStateChange = async (nextAppState: string) => {
       if (nextAppState === 'active') {
@@ -845,17 +896,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const pendingIncrements = await drainPendingWidgetIncrements();
             let effectiveWater = widgetState.waterLoggedMl;
             if (pendingIncrements.length > 0) {
+              const deltaSum = pendingIncrements.reduce((sum, item) => sum + (item.amountMl || 0), 0);
               const reconciled = WidgetStateManager.reconcilePendingIncrements(
                 effectiveWater,
                 pendingIncrements
               );
               effectiveWater = reconciled.reconciledWaterMl;
               syncWidgetStateToHomeScreen(effectiveWater, waterTargetMl).catch(() => {});
+              if (deltaSum > 0) {
+                syncService.recordWaterDelta(deltaSum, effectiveWater, today).catch(() => {});
+              }
             }
             if (typeof effectiveWater === 'number') {
               setWaterLoggedMl((prev) =>
                 prev !== effectiveWater ? effectiveWater : prev
               );
+              if (effectiveWater > 0) {
+                syncService.updateImmediateState({ water_ml: effectiveWater });
+              }
             }
             if (widgetState.waterTargetMl && widgetState.waterTargetMl > 0) {
               setWaterTargetMl((prev) =>
@@ -868,15 +926,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         // Daily health snapshot sync to server on app open
-        if (userProfile?.id) {
-          HealthSyncService.syncDailySnapshot(userProfile.id).catch(() => {});
+        const activeId = userProfile.id || authProfile?.id;
+        if (activeId) {
+          try {
+            const summary = await pedometerService.getCurrentTodaySummary();
+            if (summary && summary.steps > 0) {
+              await syncService.recordSteps(summary.steps, summary.stepGoal, summary.date);
+            }
+          } catch {}
+          HealthSyncService.syncDailySnapshot(activeId).catch(() => {});
         }
       }
     };
 
     const sub = AppState.addEventListener('change', handleAppStateChange);
     return () => sub.remove();
-  }, []);
+  }, [userProfile.id, authProfile?.id, waterTargetMl]);
 
 
   const setUserMood = (mood: CheckInMood) => {
