@@ -24,6 +24,7 @@ const promptFragments_js_1 = require("../coach/promptFragments.js");
 const callLimitEnforcer_js_1 = require("../coach/callLimitEnforcer.js");
 const callService_js_1 = require("../services/callService.js");
 const bulkSyncService_js_1 = require("../services/bulkSyncService.js");
+const chatPersistenceService_js_1 = require("../services/chatPersistenceService.js");
 let geminiClient = null;
 function getGeminiClient() {
     if (!geminiClient) {
@@ -467,10 +468,45 @@ exports.voiceRouter.post('/tts', async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
+// 12b. Persistent Chat History Endpoints (PostgreSQL-backed across logout/reinstall)
+exports.voiceRouter.get('/chat/history', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const limit = parseInt(req.query.limit, 10) || 100;
+        const messages = await chatPersistenceService_js_1.ChatPersistenceService.getChatHistory(userId, limit);
+        res.json({ success: true, messages });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err?.message || 'Failed to fetch chat history' });
+    }
+});
+exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const { id, speaker, sender, text, sessionId, timestamp } = req.body || {};
+        const resolvedSpeaker = (speaker === 'user' || sender === 'user') ? 'user' : 'coach';
+        if (!text || typeof text !== 'string' || !text.trim()) {
+            res.status(400).json({ success: false, error: 'text is required' });
+            return;
+        }
+        const saved = await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+            userId,
+            speaker: resolvedSpeaker,
+            text,
+            messageId: id,
+            sessionId,
+            timestamp,
+        });
+        res.json({ success: true, message: saved });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err?.message || 'Failed to save chat message' });
+    }
+});
 // 13. Health Coach Streaming Turn (SSE: Sarvam AI 105B + Bulbul Neural Voice)
 exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const startTime = Date.now();
-    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history } = req.body;
+    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, userMessageId, coachMessageId } = req.body;
     if (!message || typeof message !== 'string') {
         res.status(400).json({ error: 'message is required' });
         return;
@@ -497,17 +533,29 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
             return;
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
+    const resolvedAuthUserId = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, userId);
+    const effectiveUserId = resolvedAuthUserId || userId || '';
+    // Immediately persist user message to PostgreSQL as soon as it arrives
+    if (effectiveUserId) {
+        await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+            userId: effectiveUserId,
+            speaker: 'user',
+            text: message,
+            messageId: userMessageId,
+            sessionId,
+        });
+    }
     let dbName = '';
     const pool = supabaseClient_js_1.SupabaseDb.getPool();
-    if (pool && userId) {
+    if (pool && effectiveUserId) {
         try {
-            const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+            const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [effectiveUserId]);
             if (pRes.rows[0]?.name)
                 dbName = pRes.rows[0].name.split(' ')[0];
         }
         catch { }
     }
-    const user = userId ? index_js_1.db.getUser(userId) : null;
+    const user = effectiveUserId ? index_js_1.db.getUser(effectiveUserId) : null;
     const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
     const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
     const lowerMsg = message.toLowerCase();
@@ -524,6 +572,16 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         const safetyReply = userName
             ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`
             : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`;
+        if (effectiveUserId) {
+            await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+                userId: effectiveUserId,
+                speaker: 'coach',
+                text: safetyReply,
+                messageId: coachMessageId,
+                sessionId,
+                provider: 'safety_guard',
+            });
+        }
         sendEvent('response_start', { timestamp: Date.now(), isSafetyAlert: true });
         sendEvent('text_delta', { delta: safetyReply });
         sendEvent('text_complete', {
@@ -545,9 +603,9 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         return;
     }
     // 2. Long-term contextual memory retrieval (< 35 ms)
-    const healthContext = await healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(userId, message, activityContext);
+    const healthContext = await healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(effectiveUserId, message, activityContext);
     // 3. Asynchronously ingest symptoms without blocking the response path
-    healthMemoryEngine_js_1.HealthMemoryEngine.scheduleSymptomIngestion(userId, message);
+    healthMemoryEngine_js_1.HealthMemoryEngine.scheduleSymptomIngestion(effectiveUserId, message);
     sendEvent('response_start', { timestamp: Date.now(), model: 'sarvam-105b-conversations' });
     const sessionKey = sessionId || userId || 'default';
     const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
@@ -675,10 +733,21 @@ Core Coaching Instructions:
         res.end();
         return;
     }
-    // 8. Finalize text and flush sentence audio buffer
+    // 8. Finalize text, persist coach reply to DB immediately, and flush sentence audio buffer
+    const finalCoachText = fullGeneratedText.trim();
+    if (effectiveUserId && finalCoachText) {
+        await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+            userId: effectiveUserId,
+            speaker: 'coach',
+            text: finalCoachText,
+            messageId: coachMessageId,
+            sessionId,
+            provider: 'sarvam',
+        });
+    }
     const suggestions = sarvamService_js_1.SarvamService.generateSuggestions(message);
     sendEvent('text_complete', {
-        fullText: fullGeneratedText.trim(),
+        fullText: finalCoachText,
         suggestions,
     });
     await ttsBuffer.flush();
@@ -690,28 +759,39 @@ Core Coaching Instructions:
 exports.voiceRouter.post('/chat', async (req, res) => {
     try {
         res.setHeader('X-Prompt-Version', version_js_1.PROMPT_VERSION);
-        const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state } = req.body;
+        const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state, userMessageId, coachMessageId } = req.body;
         if (!message || typeof message !== 'string') {
             res.status(400).json({ error: 'message is required' });
             return;
         }
-        if (userId && client_state) {
+        const resolvedAuthUserId = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, userId);
+        const canonicalUserId = resolvedAuthUserId || userId || '';
+        if (canonicalUserId) {
+            await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+                userId: canonicalUserId,
+                speaker: 'user',
+                text: message,
+                messageId: userMessageId,
+                sessionId,
+            });
+        }
+        if (canonicalUserId && client_state) {
             const localDate = client_state.local_date || new Date().toISOString().slice(0, 10);
-            await bulkSyncService_js_1.BulkSyncService.upsertClientState(userId, localDate, client_state).catch((err) => {
+            await bulkSyncService_js_1.BulkSyncService.upsertClientState(canonicalUserId, localDate, client_state).catch((err) => {
                 console.warn('[VoiceRoutes/Chat] client_state upsert warning:', err?.message);
             });
         }
         let dbName = '';
         const pool = supabaseClient_js_1.SupabaseDb.getPool();
-        if (pool && userId) {
+        if (pool && canonicalUserId) {
             try {
-                const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+                const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [canonicalUserId]);
                 if (pRes.rows[0]?.name)
                     dbName = pRes.rows[0].name.split(' ')[0];
             }
             catch { }
         }
-        const user = userId ? index_js_1.db.getUser(userId) : null;
+        const user = canonicalUserId ? index_js_1.db.getUser(canonicalUserId) : null;
         const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
         const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
         const lower = message.toLowerCase();
@@ -720,6 +800,16 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             const safetyReply = userName
                 ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`
                 : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`;
+            if (canonicalUserId) {
+                await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+                    userId: canonicalUserId,
+                    speaker: 'coach',
+                    text: safetyReply,
+                    messageId: coachMessageId,
+                    sessionId,
+                    provider: 'safety_guard',
+                });
+            }
             res.json({
                 text: safetyReply,
                 suggestions: ['Contact emergency care', 'Consult a doctor', 'Rest immediately'],
@@ -728,20 +818,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             return;
         }
         // Context retrieval and confirmation-gated memory operations (Part 3)
-        let activeUserId = req.userId || userId || sessionId || 'default';
-        const authHeader = req.headers.authorization;
-        if (authHeader && authHeader.startsWith('Bearer ')) {
-            const token = authHeader.split(' ')[1];
-            if (supabaseClient_js_1.SupabaseDb.isConfigured()) {
-                try {
-                    const { data } = await supabaseClient_js_1.SupabaseDb.getClient().auth.getUser(token);
-                    if (data?.user?.id) {
-                        activeUserId = data.user.id;
-                    }
-                }
-                catch { }
-            }
-        }
+        const activeUserId = canonicalUserId || sessionId || 'default';
         const sessionKey = sessionId || activeUserId || 'default';
         const healthContext = await healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(activeUserId, message, activityContext);
         await pendingOpsManager_js_1.PendingOpsManager.incrementTurn(activeUserId, sessionKey);
@@ -817,6 +894,16 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 history: cleanHistory,
             });
             if (sarvamResult) {
+                if (canonicalUserId && sarvamResult.text) {
+                    await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+                        userId: canonicalUserId,
+                        speaker: 'coach',
+                        text: sarvamResult.text,
+                        messageId: coachMessageId,
+                        sessionId,
+                        provider: 'sarvam',
+                    });
+                }
                 res.json({
                     text: sarvamResult.text,
                     suggestions: sarvamResult.suggestions,
@@ -906,8 +993,19 @@ Rules:
         if (sarvamService_js_1.SarvamService.isConfigured()) {
             audioBase64 = await sarvamService_js_1.SarvamService.synthesizeSpeech(replyText);
         }
+        const finalReply = replyText.trim();
+        if (canonicalUserId && finalReply) {
+            await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+                userId: canonicalUserId,
+                speaker: 'coach',
+                text: finalReply,
+                messageId: coachMessageId,
+                sessionId,
+                provider: 'gemini',
+            });
+        }
         res.json({
-            text: replyText.trim(),
+            text: finalReply,
             provider: 'gemini',
             suggestions,
             audioBase64,

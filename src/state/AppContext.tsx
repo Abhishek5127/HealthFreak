@@ -14,7 +14,13 @@ import {
 } from '../types';
 import { initialUserProfile } from '../mock-data/healthData';
 import { initialCoachMessages } from '../mock-data/coachChat';
-import { streamHealthCoachAI, askHealthCoachAI, getBackendBaseUrl } from '../services/aiChatService';
+import {
+  streamHealthCoachAI,
+  askHealthCoachAI,
+  getBackendBaseUrl,
+  fetchChatHistoryFromBackend,
+  saveChatMessageToBackend,
+} from '../services/aiChatService';
 import { fetchWithAuth } from '../services/apiClient';
 import { voiceClient } from '../services/voiceClient';
 import { livekitVoiceClient } from '../services/livekitVoiceClient';
@@ -740,10 +746,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     async function loadUserAssessmentAndSync() {
       const activeUserId = authProfile?.id;
-      if (!activeUserId) return;
+      if (!activeUserId) {
+        setChatMessages([]);
+        return;
+      }
 
       // Load active plan from backend with valid auth session
       fetchActivePlan().catch(() => {});
+
+      // Fetch persisted chat history from PostgreSQL (survives logout & app reinstall)
+      fetchChatHistoryFromBackend(100)
+        .then(async (remoteMessages) => {
+          if (isCancelled) return;
+          const formattedRemote: ChatMessage[] = remoteMessages.map((m) => {
+            const parsedDate = new Date(m.timestamp);
+            const displayTime = isNaN(parsedDate.getTime())
+              ? ''
+              : parsedDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            return {
+              id: m.id,
+              sender: m.sender,
+              text: m.text,
+              timestamp: displayTime,
+            };
+          });
+
+          const prevChatUserId = await AsyncStorage.getItem('@healthfreak_chat_user_id').catch(() => null);
+          const isSameUserCache = prevChatUserId === activeUserId;
+          await AsyncStorage.setItem('@healthfreak_chat_user_id', activeUserId).catch(() => {});
+
+          setChatMessages((prev) => {
+            const remoteIds = new Set(formattedRemote.map((m) => m.id));
+            const localOnly = isSameUserCache
+              ? prev.filter(
+                  (m) =>
+                    !remoteIds.has(m.id) &&
+                    m.text.trim().length > 0 &&
+                    !m.text.startsWith('Error: Could not retrieve AI response')
+                )
+              : [];
+            const merged = [...formattedRemote, ...localOnly].slice(-100);
+            AppStorage.setChatMessages(merged).catch(() => {});
+            return merged;
+          });
+        })
+        .catch(() => {});
 
       try {
         let raw = await expoSecureStoreAdapter.getItem(`HEALTHFREAK_SURVEY_ASSESSMENT_${activeUserId}`);
@@ -978,12 +1025,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!trimmed) return;
 
     triggerHaptic('selection');
+    const randSuffix = Math.random().toString(36).slice(2, 7);
     const userMsg: ChatMessage = {
-      id: `msg_${Date.now()}`,
+      id: `msg_user_${Date.now()}_${randSuffix}`,
       sender: 'user',
       text: trimmed,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
+
+    const historyForRequest = chatMessages
+      .filter((m) => m.text && m.text.trim().length > 0)
+      .slice(-10)
+      .map((m) => ({ role: m.sender, content: m.text }));
 
     setChatMessages((prev) => {
       const next = [...prev, userMsg];
@@ -992,7 +1045,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     setIsCoachTyping(true);
 
-    const coachMsgId = `msg_coach_${Date.now()}`;
+    const coachMsgId = `msg_coach_${Date.now()}_${randSuffix}`;
     let accumulatedCoachText = '';
 
     const initialCoachMsg: ChatMessage = {
@@ -1019,6 +1072,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         message: trimmed,
         userId: effectiveUserId,
         userName: activeName,
+        history: historyForRequest,
+        userMessageId: userMsg.id,
+        coachMessageId: coachMsgId,
         activityContext: todaySummary
           ? {
               todaySteps: todaySummary.steps || todaySummary.todaySteps || 0,
@@ -1064,7 +1120,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (!fallbackText) {
         try {
-          const directRes = await askHealthCoachAI(trimmed, firstName);
+          const directRes = await askHealthCoachAI(
+            trimmed,
+            firstName,
+            [],
+            undefined,
+            userProfile.id || '',
+            historyForRequest,
+            undefined,
+            userMsg.id,
+            coachMsgId
+          );
           if (directRes?.text) {
             fallbackText = directRes.text;
             if (directRes.suggestions?.length) {
@@ -1164,6 +1230,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       AppStorage.setChatMessages(next).catch(() => {});
       return next;
     });
+    saveChatMessageToBackend({
+      id: bedtimeMsg.id,
+      sender: 'coach',
+      text: bedtimeMsg.text,
+      timestampIso: new Date().toISOString(),
+    }).catch(() => {});
   };
 
   const wakeUp = async () => {
@@ -1187,6 +1259,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       AppStorage.setChatMessages(next).catch(() => {});
       return next;
     });
+    saveChatMessageToBackend({
+      id: wakeupMsg.id,
+      sender: 'coach',
+      text: wakeupMsg.text,
+      timestampIso: new Date().toISOString(),
+    }).catch(() => {});
   };
 
   const confirmAutoSleep = async () => {

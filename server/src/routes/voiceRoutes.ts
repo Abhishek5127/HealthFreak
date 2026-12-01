@@ -21,6 +21,7 @@ import { SentenceLimiter } from '../coach/promptFragments.js';
 import { CallLimitEnforcer } from '../coach/callLimitEnforcer.js';
 import { CallService } from '../services/callService.js';
 import { BulkSyncService } from '../services/bulkSyncService.js';
+import { ChatPersistenceService } from '../services/chatPersistenceService.js';
 
 let geminiClient: GoogleGenAI | null = null;
 function getGeminiClient(): GoogleGenAI {
@@ -513,10 +514,46 @@ voiceRouter.post('/tts', async (req: Request, res: Response) => {
   }
 });
 
+// 12b. Persistent Chat History Endpoints (PostgreSQL-backed across logout/reinstall)
+voiceRouter.get('/chat/history', authenticateSupabaseToken as any, async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const limit = parseInt(req.query.limit as string, 10) || 100;
+    const messages = await ChatPersistenceService.getChatHistory(userId, limit);
+    res.json({ success: true, messages });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to fetch chat history' });
+  }
+});
+
+voiceRouter.post('/chat/message', authenticateSupabaseToken as any, async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const { id, speaker, sender, text, sessionId, timestamp } = req.body || {};
+    const resolvedSpeaker = (speaker === 'user' || sender === 'user') ? 'user' : 'coach';
+    if (!text || typeof text !== 'string' || !text.trim()) {
+      res.status(400).json({ success: false, error: 'text is required' });
+      return;
+    }
+
+    const saved = await ChatPersistenceService.saveMessage({
+      userId,
+      speaker: resolvedSpeaker,
+      text,
+      messageId: id,
+      sessionId,
+      timestamp,
+    });
+    res.json({ success: true, message: saved });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to save chat message' });
+  }
+});
+
 // 13. Health Coach Streaming Turn (SSE: Sarvam AI 105B + Bulbul Neural Voice)
 voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   const startTime = Date.now();
-  const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history } = req.body;
+  const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, userMessageId, coachMessageId } = req.body;
 
   if (!message || typeof message !== 'string') {
     res.status(400).json({ error: 'message is required' });
@@ -547,15 +584,29 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
+  const resolvedAuthUserId = await ChatPersistenceService.resolveUserId(req, userId);
+  const effectiveUserId = resolvedAuthUserId || userId || '';
+
+  // Immediately persist user message to PostgreSQL as soon as it arrives
+  if (effectiveUserId) {
+    await ChatPersistenceService.saveMessage({
+      userId: effectiveUserId,
+      speaker: 'user',
+      text: message,
+      messageId: userMessageId,
+      sessionId,
+    });
+  }
+
   let dbName = '';
   const pool = SupabaseDb.getPool();
-  if (pool && userId) {
+  if (pool && effectiveUserId) {
     try {
-      const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+      const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [effectiveUserId]);
       if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
     } catch { }
   }
-  const user = userId ? db.getUser(userId) : null;
+  const user = effectiveUserId ? db.getUser(effectiveUserId) : null;
   const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
   const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
   const lowerMsg = message.toLowerCase();
@@ -575,6 +626,16 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     const safetyReply = userName
       ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`
       : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`;
+    if (effectiveUserId) {
+      await ChatPersistenceService.saveMessage({
+        userId: effectiveUserId,
+        speaker: 'coach',
+        text: safetyReply,
+        messageId: coachMessageId,
+        sessionId,
+        provider: 'safety_guard',
+      });
+    }
     sendEvent('response_start', { timestamp: Date.now(), isSafetyAlert: true });
     sendEvent('text_delta', { delta: safetyReply });
     sendEvent('text_complete', {
@@ -597,10 +658,10 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   }
 
   // 2. Long-term contextual memory retrieval (< 35 ms)
-  const healthContext = await HealthMemoryEngine.getRelevantContext(userId, message, activityContext);
+  const healthContext = await HealthMemoryEngine.getRelevantContext(effectiveUserId, message, activityContext);
 
   // 3. Asynchronously ingest symptoms without blocking the response path
-  HealthMemoryEngine.scheduleSymptomIngestion(userId, message);
+  HealthMemoryEngine.scheduleSymptomIngestion(effectiveUserId, message);
 
   sendEvent('response_start', { timestamp: Date.now(), model: 'sarvam-105b-conversations' });
 
@@ -739,10 +800,22 @@ Core Coaching Instructions:
     return;
   }
 
-  // 8. Finalize text and flush sentence audio buffer
+  // 8. Finalize text, persist coach reply to DB immediately, and flush sentence audio buffer
+  const finalCoachText = fullGeneratedText.trim();
+  if (effectiveUserId && finalCoachText) {
+    await ChatPersistenceService.saveMessage({
+      userId: effectiveUserId,
+      speaker: 'coach',
+      text: finalCoachText,
+      messageId: coachMessageId,
+      sessionId,
+      provider: 'sarvam',
+    });
+  }
+
   const suggestions = SarvamService.generateSuggestions(message);
   sendEvent('text_complete', {
-    fullText: fullGeneratedText.trim(),
+    fullText: finalCoachText,
     suggestions,
   });
 
@@ -757,28 +830,41 @@ Core Coaching Instructions:
 voiceRouter.post('/chat', async (req: Request, res: Response) => {
   try {
     res.setHeader('X-Prompt-Version', PROMPT_VERSION);
-    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state } = req.body;
+    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state, userMessageId, coachMessageId } = req.body;
     if (!message || typeof message !== 'string') {
       res.status(400).json({ error: 'message is required' });
       return;
     }
 
-    if (userId && client_state) {
+    const resolvedAuthUserId = await ChatPersistenceService.resolveUserId(req, userId);
+    const canonicalUserId = resolvedAuthUserId || userId || '';
+
+    if (canonicalUserId) {
+      await ChatPersistenceService.saveMessage({
+        userId: canonicalUserId,
+        speaker: 'user',
+        text: message,
+        messageId: userMessageId,
+        sessionId,
+      });
+    }
+
+    if (canonicalUserId && client_state) {
       const localDate = client_state.local_date || new Date().toISOString().slice(0, 10);
-      await BulkSyncService.upsertClientState(userId, localDate, client_state).catch((err) => {
+      await BulkSyncService.upsertClientState(canonicalUserId, localDate, client_state).catch((err) => {
         console.warn('[VoiceRoutes/Chat] client_state upsert warning:', err?.message);
       });
     }
 
     let dbName = '';
     const pool = SupabaseDb.getPool();
-    if (pool && userId) {
+    if (pool && canonicalUserId) {
       try {
-        const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+        const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [canonicalUserId]);
         if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
       } catch { }
     }
-    const user = userId ? db.getUser(userId) : null;
+    const user = canonicalUserId ? db.getUser(canonicalUserId) : null;
     const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
     const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
     const lower = message.toLowerCase();
@@ -788,6 +874,16 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
       const safetyReply = userName
         ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`
         : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`;
+      if (canonicalUserId) {
+        await ChatPersistenceService.saveMessage({
+          userId: canonicalUserId,
+          speaker: 'coach',
+          text: safetyReply,
+          messageId: coachMessageId,
+          sessionId,
+          provider: 'safety_guard',
+        });
+      }
       res.json({
         text: safetyReply,
         suggestions: ['Contact emergency care', 'Consult a doctor', 'Rest immediately'],
@@ -797,19 +893,7 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
     }
 
     // Context retrieval and confirmation-gated memory operations (Part 3)
-    let activeUserId = (req as any).userId || userId || sessionId || 'default';
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1];
-      if (SupabaseDb.isConfigured()) {
-        try {
-          const { data } = await SupabaseDb.getClient().auth.getUser(token);
-          if (data?.user?.id) {
-            activeUserId = data.user.id;
-          }
-        } catch { }
-      }
-    }
+    const activeUserId = canonicalUserId || sessionId || 'default';
 
     const sessionKey = sessionId || activeUserId || 'default';
     const healthContext = await HealthMemoryEngine.getRelevantContext(activeUserId, message, activityContext);
@@ -889,6 +973,16 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
       });
 
       if (sarvamResult) {
+        if (canonicalUserId && sarvamResult.text) {
+          await ChatPersistenceService.saveMessage({
+            userId: canonicalUserId,
+            speaker: 'coach',
+            text: sarvamResult.text,
+            messageId: coachMessageId,
+            sessionId,
+            provider: 'sarvam',
+          });
+        }
         res.json({
           text: sarvamResult.text,
           suggestions: sarvamResult.suggestions,
@@ -986,8 +1080,20 @@ Rules:
       audioBase64 = await SarvamService.synthesizeSpeech(replyText);
     }
 
+    const finalReply = replyText.trim();
+    if (canonicalUserId && finalReply) {
+      await ChatPersistenceService.saveMessage({
+        userId: canonicalUserId,
+        speaker: 'coach',
+        text: finalReply,
+        messageId: coachMessageId,
+        sessionId,
+        provider: 'gemini',
+      });
+    }
+
     res.json({
-      text: replyText.trim(),
+      text: finalReply,
       provider: 'gemini',
       suggestions,
       audioBase64,

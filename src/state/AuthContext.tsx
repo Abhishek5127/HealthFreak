@@ -13,6 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { voiceClient } from '../services/voiceClient';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
 import { getBackendBaseUrl } from '../services/aiChatService';
+import { AppStorage } from '../storage';
 
 export type AuthState =
   | 'initializing'
@@ -484,8 +485,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.warn('[AuthContext] Voice disconnect error:', voiceErr.message);
       }
 
-      // 1b. Clean up any leftover guest session keys and survey data
+      // 1b. Clean up any leftover guest session keys, chat cache, and survey data
       await purgeLegacyGuestStorage();
+      await AppStorage.clearAllUserData().catch(() => {});
+      await AsyncStorage.removeItem('@healthfreak_chat_user_id').catch(() => {});
       await expoSecureStoreAdapter.removeItem('HEALTHFREAK_SURVEY_ASSESSMENT').catch(() => {});
       await AsyncStorage.removeItem('@healthfreak_survey_synced').catch(() => {});
 

@@ -102,7 +102,9 @@ export async function askHealthCoachAI(
   },
   userId: string = '',
   history?: { role: string; content?: string; text?: string }[],
-  sessionId?: string
+  sessionId?: string,
+  userMessageId?: string,
+  coachMessageId?: string
 ): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string; isError?: boolean }> {
   const backendUrl = getBackendBaseUrl();
 
@@ -124,6 +126,8 @@ export async function askHealthCoachAI(
         activityContext,
         history,
         sessionId,
+        userMessageId,
+        coachMessageId,
       }),
       signal: controller.signal,
     });
@@ -176,19 +180,21 @@ export async function streamHealthCoachAI(params: {
   activityContext?: any;
   history?: { role: string; content?: string; text?: string }[];
   sessionId?: string;
+  userMessageId?: string;
+  coachMessageId?: string;
   onTextDelta?: (delta: string) => void;
   onAudioChunk?: (chunk: AudioChunkPayload) => void;
   onComplete?: (result: { fullText: string; suggestions: string[] }) => void;
   signal?: AbortSignal;
 }): Promise<{ text: string; suggestions: string[] }> {
   const backendUrl = getBackendBaseUrl();
-  const { message, userId = '', userName, activityContext, history, sessionId, onTextDelta, onAudioChunk, onComplete, signal } = params;
+  const { message, userId = '', userName, activityContext, history, sessionId, userMessageId, coachMessageId, onTextDelta, onAudioChunk, onComplete, signal } = params;
 
   try {
     const res = await fetchWithAuth(`${backendUrl}/api/voice/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, userId, userName, activityContext, history, sessionId }),
+      body: JSON.stringify({ message, userId, userName, activityContext, history, sessionId, userMessageId, coachMessageId }),
       signal,
     });
 
@@ -304,7 +310,7 @@ export async function streamHealthCoachAI(params: {
           suggestions,
         };
       } else {
-        const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
+        const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId);
         if (signal?.aborted) return { text: '', suggestions: [] };
         onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
         return fallback;
@@ -315,7 +321,7 @@ export async function streamHealthCoachAI(params: {
         onComplete?.({ fullText: authMsg, suggestions: ['Sign in again'] });
         return { text: authMsg, suggestions: ['Sign in again'] };
       }
-      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
+      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId);
       if (signal?.aborted) return { text: '', suggestions: [] };
       onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
       return fallback;
@@ -326,7 +332,7 @@ export async function streamHealthCoachAI(params: {
     }
     console.warn('[streamHealthCoachAI] Stream error, falling back to askHealthCoachAI:', err?.message || err);
     try {
-      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId);
+      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId);
       if (signal?.aborted) return { text: '', suggestions: [] };
       onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
       return fallback;
@@ -483,4 +489,63 @@ export async function transcribeAndReplyAudio(
     wrap_up: false,
     end: false,
   };
+}
+
+export interface RemoteChatMessageDTO {
+  id: string;
+  sessionId: string;
+  sender: 'user' | 'coach';
+  text: string;
+  timestamp: string;
+}
+
+/**
+ * Fetches persisted chat messages from PostgreSQL for the authenticated user.
+ */
+export async function fetchChatHistoryFromBackend(limit: number = 100): Promise<RemoteChatMessageDTO[]> {
+  const backendUrl = getBackendBaseUrl();
+  try {
+    const res = await fetchWithAuth(`${backendUrl}/api/voice/chat/history?limit=${limit}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.messages)) {
+        return data.messages;
+      }
+    }
+  } catch (err: any) {
+    if (__DEV__) {
+      console.warn('[aiChatService] fetchChatHistoryFromBackend error:', err?.message || err);
+    }
+  }
+  return [];
+}
+
+/**
+ * Persists a single chat message to PostgreSQL immediately (used for system/sleep notices or offline retry).
+ */
+export async function saveChatMessageToBackend(params: {
+  id: string;
+  sender: 'user' | 'coach';
+  text: string;
+  timestampIso?: string;
+  sessionId?: string;
+}): Promise<boolean> {
+  const backendUrl = getBackendBaseUrl();
+  try {
+    const res = await fetchWithAuth(`${backendUrl}/api/voice/chat/message`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: params.id,
+        speaker: params.sender,
+        sender: params.sender,
+        text: params.text,
+        timestamp: params.timestampIso,
+        sessionId: params.sessionId,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
