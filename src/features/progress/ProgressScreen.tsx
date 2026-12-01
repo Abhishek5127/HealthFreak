@@ -336,7 +336,7 @@ export const ProgressScreen: React.FC = () => {
           <FileText size={20} color={Colors.coralCTA} />
         </View>
         <View style={styles.labReportTextCol}>
-          <Text style={styles.labReportTitle}>Review Diagnostic Lab Reports</Text>
+          <Text style={styles.labReportTitle}>Review Medical &amp; Lab Reports</Text>
           <Text style={styles.labReportSubtitle}>
             HbA1c, Fasting Insulin, Thyroid (TSH) & Vitamin D interpretations
           </Text>

@@ -158,8 +158,8 @@ export const ProfileScreen: React.FC = () => {
           <FileText size={18} color={Colors.coralCTA} />
         </View>
         <View style={styles.menuTextCol}>
-          <Text style={styles.menuTitle}>Diagnostic Blood Reports</Text>
-          <Text style={styles.menuSub}>Upload, analyze and track biomarkers</Text>
+          <Text style={styles.menuTitle}>Medical &amp; Lab Reports</Text>
+          <Text style={styles.menuSub}>Upload &amp; analyze any medical or lab report</Text>
         </View>
         <ChevronRight size={18} color={Colors.textSecondary} />
       </Pressable>

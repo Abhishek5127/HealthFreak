@@ -266,9 +266,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             email: authProfile.email || userProfileState.email,
             avatarUrl: effectiveAvatar,
             onboardingCompleted:
-              typeof authProfile.onboardingCompleted === 'boolean'
-                ? authProfile.onboardingCompleted
-                : userProfileState.onboardingCompleted,
+              Boolean(authProfile.onboardingCompleted) || Boolean(userProfileState.onboardingCompleted),
             authProvider: authProfile.authProvider || 'google',
           }
         : {
@@ -903,9 +901,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ...prev,
                 ...parsedProfile,
                 onboardingCompleted:
-                  typeof authProfile?.onboardingCompleted === 'boolean'
-                    ? authProfile.onboardingCompleted
-                    : Boolean(parsedProfile.onboardingCompleted),
+                  Boolean(authProfile?.onboardingCompleted) ||
+                  Boolean(parsedProfile.onboardingCompleted) ||
+                  Boolean(prev.onboardingCompleted),
               }));
             }
           } else if (savedActiveAvatar && !isCancelled) {

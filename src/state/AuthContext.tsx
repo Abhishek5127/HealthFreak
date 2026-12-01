@@ -156,14 +156,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (response.ok) {
         const json = await response.json();
         if (json.success && json.profile) {
-          const isComplete = Boolean(json.profile.onboardingCompleted);
+          const storedOnboarding = await expoSecureStoreAdapter
+            .getItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${json.profile.id}`)
+            .catch(() => null);
+          const isComplete = Boolean(json.profile.onboardingCompleted) || storedOnboarding === 'true';
           if (isComplete) {
             expoSecureStoreAdapter
               .setItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${json.profile.id}`, 'true')
-              .catch(() => {});
-          } else {
-            expoSecureStoreAdapter
-              .removeItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${json.profile.id}`)
               .catch(() => {});
           }
 

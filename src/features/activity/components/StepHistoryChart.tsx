@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { StepSummary } from '../types/pedometer.types';
-import { formatDayAbbr, isToday } from '../utils/stepDateUtils';
+import { formatDayAbbr, isToday, getPastDates } from '../utils/stepDateUtils';
 import { Colors } from '../../../theme/colors';
 import { Typography } from '../../../theme/typography';
 
@@ -14,10 +14,27 @@ export const StepHistoryChart: React.FC<StepHistoryChartProps> = ({
   history,
   stepGoal,
 }) => {
-  // Ensure we have 7 items
-  const displayItems = history.slice(-7);
+  // Always display a full 7-day rolling window ending today
+  const past7Dates = getPastDates(7);
+  const byDate = new Map(history.map((item) => [item.date, item]));
+  const displayItems: StepSummary[] = past7Dates.map(
+    (date) =>
+      byDate.get(date) || {
+        date,
+        steps: 0,
+        stepGoal,
+        goal: stepGoal,
+        distanceMeters: 0,
+        caloriesBurned: 0,
+        activeMinutes: 0,
+        source: 'device',
+        updatedAt: '',
+      }
+  );
   const maxSteps = Math.max(stepGoal * 1.15, ...displayItems.map((d) => d.steps), 1000);
-  const chartHeight = 140;
+  const maxBarHeight = 96;
+  const chartHeight = 148;
+  const dayRowHeight = 22;
 
   const formatStepCount = (steps: number) => {
     if (steps >= 1000) {
@@ -29,8 +46,8 @@ export const StepHistoryChart: React.FC<StepHistoryChartProps> = ({
   return (
     <View style={styles.container}>
       <View style={styles.chartHeader}>
-        <Text style={styles.title}>Weekly Step Volume</Text>
-        <Text style={styles.goalLabel}>Goal: {stepGoal.toLocaleString()} steps</Text>
+        <Text style={styles.title} numberOfLines={1}>Weekly Step Volume</Text>
+        <Text style={styles.goalLabel} numberOfLines={1}>Goal: {stepGoal.toLocaleString()} steps</Text>
       </View>
 
       <View style={[styles.barsWrapper, { height: chartHeight }]}>
@@ -39,7 +56,7 @@ export const StepHistoryChart: React.FC<StepHistoryChartProps> = ({
           style={[
             styles.goalLine,
             {
-              bottom: Math.min((stepGoal / maxSteps) * chartHeight, chartHeight - 4),
+              bottom: dayRowHeight + Math.min((stepGoal / maxSteps) * maxBarHeight, maxBarHeight),
             },
           ]}
         />
@@ -47,18 +64,17 @@ export const StepHistoryChart: React.FC<StepHistoryChartProps> = ({
         {displayItems.map((item) => {
           const isItemToday = isToday(item.date);
           const barHeight = Math.max(
-            8,
-            Math.min((item.steps / maxSteps) * chartHeight, chartHeight)
+            6,
+            Math.min((item.steps / maxSteps) * maxBarHeight, maxBarHeight)
           );
           const goalMet = item.steps >= stepGoal && item.steps > 0;
 
           return (
             <View key={item.date} style={styles.barColumn}>
-              <Text style={styles.barValueText}>
-                {item.steps > 0 ? formatStepCount(item.steps) : '0'}
-              </Text>
-
               <View style={styles.track}>
+                <Text style={styles.barValueText} numberOfLines={1}>
+                  {item.steps > 0 ? formatStepCount(item.steps) : '0'}
+                </Text>
                 <View
                   style={[
                     styles.bar,
@@ -118,7 +134,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-end',
     position: 'relative',
-    paddingBottom: 24,
   },
   goalLine: {
     position: 'absolute',
@@ -142,10 +157,11 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: Typography.fontFamilies.sansMedium,
     marginBottom: 4,
+    textAlign: 'center',
   },
   track: {
-    width: 14,
-    height: '100%',
+    flex: 1,
+    width: '100%',
     justifyContent: 'flex-end',
     alignItems: 'center',
   },

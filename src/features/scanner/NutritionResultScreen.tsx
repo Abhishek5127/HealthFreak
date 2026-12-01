@@ -285,8 +285,15 @@ export const NutritionResultScreen: React.FC = () => {
                   onPress={handleConfirmAccurate}
                   activeOpacity={0.8}
                 >
-                  <Check color="#FFFFFF" size={16} style={{ marginRight: 6 }} />
-                  <Text style={styles.confirmAccurateBtnText}>Yes, looks accurate</Text>
+                  <Check color="#FFFFFF" size={15} style={{ marginRight: 5, flexShrink: 0 }} />
+                  <Text
+                    style={styles.confirmAccurateBtnText}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.82}
+                  >
+                    Yes, looks accurate
+                  </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -297,8 +304,15 @@ export const NutritionResultScreen: React.FC = () => {
                   }}
                   activeOpacity={0.8}
                 >
-                  <Edit3 color={Colors.lightSage} size={16} style={{ marginRight: 6 }} />
-                  <Text style={styles.adjustMealBtnText}>No, adjust items</Text>
+                  <Edit3 color={Colors.lightSage} size={15} style={{ marginRight: 5, flexShrink: 0 }} />
+                  <Text
+                    style={styles.adjustMealBtnText}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.82}
+                  >
+                    No, adjust items
+                  </Text>
                 </TouchableOpacity>
               </View>
             </>
@@ -1207,33 +1221,39 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   confirmAccurateBtn: {
-    flex: 1.2,
+    flex: 1.15,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
+    paddingHorizontal: 12,
     borderRadius: 14,
     backgroundColor: Colors.forestGreenLight,
   },
   confirmAccurateBtnText: {
+    flexShrink: 1,
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
   },
   adjustMealBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
+    paddingHorizontal: 12,
     borderRadius: 14,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
     borderColor: Colors.borderSubtle,
   },
   adjustMealBtnText: {
+    flexShrink: 1,
     color: Colors.lightSage,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
   },
   adjustPanel: {

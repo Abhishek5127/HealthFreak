@@ -17,7 +17,6 @@ import {
   TrendingUp,
   Zap,
   Info,
-  CheckCircle2,
 } from 'lucide-react-native';
 import { StepProgressRing } from './components/StepProgressRing';
 import { StepHistoryChart } from './components/StepHistoryChart';
@@ -29,7 +28,6 @@ import { usePedometer } from './hooks/usePedometer';
 import { useApp } from '../../state/AppContext';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
-import { GlassButton } from '../../components/common/GlassButton';
 
 export const ActivityScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -42,14 +40,9 @@ export const ActivityScreen: React.FC = () => {
     distanceMeters,
     caloriesBurned,
     activeMinutes,
-    permissionStatus,
-    isTracking,
     history,
     insights,
-    lastSyncedAt,
     requestPermissions,
-    startTracking,
-    stopTracking,
     updateStepGoal,
     syncNow,
   } = usePedometer();
@@ -253,76 +246,6 @@ export const ActivityScreen: React.FC = () => {
             ))}
           </View>
         )}
-
-        {/* 5. Tracking Controls & Sensor Status Card */}
-        <View style={styles.statusCard}>
-          <View style={styles.statusHeaderRow}>
-            <View>
-              <Text style={styles.statusTitle}>Sensor Connection</Text>
-              <Text style={styles.statusSubtitle}>
-                {Platform.OS === 'android'
-                  ? 'Hardware: Sensor.TYPE_STEP_COUNTER'
-                  : Platform.OS === 'ios'
-                  ? 'Hardware: Apple Core Motion (CMPedometer)'
-                  : 'Web Sensor Emulation'}
-              </Text>
-            </View>
-
-            <View style={styles.statusPill}>
-              <CheckCircle2
-                size={14}
-                color={permissionStatus === 'granted' ? '#4AB87A' : '#EAD66F'}
-                style={{ marginRight: 4 }}
-              />
-              <Text
-                style={[
-                  styles.statusPillText,
-                  { color: permissionStatus === 'granted' ? '#4AB87A' : '#EAD66F' },
-                ]}
-              >
-                {permissionStatus === 'granted' ? 'Active' : permissionStatus}
-              </Text>
-            </View>
-          </View>
-
-          {/* User Tracking Controls */}
-          {Platform.OS !== 'web' && (
-            <View style={styles.controlButtonsRow}>
-              {permissionStatus !== 'granted' ? (
-                <GlassButton
-                  title="Grant Sensor Permission"
-                  titleColor="#FFFFFF"
-                  size="md"
-                  height={46}
-                  borderRadius={14}
-                  onPress={() => setShowPermissionModal(true)}
-                />
-              ) : isTracking ? (
-                <GlassButton
-                  title="Pause Tracking"
-                  titleColor={Colors.lightSage}
-                  size="md"
-                  height={46}
-                  borderRadius={14}
-                  onPress={() => stopTracking()}
-                />
-              ) : (
-                <GlassButton
-                  title="Resume Tracking"
-                  titleColor="#FFFFFF"
-                  size="md"
-                  height={46}
-                  borderRadius={14}
-                  onPress={() => startTracking()}
-                />
-              )}
-            </View>
-          )}
-
-          {lastSyncedAt && (
-            <Text style={styles.lastSyncText}>Last synced with cloud: {lastSyncedAt}</Text>
-          )}
-        </View>
       </ScrollView>
       )}
 

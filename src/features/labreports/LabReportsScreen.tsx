@@ -13,6 +13,7 @@ import {
   FileCheck,
   Info,
   Sparkles,
+  AlertTriangle,
 } from 'lucide-react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useApp } from '../../state/AppContext';
@@ -20,7 +21,8 @@ import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
 import { HealthFreakLogo } from '../../components/common/HealthFreakLogo';
-import { mockRecentLabReport } from '../../mock-data/labReports';
+import { LabReport } from '../../types';
+import { LabReportService } from '../../services/labReportService';
 
 export const LabReportsScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -29,9 +31,9 @@ export const LabReportsScreen: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [processingStep, setProcessingStep] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const [expandedBiomarker, setExpandedBiomarker] = useState<string | null>('bio_4');
-
-  const report = mockRecentLabReport;
+  const [analyzedReport, setAnalyzedReport] = useState<LabReport | null>(null);
+  const [rejectionError, setRejectionError] = useState<string | null>(null);
+  const [expandedBiomarker, setExpandedBiomarker] = useState<string | null>(null);
 
   const handlePickDocument = async () => {
     try {
@@ -44,31 +46,43 @@ export const LabReportsScreen: React.FC = () => {
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const file = result.assets[0];
         setSelectedFile(file.name);
-        simulateProcessing();
+        setAnalyzedReport(null);
+        setRejectionError(null);
+        setIsProcessing(true);
+        setProcessingStep('Validating document & scanning medical markers...');
+
+        try {
+          const analysis = await LabReportService.analyzeReport(
+            file.uri,
+            file.name,
+            file.mimeType
+          );
+
+          if (!analysis.isMedicalReport || !analysis.report) {
+            triggerHaptic('impact');
+            setRejectionError(
+              analysis.rejectionReason ||
+                'This file does not appear to be a valid medical or lab report. Please upload a diagnostic report, lab result, or prescription.'
+            );
+            setAnalyzedReport(null);
+          } else {
+            triggerHaptic('success');
+            setAnalyzedReport(analysis.report);
+            setExpandedBiomarker(analysis.report.biomarkers[0]?.id || null);
+          }
+        } catch (err: any) {
+          triggerHaptic('impact');
+          setRejectionError(
+            err?.message || 'Unable to analyze this file. Please check your connection and try again.'
+          );
+        } finally {
+          setIsProcessing(false);
+        }
       }
     } catch {
-      // Fallback simulation
-      setSelectedFile('Comprehensive_Metabolic_Report.pdf');
-      simulateProcessing();
-    }
-  };
-
-  const simulateProcessing = () => {
-    setIsProcessing(true);
-    setProcessingStep('Parsing diagnostic PDF text & lab ranges...');
-
-    setTimeout(() => {
-      setProcessingStep('Cross-referencing HbA1c, TSH, and Lipid markers...');
-    }, 1200);
-
-    setTimeout(() => {
-      setProcessingStep('Generating personalized HealthFreak metabolic roadmap...');
-    }, 2400);
-
-    setTimeout(() => {
+      setRejectionError('Could not open file picker. Please try again.');
       setIsProcessing(false);
-      triggerHaptic('success');
-    }, 3200);
+    }
   };
 
   const getStatusBadge = (status: string) => {
@@ -97,7 +111,7 @@ export const LabReportsScreen: React.FC = () => {
           <ChevronLeft size={22} color={Colors.textPrimary} />
         </Pressable>
 
-        <Text style={styles.headerTitle}>Diagnostic Lab Reports</Text>
+        <Text style={styles.headerTitle}>Medical &amp; Lab Reports</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -118,10 +132,10 @@ export const LabReportsScreen: React.FC = () => {
             <UploadCloud size={24} color={Colors.coralCTA} />
           </View>
           <Text style={styles.uploadTitle}>
-            {selectedFile ? 'Replace Uploaded Report' : 'Upload Diagnostic Blood Panel'}
+            {selectedFile ? 'Replace Uploaded Report' : 'Upload Medical or Lab Report'}
           </Text>
           <Text style={styles.uploadSubtitle}>
-            Upload PDF or photo from Dr. Lal PathLabs, SRL, Thyrocare, or Apollo
+            Upload PDF or photo — blood tests, scans, prescriptions, or diagnostic reports
           </Text>
 
           {selectedFile && (
@@ -140,8 +154,19 @@ export const LabReportsScreen: React.FC = () => {
           </View>
         )}
 
+        {/* Non-Medical / Invalid Report Rejection Banner */}
+        {!isProcessing && rejectionError && (
+          <View style={styles.rejectionCard}>
+            <View style={styles.rejectionHeader}>
+              <AlertTriangle size={18} color={Colors.coralCTA} />
+              <Text style={styles.rejectionTitle}>Not a Medical Report</Text>
+            </View>
+            <Text style={styles.rejectionBody}>{rejectionError}</Text>
+          </View>
+        )}
+
         {/* AI Health Coach Synthesis Summary */}
-        {selectedFile && !isProcessing && (
+        {analyzedReport && !isProcessing && !rejectionError && (
           <>
             <View style={styles.coachSummaryCard}>
               <View style={styles.coachSummaryHeader}>
@@ -149,20 +174,20 @@ export const LabReportsScreen: React.FC = () => {
                 <Text style={styles.coachSummaryTag}>HealthFreak AI Analysis</Text>
               </View>
               <Text style={styles.coachSummaryTitle}>
-                {report.title}
+                {analyzedReport.title}
               </Text>
               <Text style={styles.coachSummaryBody}>
-                {report.coachRecommendation}
+                {analyzedReport.coachRecommendation}
               </Text>
             </View>
 
             {/* Biomarkers Section */}
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Tracked Biomarkers ({report.biomarkers.length})</Text>
-              <Text style={styles.sectionDate}>{report.date}</Text>
+              <Text style={styles.sectionTitle}>Tracked Findings ({analyzedReport.biomarkers.length})</Text>
+              <Text style={styles.sectionDate}>{analyzedReport.date}</Text>
             </View>
 
-            {report.biomarkers.map((bio) => {
+            {analyzedReport.biomarkers.map((bio) => {
               const badge = getStatusBadge(bio.status);
               const isExpanded = expandedBiomarker === bio.id;
 
@@ -457,6 +482,31 @@ const styles = StyleSheet.create({
     fontSize: Typography.fontSizes.xs,
     fontFamily: Typography.fontFamilies.sansRegular,
     lineHeight: 18,
+  },
+  rejectionCard: {
+    backgroundColor: '#2A1816',
+    borderRadius: Spacing.borderRadius.lg,
+    padding: 16,
+    marginTop: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 113, 95, 0.45)',
+  },
+  rejectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 6,
+  },
+  rejectionTitle: {
+    color: Colors.coralCTA,
+    fontSize: Typography.fontSizes.sm + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  rejectionBody: {
+    color: Colors.textSecondary,
+    fontSize: Typography.fontSizes.xs + 1,
+    fontFamily: Typography.fontFamilies.sansRegular,
+    lineHeight: 19,
   },
 });
 

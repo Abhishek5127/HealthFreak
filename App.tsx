@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { View, StyleSheet, BackHandler } from 'react-native';
 import * as Linking from 'expo-linking';
 import Animated, {
@@ -100,18 +100,23 @@ const MainAppContent: React.FC = () => {
   }, [goBack]);
 
   // Deep link handler for Home Screen widgets (e.g. healthfreak://meal-scanner)
+  const openMealScannerRef = useRef(openMealScanner);
+  useEffect(() => {
+    openMealScannerRef.current = openMealScanner;
+  }, [openMealScanner]);
+
   useEffect(() => {
     const handleUrl = (url: string | null) => {
       if (!url) return;
       if (url.includes('meal-scanner')) {
-        openMealScanner();
+        openMealScannerRef.current();
       }
     };
 
     Linking.getInitialURL().then(handleUrl).catch(() => {});
     const sub = Linking.addEventListener('url', ({ url }) => handleUrl(url));
     return () => sub.remove();
-  }, [openMealScanner]);
+  }, []);
 
   const renderActiveScreen = () => {
     switch (activeTab) {
