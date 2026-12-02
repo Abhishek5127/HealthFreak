@@ -18,16 +18,13 @@ import {
   Dumbbell,
   Wheat,
   Droplet,
-  Info,
   ArrowRight,
   History,
-  Camera,
   Utensils,
   Trash2,
 } from 'lucide-react-native';
 import { Colors } from '../../../theme/colors';
 import { Typography } from '../../../theme/typography';
-import { GlassButton } from '../../../components/common/GlassButton';
 import { MealAnalysisResult } from '../../../types/meal';
 
 interface NutritionDetailModalProps {
@@ -57,12 +54,10 @@ export const NutritionDetailModal: React.FC<NutritionDetailModalProps> = ({
   onClose,
   todaysNutrition,
   recentMeals,
-  goalMacroExplainer,
   onScanMeal,
   onOpenMealResult,
   onDeleteMeal,
   onNavigateProgress,
-  onNavigateCoach,
 }) => {
   const caloriePct = todaysNutrition.caloriesTarget > 0
     ? Math.min(100, Math.round((todaysNutrition.caloriesTotal / todaysNutrition.caloriesTarget) * 100))
@@ -228,27 +223,7 @@ export const NutritionDetailModal: React.FC<NutritionDetailModalProps> = ({
               </View>
             </View>
 
-            {/* 2. Amber Target Advice Banner */}
-            <View style={styles.amberAdviceBanner}>
-              <View style={styles.amberIconCircle}>
-                <Info size={15} color="#F59E0B" />
-              </View>
-              <Text style={styles.amberAdviceText}>{goalMacroExplainer}</Text>
-              <GlassButton
-                onPress={() => {
-                  onClose();
-                  onNavigateCoach();
-                }}
-                title="View Tips"
-                titleColor={Colors.coralCTA}
-                rightIndicator={<ArrowRight size={12} color={Colors.coralCTA} />}
-                size="xs"
-                height={30}
-                borderRadius={12}
-              />
-            </View>
-
-            {/* 3. 30-Day Food Diary Card */}
+            {/* 2. 30-Day Food Diary Card */}
             <View style={styles.foodDiaryCard}>
               <View style={styles.diaryHeaderRow}>
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -276,7 +251,7 @@ export const NutritionDetailModal: React.FC<NutritionDetailModalProps> = ({
                   style={styles.diaryBowlImage}
                   resizeMode="contain"
                 />
-                <View style={{ flex: 1, paddingHorizontal: 10 }}>
+                <View style={{ flex: 1, paddingLeft: 12 }}>
                   <Text style={styles.diaryMainHeadline}>
                     {recentMeals.length} Meals Logged • {todaysNutrition.proteinTarget}g Target
                   </Text>
@@ -284,18 +259,6 @@ export const NutritionDetailModal: React.FC<NutritionDetailModalProps> = ({
                     Log your meals to track progress and hit your goals!
                   </Text>
                 </View>
-                <GlassButton
-                  onPress={() => {
-                    onClose();
-                    onScanMeal();
-                  }}
-                  title="Scan Meal"
-                  titleColor={Colors.forestGreenLight}
-                  icon={<Camera size={13} color={Colors.forestGreenLight} />}
-                  size="xs"
-                  height={32}
-                  borderRadius={12}
-                />
               </View>
 
               {/* Logged Meals List */}

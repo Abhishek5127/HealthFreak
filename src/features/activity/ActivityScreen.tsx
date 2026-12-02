@@ -5,7 +5,6 @@ import {
   StyleSheet,
   Pressable,
   ScrollView,
-  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -16,7 +15,6 @@ import {
   RefreshCw,
   TrendingUp,
   Zap,
-  Info,
 } from 'lucide-react-native';
 import { StepProgressRing } from './components/StepProgressRing';
 import { StepHistoryChart } from './components/StepHistoryChart';
@@ -171,16 +169,6 @@ export const ActivityScreen: React.FC = () => {
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-        {/* Web Notice Banner */}
-        {Platform.OS === 'web' && (
-          <View style={styles.webNoticeBanner}>
-            <Info size={16} color="#8EA393" style={{ marginRight: 8 }} />
-            <Text style={styles.webNoticeText}>
-              Pedometer uses native smartphone motion hardware (Android Step Counter & iOS Core Motion). Testing on web uses synchronized cloud records.
-            </Text>
-          </View>
-        )}
-
         {/* 1. Hero Ring Section */}
         <View style={styles.heroSection}>
           <StepProgressRing
