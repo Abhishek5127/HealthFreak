@@ -1,5 +1,8 @@
+import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LabReport, BiomarkerResult } from '../types';
+import { fetchWithAuth, getAccessToken, getAuthHeaders } from './apiClient';
+import { getBackendBaseUrl } from './aiChatService';
 
 export interface LabReportAnalysisResponse {
   isMedicalReport: boolean;
@@ -19,25 +22,116 @@ function getMimeType(fileName: string, mimeType?: string): string {
   return 'image/jpeg';
 }
 
+async function readFileAsBase64(fileUri: string): Promise<string> {
+  if (Platform.OS === 'web') {
+    const resp = await fetch(fileUri);
+    const blob = await resp.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = String(reader.result || '');
+        resolve(result.includes(',') ? result.split(',')[1] : result);
+      };
+      reader.onerror = () => reject(new Error('Failed to read file on web.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  return FileSystem.readAsStringAsync(fileUri, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+}
+
 export class LabReportService {
   /**
-   * Analyzes an uploaded medical/lab report (PDF or image) using Gemini Vision.
-   * Strictly rejects non-medical files (e.g., payment screenshots, selfies, receipts).
+   * Fetches previously analyzed & database-stored medical/lab reports for the user.
+   */
+  public static async fetchSavedReports(): Promise<LabReport[]> {
+    try {
+      const backendBase = getBackendBaseUrl();
+      const res = await fetchWithAuth(`${backendBase}/api/lab-reports`, {
+        method: 'GET',
+      });
+      if (!res.ok) return [];
+      const json = await res.json();
+      return Array.isArray(json?.reports) ? json.reports : [];
+    } catch (err) {
+      console.warn('[LabReportService] fetchSavedReports note:', err);
+      return [];
+    }
+  }
+
+  /**
+   * Uploads report to the backend -> Gemini Vision -> PostgreSQL/Supabase DB.
+   * Falls back to direct Gemini Vision only if backend is unreachable.
    */
   public static async analyzeReport(
     fileUri: string,
     fileName: string,
     mimeType?: string
   ): Promise<LabReportAnalysisResponse> {
-    if (!GEMINI_API_KEY) {
-      throw new Error('Gemini API key is not configured. Please check EXPO_PUBLIC_GEMINI_API_KEY.');
+    const resolvedMime = getMimeType(fileName, mimeType);
+    const backendBase = getBackendBaseUrl();
+
+    // 1. Primary Path: Backend -> Gemini Vision -> Database persistence
+    try {
+      if (Platform.OS !== 'web') {
+        const token = await getAccessToken();
+        if (token) {
+          const uploadRes = await FileSystem.uploadAsync(
+            `${backendBase}/api/lab-reports/analyze`,
+            fileUri,
+            {
+              httpMethod: 'POST',
+              uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+              fieldName: 'report',
+              mimeType: resolvedMime,
+              headers: await getAuthHeaders(),
+            }
+          );
+
+          if (uploadRes.status >= 200 && uploadRes.status < 300) {
+            const parsed = JSON.parse(uploadRes.body);
+            if (parsed.success) {
+              return {
+                isMedicalReport: Boolean(parsed.isMedicalReport),
+                rejectionReason: parsed.rejectionReason,
+                report: parsed.report,
+              };
+            }
+          }
+        }
+      } else {
+        // Web: read base64 via FileReader and send via authenticated JSON endpoint
+        const base64Data = await readFileAsBase64(fileUri);
+
+        const backendRes = await fetchWithAuth(`${backendBase}/api/lab-reports/analyze`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ base64Data, mimeType: resolvedMime, fileName }),
+        });
+
+        if (backendRes.ok) {
+          const parsed = await backendRes.json();
+          if (parsed.success) {
+            return {
+              isMedicalReport: Boolean(parsed.isMedicalReport),
+              rejectionReason: parsed.rejectionReason,
+              report: parsed.report,
+            };
+          }
+        }
+      }
+    } catch (backendErr) {
+      console.warn('[LabReportService] Backend upload fallback to direct Gemini:', backendErr);
     }
 
-    const base64Data = await FileSystem.readAsStringAsync(fileUri, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
+    // 2. Fallback Path: Direct Gemini Vision (without DB persistence if offline)
+    if (!GEMINI_API_KEY) {
+      throw new Error('Unable to reach server and Gemini API key is not configured.');
+    }
 
-    const resolvedMime = getMimeType(fileName, mimeType);
+    const base64Data = await readFileAsBase64(fileUri);
 
     const prompt = `You are a clinical medical document validator and lab report analyzer.
 Inspect the attached file carefully.
@@ -50,19 +144,21 @@ STEP 2 — IF VALID MEDICAL REPORT ("isMedicalReport": true):
 Extract the actual values visible in the report into JSON:
 {
   "isMedicalReport": true,
-  "title": "Short descriptive report title (e.g., Lipid & Metabolic Panel, Ultrasound Abdomen Report, Doctor Prescription)",
+  "title": "Short descriptive report title",
   "date": "Report date if visible, or Today",
+  "labName": "Lab or hospital/clinic name if visible, else Uploaded Report",
+  "summary": "1-2 sentence overall clinical summary of what this report shows.",
   "coachRecommendation": "2-3 concise, practical wellness/follow-up sentences based ONLY on the actual findings in this report. Always remind the user to consult their physician for medical decisions.",
   "biomarkers": [
     {
       "id": "bio_1",
       "name": "Test/Marker or Finding Name",
-      "value": "Measured value or finding",
+      "value": 0,
       "unit": "Unit (or empty string if qualitative)",
-      "normalRange": "Reference range if shown, else N/A",
+      "referenceRange": "Reference range if shown, else N/A",
       "status": "optimal" | "normal" | "borderline" | "attention",
       "category": "e.g. Metabolic, Thyroid, Lipid, Hematology, Imaging, Clinical",
-      "clinicalExplanation": "1-2 sentence plain-English explanation of this specific result."
+      "insight": "1-2 sentence plain-English explanation of this specific result."
     }
   ]
 }
@@ -70,7 +166,7 @@ Extract the actual values visible in the report into JSON:
 If "isMedicalReport": false, return ONLY:
 {
   "isMedicalReport": false,
-  "rejectionReason": "Clear 1-2 sentence explanation (e.g. 'This appears to be a payment screenshot rather than a medical or lab report. Please upload a valid diagnostic or health report.')"
+  "rejectionReason": "Clear 1-2 sentence explanation."
 }
 
 Return ONLY valid JSON with no markdown fences.`;
@@ -109,9 +205,7 @@ Return ONLY valid JSON with no markdown fences.`;
     }
 
     const json = await response.json();
-    const rawText: string =
-      json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-
+    const rawText: string = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     if (!rawText) {
       throw new Error('No analysis returned from AI. Please try a clearer image or PDF.');
     }
@@ -139,7 +233,7 @@ Return ONLY valid JSON with no markdown fences.`;
           name: String(b.name || 'Finding'),
           value: typeof b.value === 'number' ? b.value : parseFloat(String(b.value ?? '0')) || 0,
           unit: String(b.unit ?? ''),
-          referenceRange: String(b.normalRange ?? b.referenceRange ?? 'N/A'),
+          referenceRange: String(b.referenceRange ?? b.normalRange ?? 'N/A'),
           status:
             b.status === 'optimal' ||
             b.status === 'normal' ||
@@ -148,7 +242,7 @@ Return ONLY valid JSON with no markdown fences.`;
               ? b.status
               : 'normal',
           category: String(b.category || 'Clinical'),
-          insight: String(b.clinicalExplanation ?? b.insight ?? ''),
+          insight: String(b.insight ?? b.clinicalExplanation ?? ''),
         }))
       : [];
 

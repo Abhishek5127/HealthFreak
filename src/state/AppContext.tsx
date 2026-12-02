@@ -604,6 +604,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       mealsCount: 0,
     });
 
+    //Clear the things where cannot be controled by the thigs in which the data are quickly are don't be said the world are cannot containing the 
+    //things where the controlations of constructor overloading to effine the array which can be doesn't show the world 
+
     // Clear stored meals in local secure store so diary starts fresh
     try {
       await expoSecureStoreAdapter.removeItem('HEALTHFREAK_TODAYS_MEALS');

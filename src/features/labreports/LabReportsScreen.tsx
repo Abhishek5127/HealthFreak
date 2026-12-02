@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -31,9 +31,26 @@ export const LabReportsScreen: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [processingStep, setProcessingStep] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [savedReports, setSavedReports] = useState<LabReport[]>([]);
   const [analyzedReport, setAnalyzedReport] = useState<LabReport | null>(null);
   const [rejectionError, setRejectionError] = useState<string | null>(null);
+  const [rejectionTitle, setRejectionTitle] = useState<string>('Not a Medical Report');
   const [expandedBiomarker, setExpandedBiomarker] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    LabReportService.fetchSavedReports()
+      .then((reports) => {
+        if (!mounted || reports.length === 0) return;
+        setSavedReports(reports);
+        setAnalyzedReport(reports[0]);
+        setExpandedBiomarker(reports[0].biomarkers?.[0]?.id || null);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const handlePickDocument = async () => {
     try {
@@ -49,7 +66,7 @@ export const LabReportsScreen: React.FC = () => {
         setAnalyzedReport(null);
         setRejectionError(null);
         setIsProcessing(true);
-        setProcessingStep('Validating document & scanning medical markers...');
+        setProcessingStep('Analyzing the report...');
 
         try {
           const analysis = await LabReportService.analyzeReport(
@@ -60,6 +77,7 @@ export const LabReportsScreen: React.FC = () => {
 
           if (!analysis.isMedicalReport || !analysis.report) {
             triggerHaptic('impact');
+            setRejectionTitle('Not a Medical Report');
             setRejectionError(
               analysis.rejectionReason ||
                 'This file does not appear to be a valid medical or lab report. Please upload a diagnostic report, lab result, or prescription.'
@@ -67,11 +85,14 @@ export const LabReportsScreen: React.FC = () => {
             setAnalyzedReport(null);
           } else {
             triggerHaptic('success');
-            setAnalyzedReport(analysis.report);
-            setExpandedBiomarker(analysis.report.biomarkers[0]?.id || null);
+            const newReport = analysis.report;
+            setAnalyzedReport(newReport);
+            setSavedReports((prev) => [newReport, ...prev.filter((r) => r.id !== newReport.id)]);
+            setExpandedBiomarker(newReport.biomarkers[0]?.id || null);
           }
         } catch (err: any) {
           triggerHaptic('impact');
+          setRejectionTitle('Analysis Failed');
           setRejectionError(
             err?.message || 'Unable to analyze this file. Please check your connection and try again.'
           );
@@ -159,9 +180,41 @@ export const LabReportsScreen: React.FC = () => {
           <View style={styles.rejectionCard}>
             <View style={styles.rejectionHeader}>
               <AlertTriangle size={18} color={Colors.coralCTA} />
-              <Text style={styles.rejectionTitle}>Not a Medical Report</Text>
+              <Text style={styles.rejectionTitle}>{rejectionTitle}</Text>
             </View>
             <Text style={styles.rejectionBody}>{rejectionError}</Text>
+          </View>
+        )}
+
+        {/* Saved Reports History Strip */}
+        {savedReports.length > 0 && !isProcessing && (
+          <View style={styles.savedStripContainer}>
+            <Text style={styles.savedStripLabel}>Saved Reports ({savedReports.length})</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.savedStripScroll}
+            >
+              {savedReports.map((item) => {
+                const isActive = analyzedReport?.id === item.id;
+                return (
+                  <Pressable
+                    key={item.id}
+                    style={[styles.savedChip, isActive && styles.savedChipActive]}
+                    onPress={() => {
+                      setAnalyzedReport(item);
+                      setRejectionError(null);
+                      setExpandedBiomarker(item.biomarkers?.[0]?.id || null);
+                    }}
+                  >
+                    <Text style={[styles.savedChipTitle, isActive && styles.savedChipTitleActive]} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <Text style={styles.savedChipDate} numberOfLines={1}>{item.date}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
         )}
 
@@ -171,11 +224,18 @@ export const LabReportsScreen: React.FC = () => {
             <View style={styles.coachSummaryCard}>
               <View style={styles.coachSummaryHeader}>
                 <Sparkles size={18} color={Colors.softYellow} />
-                <Text style={styles.coachSummaryTag}>HealthFreak AI Analysis</Text>
+                <Text style={styles.coachSummaryTag}>
+                  HealthFreak AI Analysis • {analyzedReport.labName}
+                </Text>
               </View>
               <Text style={styles.coachSummaryTitle}>
                 {analyzedReport.title}
               </Text>
+              {analyzedReport.summary ? (
+                <Text style={[styles.coachSummaryBody, { marginBottom: 8, color: Colors.textPrimary }]}>
+                  {analyzedReport.summary}
+                </Text>
+              ) : null}
               <Text style={styles.coachSummaryBody}>
                 {analyzedReport.coachRecommendation}
               </Text>
@@ -507,6 +567,45 @@ const styles = StyleSheet.create({
     fontSize: Typography.fontSizes.xs + 1,
     fontFamily: Typography.fontFamilies.sansRegular,
     lineHeight: 19,
+  },
+  savedStripContainer: {
+    marginTop: 14,
+  },
+  savedStripLabel: {
+    color: Colors.textSecondary,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansBold,
+    marginBottom: 8,
+  },
+  savedStripScroll: {
+    gap: 8,
+    paddingRight: 16,
+  },
+  savedChip: {
+    backgroundColor: '#1E2320',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: '#2A302B',
+    maxWidth: 180,
+  },
+  savedChipActive: {
+    backgroundColor: '#21362A',
+    borderColor: '#4AB87A',
+  },
+  savedChipTitle: {
+    color: Colors.textPrimary,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+  },
+  savedChipTitleActive: {
+    color: '#7AE69E',
+  },
+  savedChipDate: {
+    color: Colors.textMuted,
+    fontSize: 10,
+    marginTop: 2,
   },
 });
 
