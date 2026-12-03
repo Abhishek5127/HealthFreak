@@ -68,3 +68,7 @@ transcripts.jsonl
 *.jsonl
 eval_runs/
 server/eval_runs/
+
+# Exercise import AI cache & run logs / exports
+scripts/exercise-import/.cache/
+scripts/exercise-import/logs/

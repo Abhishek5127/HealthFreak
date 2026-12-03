@@ -16,6 +16,7 @@ import {
   getCallExtractionJob,
 } from '../coach/postCallExtraction.js';
 import { getSuggestedExercises } from '../coach/exerciseCatalog.js';
+import { WorkoutPlanService } from '../exercises/workoutPlanService.js';
 import { PlanGenerationService } from '../plans/planGenerationService.js';
 import { MemoryPurgeService } from '../coach/memory/purgeService.js';
 import { PendingOpsManager } from '../coach/memory/pendingOpsManager.js';
@@ -468,13 +469,40 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
       }
     }
 
-    const exercises = getSuggestedExercises({
-      body_part: String(body_part),
-      userIssues: openIssues,
-      conditions,
-      equipment: healthProfile?.equipment,
-      limit: 4,
-    });
+    let workoutActivity: any = null;
+    let exercises: any[] = [];
+    if (pool) {
+      try {
+        workoutActivity = await WorkoutPlanService.generateAndSaveWorkoutActivity({
+          userId,
+          userMessage: String(body_part),
+          source: 'voice_coach',
+          exerciseCount: 4,
+        });
+        exercises = workoutActivity.exercises.map((ex: any) => ({
+          id: ex.sourceId,
+          name: ex.name,
+          body_part: ex.bodyPart,
+          sets: ex.sets,
+          reps_or_seconds: ex.reps ? `${ex.reps} reps` : `${ex.durationSeconds} seconds`,
+          rest_seconds: ex.restSeconds,
+          cues: ex.stepsEn?.slice(0, 2) || [],
+          avoid_if: ex.cautionAreas || [],
+        }));
+      } catch (err: any) {
+        console.warn('[CoachRoutes/suggest-workout] Library plan fallback:', err?.message);
+      }
+    }
+
+    if (exercises.length === 0) {
+      exercises = getSuggestedExercises({
+        body_part: String(body_part),
+        userIssues: openIssues,
+        conditions,
+        equipment: healthProfile?.equipment,
+        limit: 4,
+      });
+    }
 
     res.json({
       success: true,
@@ -482,6 +510,7 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
       duration_minutes,
       level,
       exercises,
+      workoutActivity,
       exercise_clearance_required: false,
       filtered_against_issues: openIssues.map(i => i.title),
     });

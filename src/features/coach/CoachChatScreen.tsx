@@ -12,27 +12,32 @@ import {
   Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Image as ExpoImage } from 'expo-image';
 import {
   Send,
   Phone,
   Paperclip,
   ArrowUpRight,
   Calendar,
+  Dumbbell,
+  Play,
+  ShieldCheck,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
-import { ChatMessage } from '../../types';
+import { ChatMessage, WorkoutActivityData } from '../../types';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
-import { voiceClient } from '../../services/voiceClient';
+import { getCachedExerciseImageSource } from '../../services/exerciseMediaService';
 
 interface ChatBubbleItemProps {
   msg: ChatMessage;
-  onActionLink: (type: string) => void;
+  onActionLink: (type: string, workout?: WorkoutActivityData) => void;
+  onOpenWorkout: (workout: WorkoutActivityData) => void;
 }
 
 const ChatBubbleItem = memo<ChatBubbleItemProps>(
-  ({ msg, onActionLink }) => {
+  ({ msg, onActionLink, onOpenWorkout }) => {
     const isUser = msg.sender === 'user';
 
     return (
@@ -67,10 +72,68 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
             {msg.text}
           </Text>
 
-          {msg.actionLink && (
+          {msg.workoutActivity && msg.workoutActivity.exercises?.length > 0 && (
+            <View style={styles.workoutCard}>
+              <View style={styles.workoutCardHeader}>
+                <View style={styles.workoutIconBadge}>
+                  <Dumbbell size={15} color={Colors.forestGreenLight} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.workoutCardTitle}>{msg.workoutActivity.title}</Text>
+                  <Text style={styles.workoutCardMeta}>
+                    {msg.workoutActivity.exercises.length} exercises • {msg.workoutActivity.totalDurationMin} min •{' '}
+                    {msg.workoutActivity.location === 'gym' ? 'Gym' : 'Home'}
+                  </Text>
+                </View>
+              </View>
+
+              {Boolean(msg.workoutActivity.safetySummary) && (
+                <View style={styles.workoutSafetyBanner}>
+                  <ShieldCheck size={13} color="#45D09E" />
+                  <Text style={styles.workoutSafetyText}>{msg.workoutActivity.safetySummary}</Text>
+                </View>
+              )}
+
+              <View style={styles.workoutExercisePreviewList}>
+                {msg.workoutActivity.exercises.slice(0, 4).map((ex) => (
+                  <View key={ex.sourceId} style={styles.workoutExerciseRow}>
+                    <ExpoImage
+                      source={getCachedExerciseImageSource(ex.thumbUrl, ex.thumbPath)}
+                      style={styles.workoutThumb}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.workoutExName} numberOfLines={1}>
+                        {ex.name}
+                      </Text>
+                      <Text style={styles.workoutExMeta} numberOfLines={1}>
+                        {ex.sets} sets × {ex.reps ? `${ex.reps} reps` : `${ex.durationSeconds || 30}s`} • {ex.targetMuscle}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+                {msg.workoutActivity.exercises.length > 4 && (
+                  <Text style={styles.workoutMoreText}>
+                    +{msg.workoutActivity.exercises.length - 4} more exercises inside
+                  </Text>
+                )}
+              </View>
+
+              <Pressable
+                style={styles.workoutStartBtn}
+                onPress={() => onOpenWorkout(msg.workoutActivity!)}
+              >
+                <Play size={14} color="#FFFFFF" />
+                <Text style={styles.workoutStartBtnText}>Open & Start Step-by-Step</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {msg.actionLink && !msg.workoutActivity && (
             <Pressable
               style={styles.actionLinkButton}
-              onPress={() => onActionLink(msg.actionLink!.type)}
+              onPress={() => onActionLink(msg.actionLink!.type, msg.workoutActivity)}
             >
               <Text style={styles.actionLinkLabel}>
                 {msg.actionLink.label}
@@ -98,6 +161,7 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
       prev.msg.id === next.msg.id &&
       prev.msg.text === next.msg.text &&
       prev.msg.timestamp === next.msg.timestamp &&
+      prev.msg.workoutActivity?.id === next.msg.workoutActivity?.id &&
       prev.msg.actionLink?.type === next.msg.actionLink?.type &&
       prev.msg.actionLink?.label === next.msg.actionLink?.label
     );
@@ -117,6 +181,7 @@ export const CoachChatScreen: React.FC = () => {
     setActiveModal,
     openScheduleCallModal,
     startCall,
+    openWorkoutActivity,
   } = useApp();
 
   const [inputText, setInputText] = useState<string>('');
@@ -135,8 +200,12 @@ export const CoachChatScreen: React.FC = () => {
     sendChatMessage(prompt);
   };
 
-  const handleActionLink = (type: string) => {
-    if (type === 'open_plan') {
+  const handleActionLink = (type: string, workout?: WorkoutActivityData) => {
+    if (type === 'open_workout' && workout) {
+      openWorkoutActivity(workout, true);
+    } else if (type === 'open_workout') {
+      setActiveModal('activity_session');
+    } else if (type === 'open_plan') {
       setActiveTab('plan');
     } else if (type === 'open_labs') {
       setActiveModal('lab_report');
@@ -146,7 +215,11 @@ export const CoachChatScreen: React.FC = () => {
   };
 
   const renderItem = ({ item }: { item: ChatMessage }) => (
-    <ChatBubbleItem msg={item} onActionLink={handleActionLink} />
+    <ChatBubbleItem
+      msg={item}
+      onActionLink={handleActionLink}
+      onOpenWorkout={(workout) => openWorkoutActivity(workout, true)}
+    />
   );
 
   const renderListHeader = () => (
@@ -677,5 +750,107 @@ const styles = StyleSheet.create({
   },
   sendButtonActive: {
     backgroundColor: Colors.coralCTA,
+  },
+  workoutCard: {
+    marginTop: 12,
+    backgroundColor: '#141A16',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#2B3A30',
+  },
+  workoutCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 8,
+  },
+  workoutIconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(131, 219, 113, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  workoutCardTitle: {
+    color: Colors.textPrimary,
+    fontSize: Typography.fontSizes.sm + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  workoutCardMeta: {
+    color: Colors.textMuted,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansMedium,
+    marginTop: 2,
+  },
+  workoutSafetyBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    backgroundColor: 'rgba(69, 208, 158, 0.1)',
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    marginBottom: 10,
+  },
+  workoutSafetyText: {
+    flex: 1,
+    color: '#A7F3D0',
+    fontSize: 11,
+    lineHeight: 15,
+    fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  workoutExercisePreviewList: {
+    gap: 8,
+    marginBottom: 10,
+  },
+  workoutExerciseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#1B231E',
+    borderRadius: 10,
+    padding: 6,
+  },
+  workoutThumb: {
+    width: 42,
+    height: 42,
+    borderRadius: 8,
+    backgroundColor: '#242E28',
+  },
+  workoutExName: {
+    color: Colors.textPrimary,
+    fontSize: Typography.fontSizes.xs + 1,
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+    textTransform: 'capitalize',
+  },
+  workoutExMeta: {
+    color: Colors.textSecondary,
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansRegular,
+    marginTop: 1,
+    textTransform: 'capitalize',
+  },
+  workoutMoreText: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansMedium,
+    textAlign: 'center',
+  },
+  workoutStartBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: Colors.coralCTA,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  workoutStartBtnText: {
+    color: '#FFFFFF',
+    fontSize: Typography.fontSizes.xs + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
   },
 });

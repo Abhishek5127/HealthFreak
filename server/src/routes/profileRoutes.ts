@@ -19,6 +19,8 @@ const OnboardingPayloadSchema = z.object({
   primary_goal: z.string().max(100).nullable().optional(),
   diet_type: z.string().max(50).nullable().optional(),
   activity_level: z.string().max(50).nullable().optional(),
+  workout_location: z.enum(['home', 'gym', 'both']).nullable().optional(),
+  workout_equipment: z.array(z.string().max(50)).max(20).optional(),
   step_goal: z.number().int().positive().max(100000).optional(),
   water_goal_ml: z.number().int().positive().max(15000).optional(),
   language: z.string().max(30).optional(),
@@ -92,6 +94,8 @@ profileRouter.post('/onboarding', async (req: AuthenticatedRequest, res: Respons
       if (goal !== undefined) addField('goal', goal);
       if (data.diet_type !== undefined) addField('diet_type', data.diet_type);
       if (data.activity_level !== undefined) addField('activity_level', data.activity_level);
+      if (data.workout_location !== undefined) addField('workout_location', data.workout_location);
+      if (data.workout_equipment !== undefined) addField('workout_equipment', data.workout_equipment);
       if (data.step_goal !== undefined) addField('step_goal', data.step_goal);
       if (data.water_goal_ml !== undefined) addField('water_goal_ml', data.water_goal_ml);
       if (preferredLang) addField('preferred_language', preferredLang);

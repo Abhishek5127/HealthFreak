@@ -11,7 +11,9 @@ import {
   CheckInMood,
   ActivitySession,
   UserSurveyAssessment,
+  WorkoutActivityData,
 } from '../types';
+import { fetchLatestWorkoutActivitiesApi, markWorkoutActivityCompletedApi } from '../services/exerciseMediaService';
 import { initialUserProfile } from '../mock-data/healthData';
 import { initialCoachMessages } from '../mock-data/coachChat';
 import {
@@ -158,6 +160,8 @@ interface AppContextType {
   metricsStatus: DataSyncStatus;
   fetchActivePlan: () => Promise<void>;
   openActivityDetail: () => void;
+  openWorkoutActivity: (workout: WorkoutActivityData, autoLaunch?: boolean) => void;
+  completeActiveWorkout: (workoutActivityId?: string) => Promise<void>;
 
   // Meal Scanner & Nutrition Diary
   todaysNutrition: DailyNutritionState;
@@ -534,6 +538,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         age: assessment.age,
         diet_type: assessment.dietaryPreference,
         activity_level: assessment.activityLevel,
+        workout_location: assessment.workoutLocation || undefined,
+        workout_equipment: assessment.workoutEquipment || undefined,
         water_goal_ml: assessment.waterIntakeLiters ? Math.round(assessment.waterIntakeLiters * 1000) : undefined,
         language: (assessment.language || 'Hinglish').toLowerCase(),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
@@ -643,15 +649,109 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     syncSurveyAssessmentToBackend(assessment).catch(() => {});
   };
 
+  const workoutToSessionAndItem = useCallback((w: WorkoutActivityData): { session: ActivitySession; item: DailyActivityItem } => {
+    const session: ActivitySession = {
+      id: `workout_${w.id}`,
+      workoutActivityId: w.id,
+      title: w.title,
+      subtitle: w.subtitle,
+      timeSlot: w.location === 'gym' ? 'Gym Session' : w.location === 'both' ? 'Home / Gym' : 'Home Workout',
+      durationMinutes: w.totalDurationMin || 25,
+      estimatedCalories: w.estimatedCalories || 180,
+      location: w.location,
+      safetySummary: w.safetySummary,
+      intensity: w.safetyFlags?.pregnancySafe ? 'Prenatal Gentle' : w.safetyFlags?.legInjurySafe ? 'Leg-Safe Seated' : 'Tailored',
+      trainerName: 'Coach Mack',
+      tags: [
+        w.location === 'gym' ? 'Gym' : 'Home',
+        ...(w.safetyFlags?.legInjurySafe ? ['Leg-Safe'] : []),
+        ...(w.safetyFlags?.pregnancySafe ? ['Prenatal-Safe'] : []),
+        `${w.exercises.length} Exercises`,
+      ],
+      steps: (w.exercises || []).map((ex) => ({
+        title: ex.name,
+        sourceId: ex.sourceId,
+        targetMuscle: ex.targetMuscle,
+        equipment: ex.equipment,
+        sets: ex.sets,
+        reps: ex.reps,
+        durationSeconds: ex.durationSeconds || (ex.reps ? Math.max(30, ex.reps * 4) : 45),
+        restSeconds: ex.restSeconds || 45,
+        instructions:
+          ex.instructionsEn ||
+          (ex.reps ? `${ex.sets} sets of ${ex.reps} reps` : `${ex.sets} sets of ${ex.durationSeconds || 30}s`),
+        stepsEn: ex.stepsEn,
+        stepsHi: ex.stepsHi,
+        postureTip: ex.whyChosen || 'Keep controlled breathing and steady posture.',
+        thumbPath: ex.thumbPath,
+        gifPath: ex.gifPath,
+        thumbUrl: ex.thumbUrl,
+        attribution: ex.attribution,
+        whyChosen: ex.whyChosen,
+      })),
+    };
+
+    const item: DailyActivityItem = {
+      id: `activity_workout_${w.id}`,
+      title: w.title,
+      category: 'movement',
+      description: w.safetySummary || w.subtitle,
+      iconName: 'dumbbell',
+      duration: `${w.totalDurationMin || 25} min`,
+      calories: w.estimatedCalories || 180,
+      completed: w.status === 'completed',
+      time: w.location === 'gym' ? 'Gym' : 'Home',
+      tags: session.tags,
+    };
+
+    return { session, item };
+  }, []);
+
+  const openWorkoutActivity = useCallback((workout: WorkoutActivityData, autoLaunch = true) => {
+    const { session, item } = workoutToSessionAndItem(workout);
+    setFeaturedWorkout(session);
+    setActivities((prev) => {
+      const filtered = prev.filter((a) => a.category !== 'movement' || a.id === item.id);
+      const exists = filtered.some((a) => a.id === item.id);
+      const next = exists ? filtered.map((a) => (a.id === item.id ? item : a)) : [item, ...filtered];
+      setMetrics(computeProgressMetrics(pedometerService.getState().steps, next));
+      return next;
+    });
+    if (autoLaunch) {
+      setActiveModal('activity_session');
+    }
+  }, [setActiveModal, workoutToSessionAndItem]);
+
+  const completeActiveWorkout = useCallback(async (workoutActivityId?: string) => {
+    if (workoutActivityId) {
+      await markWorkoutActivityCompletedApi(workoutActivityId);
+    }
+  }, []);
+
   const fetchActivePlan = useCallback(async () => {
     setActivitiesStatus('loading');
     setFeaturedWorkoutStatus('loading');
     setMetricsStatus('loading');
     try {
       const backendUrl = getBackendBaseUrl();
-      const res = await fetchWithAuth(`${backendUrl}/api/plans/active`);
-      if (res.ok) {
-        const data = await res.json();
+      const [planRes, latestWorkouts] = await Promise.all([
+        fetchWithAuth(`${backendUrl}/api/plans/active`),
+        fetchLatestWorkoutActivitiesApi(1).catch(() => []),
+      ]);
+
+      if (latestWorkouts && latestWorkouts.length > 0 && latestWorkouts[0]?.exercises?.length > 0) {
+        const { session, item } = workoutToSessionAndItem(latestWorkouts[0]);
+        setFeaturedWorkout(session);
+        setActivities([item]);
+        setMetrics(computeProgressMetrics(pedometerService.getState().steps, [item]));
+        setActivitiesStatus('ready');
+        setFeaturedWorkoutStatus('ready');
+        setMetricsStatus('ready');
+        return;
+      }
+
+      if (planRes.ok) {
+        const data = await planRes.json();
         if (data.success && data.plan) {
           const plan = data.plan;
           const todayWorkout = plan.planDetails?.days?.[0]?.workout;
@@ -714,7 +814,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setFeaturedWorkoutStatus('error');
       setMetricsStatus('error');
     }
-  }, []);
+  }, [workoutToSessionAndItem]);
 
   // One-time startup initialization (migrations, keep-alive, chat & meals restore)
   useEffect(() => {
@@ -1100,12 +1200,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
         },
         onComplete: (res) => {
+          if (res.workoutActivity) {
+            openWorkoutActivity(res.workoutActivity, false);
+          }
           setChatMessages((prev) => {
             const next = prev.map((m) =>
               m.id === coachMsgId
                 ? {
                     ...m,
                     text: res.fullText || accumulatedCoachText,
+                    workoutActivity: res.workoutActivity,
+                    actionLink: res.workoutActivity
+                      ? {
+                          type: 'open_workout' as const,
+                          label: 'Start Guided Workout',
+                          workoutId: res.workoutActivity.id,
+                        }
+                      : m.actionLink,
                     suggestions: res.suggestions || [
                       'Help me plan my day',
                       'Explain my nutrition target',
@@ -1126,6 +1237,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const firstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
       let fallbackText = accumulatedCoachText;
       let fallbackSuggestions = ['Help me plan my day', 'Check workout routine', 'Suggest a balanced dinner'];
+      let fallbackWorkout: WorkoutActivityData | undefined;
 
       if (!fallbackText) {
         try {
@@ -1142,6 +1254,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
           if (directRes?.text) {
             fallbackText = directRes.text;
+            fallbackWorkout = directRes.workoutActivity;
+            if (directRes.workoutActivity) {
+              openWorkoutActivity(directRes.workoutActivity, false);
+            }
             if (directRes.suggestions?.length) {
               fallbackSuggestions = directRes.suggestions;
             }
@@ -1157,6 +1273,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 text:
                   fallbackText ||
                   'Error: Could not retrieve AI response. Please check your network and try again.',
+                workoutActivity: fallbackWorkout,
+                actionLink: fallbackWorkout
+                  ? {
+                      type: 'open_workout' as const,
+                      label: 'Start Guided Workout',
+                      workoutId: fallbackWorkout.id,
+                    }
+                  : m.actionLink,
                 suggestions: fallbackSuggestions,
               }
             : m
@@ -1537,6 +1661,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         metricsStatus,
         fetchActivePlan,
         openActivityDetail: () => setActiveModal('activity_detail'),
+        openWorkoutActivity,
+        completeActiveWorkout,
         todaysNutrition,
         recentMeals,
         activeScannedMeal,

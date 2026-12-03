@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import { fetchWithAuth } from './apiClient';
 import { PROMPT_VERSION } from '../constants/version';
 import { LabReportService } from './labReportService';
+import { WorkoutActivityData } from '../types';
 
 export interface AudioChunkPayload {
   sequence: number;
@@ -107,7 +108,7 @@ export async function askHealthCoachAI(
   userMessageId?: string,
   coachMessageId?: string,
   callId?: string
-): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string; isError?: boolean; end?: boolean; signupIncomplete?: boolean }> {
+): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string; isError?: boolean; end?: boolean; signupIncomplete?: boolean; workoutActivity?: WorkoutActivityData }> {
   const backendUrl = getBackendBaseUrl();
 
   if (__DEV__) {
@@ -157,6 +158,7 @@ export async function askHealthCoachAI(
           audioUrl: data.audioUrl,
           end: Boolean(data.end),
           signupIncomplete: Boolean(data.signupIncomplete),
+          workoutActivity: data.workoutActivity || undefined,
         };
       }
     } else if (res.status === 401) {
@@ -196,9 +198,9 @@ export async function streamHealthCoachAI(params: {
   coachMessageId?: string;
   onTextDelta?: (delta: string) => void;
   onAudioChunk?: (chunk: AudioChunkPayload) => void;
-  onComplete?: (result: { fullText: string; suggestions: string[]; end?: boolean; signupIncomplete?: boolean }) => void;
+  onComplete?: (result: { fullText: string; suggestions: string[]; end?: boolean; signupIncomplete?: boolean; workoutActivity?: WorkoutActivityData }) => void;
   signal?: AbortSignal;
-}): Promise<{ text: string; suggestions: string[] }> {
+}): Promise<{ text: string; suggestions: string[]; workoutActivity?: WorkoutActivityData }> {
   const backendUrl = getBackendBaseUrl();
   const { message, userId = '', userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId, onTextDelta, onAudioChunk, onComplete, signal } = params;
 
@@ -224,6 +226,7 @@ export async function streamHealthCoachAI(params: {
       let finalSuggestions: string[] = [];
       let serverEnd = false;
       let serverSignupIncomplete = false;
+      let workoutActivity: WorkoutActivityData | undefined;
 
       while (true) {
         if (signal?.aborted) {
@@ -262,6 +265,7 @@ export async function streamHealthCoachAI(params: {
               accumulatedText = data.fullText;
               finalSuggestions = data.suggestions || [];
             }
+            if (data.workoutActivity) workoutActivity = data.workoutActivity;
             if (data.end) serverEnd = true;
             if (data.signupIncomplete) serverSignupIncomplete = true;
           } catch {}
@@ -270,10 +274,11 @@ export async function streamHealthCoachAI(params: {
 
       if (accumulatedText.trim() || serverEnd || serverSignupIncomplete) {
         const suggestions = finalSuggestions.length > 0 ? finalSuggestions : ['Check my active plan', 'Hydration target', 'Log my workout'];
-        onComplete?.({ fullText: accumulatedText.trim(), suggestions, end: serverEnd, signupIncomplete: serverSignupIncomplete });
+        onComplete?.({ fullText: accumulatedText.trim(), suggestions, end: serverEnd, signupIncomplete: serverSignupIncomplete, workoutActivity });
         return {
           text: accumulatedText.trim(),
           suggestions,
+          workoutActivity,
         };
       }
     } else if (res.ok) {
@@ -289,6 +294,7 @@ export async function streamHealthCoachAI(params: {
       let finalSuggestions: string[] = [];
       let serverEnd = false;
       let serverSignupIncomplete = false;
+      let workoutActivity: WorkoutActivityData | undefined;
 
       const lines = rawText.split('\n');
       for (const line of lines) {
@@ -319,6 +325,7 @@ export async function streamHealthCoachAI(params: {
             accumulatedText = data.fullText;
             finalSuggestions = data.suggestions || [];
           }
+          if (data.workoutActivity) workoutActivity = data.workoutActivity;
           if (data.end) serverEnd = true;
           if (data.signupIncomplete) serverSignupIncomplete = true;
         } catch {}
@@ -330,15 +337,16 @@ export async function streamHealthCoachAI(params: {
 
       if (accumulatedText.trim() || serverEnd || serverSignupIncomplete) {
         const suggestions = finalSuggestions.length > 0 ? finalSuggestions : ['Check my active plan', 'Hydration target', 'Log my workout'];
-        onComplete?.({ fullText: accumulatedText.trim(), suggestions, end: serverEnd, signupIncomplete: serverSignupIncomplete });
+        onComplete?.({ fullText: accumulatedText.trim(), suggestions, end: serverEnd, signupIncomplete: serverSignupIncomplete, workoutActivity });
         return {
           text: accumulatedText.trim(),
           suggestions,
+          workoutActivity,
         };
       } else {
         const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId, callId);
         if (signal?.aborted) return { text: '', suggestions: [] };
-        onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions, end: fallback.end, signupIncomplete: fallback.signupIncomplete });
+        onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions, end: fallback.end, signupIncomplete: fallback.signupIncomplete, workoutActivity: fallback.workoutActivity });
         return fallback;
       }
     } else {

@@ -324,7 +324,7 @@ export const ONBOARDING_QUESTIONS: QuestionConfigEntry[] = [
     order: 14,
     field: 'home_space_and_equipment',
     profileColumns: ['equipment', 'space'],
-    intent: 'For home workouts, what workout space (small, medium, large) and equipment do you have at home ("no equipment" gives [])? Home workouts only; clarify if gym mentioned.',
+    intent: 'Ask whether they train at home, at a gym, or both, what equipment they have access to ("no equipment" gives []), and if training at home what space (small, medium, large) they have.',
     schema: {
       type: 'object',
       properties: {
@@ -336,9 +336,9 @@ export const ONBOARDING_QUESTIONS: QuestionConfigEntry[] = [
     validators: ['homeSpaceAndEquipment'],
     confirm: 'never',
     simplificationPrompts: [
-      'Our plans focus on home workouts—what equipment do you have at home (or none), and is your workout space small, medium, or large?',
-      'Please tell me both: any home gear like dumbbells, bands, or mat (or none), and whether space is small (mat-sized), medium, or large.',
-      'Do you have no equipment or some items at home, and is the space small, medium, or large?',
+      'Do you work out at home, at a gym, or both—what equipment do you have (or none), and how much workout space (small, medium, large)?',
+      'Tell me if you have gym access or train at home, any equipment like dumbbells, bands, or none, and whether space is small, medium, or large.',
+      'Do you go to a gym or train at home with no equipment or some gear, and is space small, medium, or large?',
     ],
     refusalExplanation: 'Because our routines are designed for home, knowing your space and gear avoids impossible exercises.',
   },

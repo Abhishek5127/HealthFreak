@@ -27,6 +27,7 @@ const bulkSyncService_js_1 = require("../services/bulkSyncService.js");
 const chatPersistenceService_js_1 = require("../services/chatPersistenceService.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
+const workoutPlanService_js_1 = require("../exercises/workoutPlanService.js");
 let geminiClient = null;
 function getGeminiClient() {
     if (!geminiClient) {
@@ -763,6 +764,20 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const healthContext = await healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(effectiveUserId, message, activityContext);
     // 3. Asynchronously ingest symptoms without blocking the response path
     healthMemoryEngine_js_1.HealthMemoryEngine.scheduleSymptomIngestion(effectiveUserId, message);
+    // 3b. If user asked Coach to recommend exercises / create a workout plan, build a real Workout Activity
+    let generatedWorkout = null;
+    if (effectiveUserId && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message)) {
+        try {
+            generatedWorkout = await workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
+                userId: effectiveUserId,
+                userMessage: message,
+                source: 'ai_coach',
+            });
+        }
+        catch (wErr) {
+            console.warn('[VoiceRoutes/Stream] Workout activity generation warning:', wErr?.message);
+        }
+    }
     sendEvent('response_start', { timestamp: Date.now(), model: 'sarvam-105b-conversations' });
     const sessionKey = sessionId || userId || 'default';
     const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
@@ -771,13 +786,19 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const nameHint = openerAllowed && userName
         ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
         : '';
+    const workoutDirective = generatedWorkout
+        ? `\n[WORKOUT ACTIVITY CREATED & SAVED TO USER PLAN]: "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises, ${generatedWorkout.totalDurationMin} min, ${generatedWorkout.location}). Safety: ${generatedWorkout.safetySummary}. Selected: ${generatedWorkout.exercises.map((e) => e.name).join(', ')}. Do NOT write a long text exercise list or step-by-step instructions in chat; in 2-3 encouraging sentences explain what adaptations you applied for them and tell them to tap the workout card below to view each exercise and start step by step.`
+        : '';
+    const styleRule = generatedWorkout
+        ? `2. Length & style: You ALREADY created and saved the interactive workout activity "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises) attached to this reply. Do NOT write a text list of exercises and do NOT say "aage bataun?". In 2 short motivating sentences, explain the personal adaptations applied and invite the user to tap "Open & Start Step-by-Step" on the workout card below.`
+        : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
     // 4. Construct System Prompt with contextual memory snippet
     const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
-${healthContext.promptSnippet}
+${healthContext.promptSnippet}${workoutDirective}
 
 Core Coaching Instructions:
 1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).
+${styleRule}
 3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
 4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
 5. Show continuity naturally: If user mentions pain, reference their earlier reports without reciting bullet lists.
@@ -902,10 +923,13 @@ Core Coaching Instructions:
             provider: 'sarvam',
         });
     }
-    const suggestions = sarvamService_js_1.SarvamService.generateSuggestions(message);
+    const suggestions = generatedWorkout
+        ? ['Start Guided Workout', 'Modify exercise difficulty', 'Train a different muscle']
+        : sarvamService_js_1.SarvamService.generateSuggestions(message);
     sendEvent('text_complete', {
         fullText: finalCoachText,
         suggestions,
+        workoutActivity: generatedWorkout || undefined,
     });
     await ttsBuffer.flush();
     sendEvent('audio_complete', { totalChunks: totalAudioChunks });
@@ -1070,8 +1094,25 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 memoryDirective = `\n[CONFIRMATION REQUIRED]: ${candidateOp.confirmationQuestion} Ask this exact confirmation in your reply in 1 short sentence before modifying any records.`;
             }
         }
+        // Check if user requested a workout plan / exercise recommendation
+        let generatedWorkout = null;
+        if (canonicalUserId && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message)) {
+            try {
+                generatedWorkout = await workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
+                    userId: canonicalUserId,
+                    userMessage: message,
+                    source: 'ai_coach',
+                });
+            }
+            catch (wErr) {
+                console.warn('[VoiceRoutes/Chat] Workout generation warning:', wErr?.message);
+            }
+        }
+        const workoutDirective = generatedWorkout
+            ? `\n[WORKOUT ACTIVITY CREATED]: "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises, ${generatedWorkout.totalDurationMin} min, ${generatedWorkout.location}). Safety: ${generatedWorkout.safetySummary}. Selected: ${generatedWorkout.exercises.map((e) => e.name).join(', ')}. Introduce this workout briefly in 2-3 sentences and invite the user to tap the workout card to start step by step.`
+            : '';
         const activeFacts = user ? healthMemoryStore_js_1.healthMemoryStore.getActiveProfileFacts(user.id) : [];
-        const memorySnippet = (healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')) + memoryDirective;
+        const memorySnippet = (healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')) + memoryDirective + workoutDirective;
         const activitySnippet = activityContext
             ? `Today steps: ${activityContext.todaySteps || 0} / ${activityContext.stepGoal || 10000}, active calories: ${activityContext.caloriesBurned || 0} kcal`
             : '';
@@ -1114,10 +1155,13 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 }
                 res.json({
                     text: sarvamResult.text,
-                    suggestions: sarvamResult.suggestions,
+                    suggestions: generatedWorkout
+                        ? ['Start Guided Workout', 'Modify exercise difficulty', 'Train a different muscle']
+                        : sarvamResult.suggestions,
                     audioBase64: sarvamResult.audioBase64,
                     audioMime: 'audio/wav',
                     provider: 'sarvam',
+                    workoutActivity: generatedWorkout || undefined,
                 });
                 return;
             }
@@ -1126,12 +1170,15 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         let replyText = '';
         let suggestions = [];
         if (index_js_2.config.gemini.apiKey) {
+            const chatStyleRule = generatedWorkout
+                ? `2. Length & style: You ALREADY created and saved the interactive workout activity "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises) attached to this reply. Do NOT write a text list of exercises and do NOT say "aage bataun?". In 2 short motivating sentences explain any personal adaptations applied and invite the user to tap the workout card below to start step by step.`
+                : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
             const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
-${healthContext.promptSnippet}
+${healthContext.promptSnippet}${workoutDirective}
 
 Rules:
 1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).
+${chatStyleRule}
 3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
 4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
 5. Provide 3 short relevant follow-up suggestions (under 4 words each).
@@ -1218,6 +1265,7 @@ Rules:
             suggestions,
             audioBase64,
             audioMime: 'audio/wav',
+            workoutActivity: generatedWorkout || undefined,
         });
     }
     catch (err) {

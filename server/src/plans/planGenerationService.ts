@@ -1,6 +1,7 @@
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { getSuggestedExercises } from '../coach/exerciseCatalog.js';
+import { WorkoutPlanService } from '../exercises/workoutPlanService.js';
 import { ThirtyDayAnalysisService } from '../nutrition/thirtyDayAnalysisService.js';
 import {
   HealthProfileRecord,
@@ -173,46 +174,75 @@ export class PlanGenerationService {
         groundingReason: 'Safety gate: exercise_clearance_required=true',
       });
     } else {
-      const suggested = getSuggestedExercises({
-        body_part: healthProfile?.workout_preference?.includes('yoga') ? 'yoga' : 'full_body',
-        userIssues: (healthProfile?.injuries || []).map((inj) => ({
-          title: `${inj.body_part} ${inj.note || ''}`,
-          category: 'pain',
-        })),
-        conditions: [
-          ...conditions.map((c) => c.conditionName),
-          ...(healthProfile?.medical_conditions || []),
-        ],
-        equipment: healthProfile?.equipment,
-        limit: 2,
-      });
-
-      const chosen = suggested.slice(0, 2);
-      if (chosen.length > 0) {
-        chosen.forEach((ex, i) => {
-          movementItems.push({
-            id: `pitem_${planId}_m${i + 1}`,
-            planId,
-            name: ex.name,
-            category: 'movement',
-            timing: healthProfile?.workout_time?.time_hhmm || healthProfile?.workout_time?.slot || (i === 0 ? '07:30 AM' : '06:30 PM'),
-            details: `${ex.sets} sets • ${ex.reps_or_seconds} • Home (${healthProfile?.space || 'small'} space, ${
-              healthProfile?.workout_days_per_week || 3
-            } days/wk)`,
-            contraindications: ex.avoid_if,
-            groundingReason: 'Filtered against injuries, medical conditions, home space, and equipment.',
+      let chosenFromDb = false;
+      if (pool) {
+        try {
+          const workoutAct = await WorkoutPlanService.generateAndSaveWorkoutActivity({
+            userId,
+            userMessage: triggerReason || '',
+            source: 'plan_engine',
+            exerciseCount: 4,
           });
+          if (workoutAct.exercises.length > 0) {
+            chosenFromDb = true;
+            workoutAct.exercises.forEach((ex, i) => {
+              movementItems.push({
+                id: `pitem_${planId}_m${i + 1}`,
+                planId,
+                name: ex.name,
+                category: 'movement',
+                timing: healthProfile?.workout_time?.time_hhmm || healthProfile?.workout_time?.slot || (i === 0 ? '07:30 AM' : '06:30 PM'),
+                details: `${ex.sets} sets • ${ex.reps ? `${ex.reps} reps` : `${ex.durationSeconds}s`} • ${workoutAct.location === 'gym' ? 'Gym' : 'Home'} (${ex.equipment})`,
+                contraindications: ex.cautionAreas,
+                groundingReason: ex.whyChosen || workoutAct.safetySummary,
+              });
+            });
+          }
+        } catch {}
+      }
+
+      if (!chosenFromDb) {
+        const suggested = getSuggestedExercises({
+          body_part: healthProfile?.workout_preference?.includes('yoga') ? 'yoga' : 'full_body',
+          userIssues: (healthProfile?.injuries || []).map((inj) => ({
+            title: `${inj.body_part} ${inj.note || ''}`,
+            category: 'pain',
+          })),
+          conditions: [
+            ...conditions.map((c) => c.conditionName),
+            ...(healthProfile?.medical_conditions || []),
+          ],
+          equipment: healthProfile?.equipment,
+          limit: 2,
         });
-      } else {
-        movementItems.push({
-          id: `pitem_${planId}_walk`,
-          planId,
-          name: 'Gentle Indoor Walking / Mobility',
-          category: 'movement',
-          timing: healthProfile?.workout_time?.slot || '06:30 PM',
-          details: '20 minutes low-impact home movement matching available space and equipment.',
-          groundingReason: 'Safe home baseline.',
-        });
+
+        const chosen = suggested.slice(0, 2);
+        if (chosen.length > 0) {
+          chosen.forEach((ex, i) => {
+            movementItems.push({
+              id: `pitem_${planId}_m${i + 1}`,
+              planId,
+              name: ex.name,
+              category: 'movement',
+              timing: healthProfile?.workout_time?.time_hhmm || healthProfile?.workout_time?.slot || (i === 0 ? '07:30 AM' : '06:30 PM'),
+              details: `${ex.sets} sets • ${ex.reps_or_seconds} • Home (${healthProfile?.space || 'small'} space, ${
+                healthProfile?.workout_days_per_week || 3
+              } days/wk)`,
+              contraindications: ex.avoid_if,
+              groundingReason: 'Filtered against injuries, medical conditions, home space, and equipment.',
+            });
+          });
+        } else {
+          movementItems.push({
+            id: `pitem_${planId}_walk`,
+            planId,
+            name: 'Gentle Indoor Walking / Mobility',
+            category: 'movement',
+            timing: healthProfile?.workout_time?.slot || '06:30 PM',
+            details: '20 minutes low-impact home movement matching available space and equipment.',
+            groundingReason: 'Safe home baseline.',
+          });
+        }
       }
     }
 

@@ -54,6 +54,57 @@ export interface CalculatedNutritionPlan {
   recommendedFoods: { name: string; tag: string; protein: string; cal: string }[];
 }
 
+export type WorkoutLocationType = 'home' | 'gym' | 'both';
+
+export interface WorkoutActivityExercise {
+  exerciseId: string;
+  sourceId: string;
+  name: string;
+  bodyPart: string;
+  targetMuscle: string;
+  equipment: string;
+  location: 'home' | 'gym' | 'both';
+  position: string;
+  sets: number;
+  reps: number | null;
+  durationSeconds: number | null;
+  restSeconds: number;
+  metEstimate: number;
+  instructionsEn: string;
+  instructionsHi: string;
+  stepsEn: string[];
+  stepsHi: string[];
+  cautionAreas: string[];
+  thumbPath: string;
+  gifPath: string;
+  thumbUrl: string | null;
+  attribution: string;
+  whyChosen: string;
+}
+
+export interface WorkoutActivityData {
+  id: string;
+  userId?: string;
+  title: string;
+  subtitle: string;
+  location: WorkoutLocationType;
+  goal: string;
+  totalDurationMin: number;
+  estimatedCalories: number;
+  safetySummary: string;
+  safetyFlags?: {
+    legInjurySafe?: boolean;
+    pregnancySafe?: boolean;
+    clearanceRequired?: boolean;
+    excludedJoints?: string[];
+    conservativeMode?: boolean;
+  };
+  exercises: WorkoutActivityExercise[];
+  source?: string;
+  status?: 'pending' | 'in_progress' | 'completed' | 'archived';
+  createdAt?: string;
+}
+
 export interface UserSurveyAssessment {
   goal: WellnessGoal;
   customGoal?: string;
@@ -63,6 +114,8 @@ export interface UserSurveyAssessment {
   age: number;
   gender: GenderType;
   activityLevel: ActivityLevel;
+  workoutLocation?: WorkoutLocationType;
+  workoutEquipment?: string[];
   dietaryPreference: DietaryPreference;
   language?: LanguagePreference;
   weightPace?: 'steady' | 'moderate' | 'rapid';
@@ -114,15 +167,32 @@ export interface ActivitySessionStep {
   durationSeconds: number;
   instructions: string;
   postureTip?: string;
+  sourceId?: string;
+  targetMuscle?: string;
+  equipment?: string;
+  sets?: number;
+  reps?: number | null;
+  restSeconds?: number;
+  stepsEn?: string[];
+  stepsHi?: string[];
+  thumbPath?: string;
+  gifPath?: string;
+  thumbUrl?: string | null;
+  attribution?: string;
+  whyChosen?: string;
 }
 
 export interface ActivitySession {
   id: string;
+  workoutActivityId?: string;
   title: string;
   subtitle: string;
   timeSlot: string;
   intensity: string;
   durationMinutes: number;
+  estimatedCalories?: number;
+  location?: WorkoutLocationType;
+  safetySummary?: string;
   tags: string[];
   trainerName: string;
   steps: ActivitySessionStep[];
@@ -135,9 +205,11 @@ export interface ChatMessage {
   timestamp: string;
   isQuickReply?: boolean;
   suggestions?: string[];
+  workoutActivity?: WorkoutActivityData;
   actionLink?: {
-    type: 'open_plan' | 'open_checkin' | 'open_labs';
+    type: 'open_plan' | 'open_checkin' | 'open_labs' | 'open_workout';
     label: string;
+    workoutId?: string;
   };
 }
 

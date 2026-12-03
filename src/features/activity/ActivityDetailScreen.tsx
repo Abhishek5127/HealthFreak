@@ -1,12 +1,15 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Image,
   Pressable,
+  ScrollView,
+  ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Image as ExpoImage } from 'expo-image';
 import {
   X,
   Calendar,
@@ -14,7 +17,10 @@ import {
   Play,
   Pause,
   SkipForward,
+  SkipBack,
   Award,
+  ShieldCheck,
+  Dumbbell,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
 import { Colors } from '../../theme/colors';
@@ -23,7 +29,11 @@ import { Spacing } from '../../theme/spacing';
 import { PrimaryButton } from '../../components/common/PrimaryButton';
 import { ProgressRing } from '../../components/illustrations/ProgressRing';
 import { mockFeaturedWorkout } from '../../mock-data/healthData';
-import { ActivitySession } from '../../types';
+import { ActivitySession, ActivitySessionStep } from '../../types';
+import {
+  fetchOpenedExerciseMedia,
+  getCachedExerciseImageSource,
+} from '../../services/exerciseMediaService';
 
 interface ActivityDetailScreenProps {
   activityId?: string;
@@ -39,6 +49,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     featuredWorkout,
     setActiveModal,
     toggleActivityCompletion,
+    completeActiveWorkout,
     triggerHaptic,
     activities,
     userProfile,
@@ -49,7 +60,6 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     else setActiveModal(null);
   };
 
-  // Provide a tailored fallback workout when no custom backend plan exists
   const currentMood = userProfile?.currentMood || 'energized';
   const fallbackWorkout = useMemo<ActivitySession>(() => {
     if (currentMood === 'lowEnergy') {
@@ -100,61 +110,157 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   }, [currentMood]);
 
   const activeWorkout = featuredWorkout || fallbackWorkout;
-  const steps = activeWorkout.steps || [];
+  const steps = useMemo<ActivitySessionStep[]>(
+    () => activeWorkout.steps || [],
+    [activeWorkout.steps]
+  );
+  const isLibraryWorkout = steps.some((s) => Boolean(s.sourceId));
 
-  // Guided workout state
+  // Player state
   const [isSessionActive, setIsSessionActive] = useState<boolean>(false);
   const [currentStepIndex, setCurrentStepIndex] = useState<number>(0);
-  const [secondsRemaining, setSecondsRemaining] = useState<number>(steps[0]?.durationSeconds || 180);
+  const [currentSet, setCurrentSet] = useState<number>(1);
+  const [isResting, setIsResting] = useState<boolean>(false);
+  const [secondsRemaining, setSecondsRemaining] = useState<number>(steps[0]?.durationSeconds || 45);
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [isCompleted, setIsCompleted] = useState<boolean>(false);
 
-  const currentStep = steps[currentStepIndex] || steps[0] || {
+  // On-demand signed GIF URL cache keyed by sourceId (loads GIF ONLY when exercise is opened!)
+  const [gifCache, setGifCache] = useState<Record<string, { gifUrl: string | null; attribution?: string; failed?: boolean }>>({});
+
+  const currentStep: ActivitySessionStep = steps[currentStepIndex] || steps[0] || {
     title: 'Warmup & Centering',
     durationSeconds: 180,
     instructions: 'Take deep breaths and prepare for movement.',
   };
+  const totalSets = currentStep.sets || 1;
+  const isRepBased = Boolean(currentStep.reps && currentStep.reps > 0);
+  const loadingGif = Boolean(isSessionActive && currentStep?.sourceId && !gifCache[currentStep.sourceId]);
 
+  // Load animated GIF on demand whenever active exercise opens
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval>;
-    if (isSessionActive && !isPaused && !isCompleted && secondsRemaining > 0) {
-      interval = setInterval(() => {
-        setSecondsRemaining((prev) => {
-          if (prev <= 1) {
-            handleNextStep();
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [isSessionActive, isPaused, isCompleted, secondsRemaining]);
+    if (!isSessionActive || !currentStep?.sourceId) return;
+    const sid = currentStep.sourceId;
+    if (gifCache[sid]) return;
 
-  const handleStartSession = () => {
-    triggerHaptic('impact');
-    if (steps.length > 0) {
-      setIsSessionActive(true);
-      setSecondsRemaining(steps[0]?.durationSeconds || 180);
-    }
-  };
+    let cancelled = false;
+    fetchOpenedExerciseMedia(sid)
+      .then((media) => {
+        if (!cancelled) {
+          setGifCache((prev) => ({
+            ...prev,
+            [sid]: { gifUrl: media.gifUrl, attribution: media.attribution },
+          }));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGifCache((prev) => ({
+            ...prev,
+            [sid]: { gifUrl: null, failed: true },
+          }));
+        }
+      });
 
-  const handleNextStep = () => {
+    return () => {
+      cancelled = true;
+    };
+  }, [isSessionActive, currentStep?.sourceId, gifCache]);
+
+  const finishWorkout = useCallback(() => {
+    triggerHaptic('success');
+    setIsCompleted(true);
+    if (activeWorkout.workoutActivityId) {
+      completeActiveWorkout(activeWorkout.workoutActivityId).catch(() => {});
+    }
+    const matchingMovement = activities.find(
+      (a) =>
+        a.id === `activity_workout_${activeWorkout.workoutActivityId}` ||
+        a.category === 'movement'
+    );
+    const workoutIdToComplete = activityId || matchingMovement?.id || activeWorkout.id || 'act_3';
+    toggleActivityCompletion(workoutIdToComplete);
+  }, [activeWorkout, activities, activityId, completeActiveWorkout, toggleActivityCompletion, triggerHaptic]);
+
+  const advanceExercise = useCallback(() => {
     triggerHaptic('selection');
+    setIsResting(false);
+    setCurrentSet(1);
     if (currentStepIndex < steps.length - 1) {
       const nextIdx = currentStepIndex + 1;
       setCurrentStepIndex(nextIdx);
-      setSecondsRemaining(steps[nextIdx]?.durationSeconds || 180);
+      setSecondsRemaining(steps[nextIdx]?.durationSeconds || 45);
     } else {
-      // Workout completed!
-      triggerHaptic('success');
-      setIsCompleted(true);
-      const workoutIdToComplete =
-        activityId ||
-        activeWorkout?.id ||
-        activities.find((a) => a.category === 'movement')?.id ||
-        'act_3';
-      toggleActivityCompletion(workoutIdToComplete);
+      finishWorkout();
+    }
+  }, [currentStepIndex, finishWorkout, steps, triggerHaptic]);
+
+  const handleCompleteSetOrAdvance = useCallback(() => {
+    triggerHaptic('selection');
+    if (isResting) {
+      // Rest finished -> start next set or next exercise
+      setIsResting(false);
+      if (currentSet < totalSets) {
+        setCurrentSet((s) => s + 1);
+        setSecondsRemaining(currentStep.durationSeconds || 45);
+      } else {
+        advanceExercise();
+      }
+      return;
+    }
+
+    if (currentSet < totalSets) {
+      const restSec = currentStep.restSeconds || 45;
+      setIsResting(true);
+      setSecondsRemaining(restSec);
+    } else {
+      advanceExercise();
+    }
+  }, [advanceExercise, currentSet, currentStep.durationSeconds, currentStep.restSeconds, isResting, totalSets, triggerHaptic]);
+
+  // Countdown timer for timed sets, rest intervals, or legacy workouts
+  const shouldTickTimer =
+    isSessionActive &&
+    !isPaused &&
+    !isCompleted &&
+    (isResting || !isRepBased) &&
+    secondsRemaining > 0;
+
+  useEffect(() => {
+    if (!shouldTickTimer) return;
+    const interval = setInterval(() => {
+      setSecondsRemaining((prev) => {
+        if (prev <= 1) {
+          handleCompleteSetOrAdvance();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [shouldTickTimer, handleCompleteSetOrAdvance]);
+
+  const handleStartSession = (startIndex = 0) => {
+    triggerHaptic('impact');
+    if (steps.length > 0) {
+      setCurrentStepIndex(startIndex);
+      setCurrentSet(1);
+      setIsResting(false);
+      setIsPaused(false);
+      setIsCompleted(false);
+      setSecondsRemaining(steps[startIndex]?.durationSeconds || 45);
+      setIsSessionActive(true);
+    }
+  };
+
+  const handlePrevExercise = () => {
+    triggerHaptic('selection');
+    setIsResting(false);
+    setCurrentSet(1);
+    if (currentStepIndex > 0) {
+      const prevIdx = currentStepIndex - 1;
+      setCurrentStepIndex(prevIdx);
+      setSecondsRemaining(steps[prevIdx]?.durationSeconds || 45);
     }
   };
 
@@ -164,12 +270,12 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const stepDuration = currentStep?.durationSeconds || 180;
-  const stepProgress = stepDuration > 0
-    ? (stepDuration - secondsRemaining) / stepDuration
-    : 1;
+  const targetSec = isResting
+    ? currentStep.restSeconds || 45
+    : currentStep.durationSeconds || 45;
+  const stepProgress = targetSec > 0 ? (targetSec - secondsRemaining) / targetSec : 1;
 
-  // Render Celebratory Completion Screen
+  // Celebratory Completion Screen
   if (isCompleted) {
     return (
       <View style={[styles.root, { paddingTop: Math.max(insets.top, 24), paddingBottom: Math.max(insets.bottom, 24) }]}>
@@ -177,30 +283,30 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
           <View style={styles.awardBadge}>
             <Award size={54} color={Colors.streakCrown} />
           </View>
-          <Text style={styles.celebrationTitle}>Session Accomplished!</Text>
+          <Text style={styles.celebrationTitle}>Workout Accomplished!</Text>
           <Text style={styles.celebrationSubtitle}>
-            You completed 45 minutes of metabolic strength yoga. 220 active calories burned and cellular energy replenished!
+            You finished all {steps.length} exercises in {activeWorkout.title}.
           </Text>
 
           <View style={styles.summaryStatsRow}>
             <View style={styles.summaryStatItem}>
-              <Text style={styles.statNumber}>45m</Text>
+              <Text style={styles.statNumber}>{activeWorkout.durationMinutes}m</Text>
               <Text style={styles.statLabel}>Duration</Text>
             </View>
             <View style={styles.summaryStatDivider} />
             <View style={styles.summaryStatItem}>
-              <Text style={styles.statNumber}>220</Text>
+              <Text style={styles.statNumber}>{activeWorkout.estimatedCalories || 180}</Text>
               <Text style={styles.statLabel}>Active kcal</Text>
             </View>
             <View style={styles.summaryStatDivider} />
             <View style={styles.summaryStatItem}>
-              <Text style={styles.statNumber}>128 bpm</Text>
-              <Text style={styles.statLabel}>Avg HR</Text>
+              <Text style={styles.statNumber}>{steps.length}</Text>
+              <Text style={styles.statLabel}>Exercises</Text>
             </View>
           </View>
 
           <PrimaryButton
-            title="Return to Dashboard"
+            title="Done"
             variant="coral"
             size="lg"
             onPress={handleDismiss}
@@ -211,11 +317,14 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     );
   }
 
-  // Render Active Guided Player Screen
+  // Active Step-by-Step Guided Player
   if (isSessionActive) {
+    const activeGifEntry = currentStep.sourceId ? gifCache[currentStep.sourceId] : undefined;
+    const stepList = currentStep.stepsEn || [];
+
     return (
-      <View style={[styles.root, { paddingTop: Math.max(insets.top, 20), paddingBottom: Math.max(insets.bottom, 24) }]}>
-        {/* Top bar with close */}
+      <View style={[styles.root, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 20) }]}>
+        {/* Top bar */}
         <View style={styles.sessionHeaderRow}>
           <Pressable
             style={styles.closeCircleBtn}
@@ -223,146 +332,293 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
           >
             <X size={20} color={Colors.textPrimary} />
           </Pressable>
-          <Text style={styles.sessionStepCounter}>
-            Phase {currentStepIndex + 1} of {steps.length}
-          </Text>
+          <View style={{ alignItems: 'center' }}>
+            <Text style={styles.sessionStepCounter}>
+              Exercise {currentStepIndex + 1} of {steps.length}
+            </Text>
+            <Text style={styles.setProgressSubtext}>
+              {isResting ? 'Rest & Recover' : `Set ${currentSet} of ${totalSets}`}
+            </Text>
+          </View>
           <View style={{ width: 40 }} />
         </View>
 
-        {/* Big Circular Timer Ring */}
-        <View style={styles.timerCenter}>
-          <ProgressRing
-            size={220}
-            strokeWidth={9}
-            percentage={stepProgress}
-            color={Colors.coralCTA}
-            bgColor="#232924"
-          >
-            <View style={styles.timerInner}>
-              <Text style={styles.timerText}>{formatTimer(secondsRemaining)}</Text>
-              <Text style={styles.timerSublabel}>Time remaining</Text>
-            </View>
-          </ProgressRing>
-        </View>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 16 }}>
+          {/* Visual GIF Media Viewer for library exercises, OR Timer Ring for rest / timed hold */}
+          {!isResting && currentStep.sourceId ? (
+            <View style={styles.gifCard}>
+              {loadingGif && !activeGifEntry?.gifUrl ? (
+                <View style={styles.gifLoaderBox}>
+                  <ActivityIndicator size="large" color={Colors.coralCTA} />
+                  <Text style={styles.gifLoaderText}>Loading exercise demonstration...</Text>
+                </View>
+              ) : activeGifEntry?.gifUrl && currentStep.gifPath ? (
+                <ExpoImage
+                  source={getCachedExerciseImageSource(activeGifEntry.gifUrl, currentStep.gifPath)}
+                  style={styles.gifImage}
+                  contentFit="contain"
+                  cachePolicy="memory-disk"
+                />
+              ) : currentStep.thumbUrl && currentStep.thumbPath ? (
+                <ExpoImage
+                  source={getCachedExerciseImageSource(currentStep.thumbUrl, currentStep.thumbPath)}
+                  style={styles.gifImage}
+                  contentFit="contain"
+                  cachePolicy="memory-disk"
+                />
+              ) : null}
 
-        {/* Phase Details Card */}
-        <View style={styles.stepDetailsCard}>
-          <Text style={styles.stepTitle}>{currentStep.title}</Text>
-          <Text style={styles.stepInstructions}>{currentStep.instructions}</Text>
-          {currentStep.postureTip && (
-            <View style={styles.postureTipContainer}>
-              <Text style={styles.postureTipLabel}>Posture & Alignment:</Text>
-              <Text style={styles.postureTipText}>{currentStep.postureTip}</Text>
+              <View style={styles.gifMetaBar}>
+                <Text style={styles.gifTargetPill}>
+                  {currentStep.targetMuscle || 'Targeted'} • {currentStep.equipment || 'Bodyweight'}
+                </Text>
+                <Text style={styles.gifAttributionText}>
+                  {activeGifEntry?.attribution || currentStep.attribution || '© Gym visual'}
+                </Text>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.timerCenter}>
+              <ProgressRing
+                size={210}
+                strokeWidth={9}
+                percentage={stepProgress}
+                color={isResting ? '#45D09E' : Colors.coralCTA}
+                bgColor="#232924"
+              >
+                <View style={styles.timerInner}>
+                  <Text style={styles.timerText}>{formatTimer(secondsRemaining)}</Text>
+                  <Text style={styles.timerSublabel}>
+                    {isResting
+                      ? currentSet < totalSets
+                        ? `Next: Set ${currentSet + 1}`
+                        : currentStepIndex < steps.length - 1
+                        ? `Up next: ${steps[currentStepIndex + 1]?.title}`
+                        : 'Final rest!'
+                      : 'Time remaining'}
+                  </Text>
+                </View>
+              </ProgressRing>
             </View>
           )}
-        </View>
 
-        {/* Player Controls: Pause/Play, Skip */}
+          {/* Prescription Banner + Step-by-Step Instructions */}
+          <View style={styles.stepDetailsCard}>
+            <Text style={styles.stepTitle}>{currentStep.title}</Text>
+            <View style={styles.prescriptionBadgeRow}>
+              <View style={styles.rxPill}>
+                <Text style={styles.rxPillText}>
+                  {isRepBased
+                    ? `Set ${currentSet}/${totalSets} • ${currentStep.reps} Reps`
+                    : `Set ${currentSet}/${totalSets} • ${formatTimer(secondsRemaining)}`}
+                </Text>
+              </View>
+              {currentStep.restSeconds ? (
+                <View style={styles.rxPillSecondary}>
+                  <Text style={styles.rxPillSecondaryText}>Rest {currentStep.restSeconds}s</Text>
+                </View>
+              ) : null}
+            </View>
+
+            {stepList.length > 0 ? (
+              <View style={styles.stepBulletsContainer}>
+                {stepList.map((line, i) => (
+                  <View key={i} style={styles.stepBulletRow}>
+                    <View style={styles.stepNumBadge}>
+                      <Text style={styles.stepNumText}>{i + 1}</Text>
+                    </View>
+                    <Text style={styles.stepBulletText}>{line}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={styles.stepInstructions}>{currentStep.instructions}</Text>
+            )}
+
+            {Boolean(currentStep.postureTip) && (
+              <View style={styles.postureTipContainer}>
+                <Text style={styles.postureTipLabel}>Coach Safety & Adaptation:</Text>
+                <Text style={styles.postureTipText}>{currentStep.postureTip}</Text>
+              </View>
+            )}
+          </View>
+        </ScrollView>
+
+        {/* Bottom Controls */}
         <View style={styles.controlsRow}>
           <Pressable
-            style={styles.controlCircle}
-            onPress={() => setIsPaused(!isPaused)}
+            style={[styles.controlCircle, currentStepIndex === 0 && { opacity: 0.4 }]}
+            onPress={handlePrevExercise}
+            disabled={currentStepIndex === 0}
           >
-            {isPaused ? (
-              <Play size={24} color={Colors.textPrimary} />
-            ) : (
-              <Pause size={24} color={Colors.textPrimary} />
-            )}
+            <SkipBack size={22} color={Colors.textPrimary} />
           </Pressable>
 
-          <Pressable
-            style={styles.controlCircle}
-            onPress={handleNextStep}
-          >
-            <SkipForward size={24} color={Colors.textPrimary} />
-          </Pressable>
+          {(isResting || !isRepBased) && (
+            <Pressable
+              style={styles.controlCircle}
+              onPress={() => setIsPaused(!isPaused)}
+            >
+              {isPaused ? (
+                <Play size={22} color={Colors.textPrimary} />
+              ) : (
+                <Pause size={22} color={Colors.textPrimary} />
+              )}
+            </Pressable>
+          )}
 
           <PrimaryButton
-            title={currentStepIndex === steps.length - 1 ? 'Finish' : 'Next Step'}
+            title={
+              isResting
+                ? 'Skip Rest'
+                : currentSet < totalSets
+                ? `Complete Set ${currentSet}`
+                : currentStepIndex === steps.length - 1
+                ? 'Finish Workout'
+                : 'Next Exercise'
+            }
             variant="coral"
             size="md"
-            onPress={handleNextStep}
+            onPress={handleCompleteSetOrAdvance}
             style={styles.nextStepBtn}
           />
+
+          <Pressable style={styles.controlCircle} onPress={advanceExercise}>
+            <SkipForward size={22} color={Colors.textPrimary} />
+          </Pressable>
         </View>
       </View>
     );
   }
 
-  // Render Activity Preview Screen matching Video Frame 16
+  // Overview Screen (Shows full tailored exercise plan with thumbnails before starting!)
   return (
-    <View style={[styles.root, { paddingTop: Math.max(insets.top, 14) }]}>
-      {/* Top Header matching video: Workouts, Fits your mood today, Change my mood > */}
+    <View style={[styles.root, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 16) }]}>
       <View style={styles.videoHeaderRow}>
-        <View>
-          <Text style={styles.screenMainTitle}>Workouts</Text>
-          <Text style={styles.screenSubtitle}>Fits your mood today</Text>
+        <View style={{ flex: 1, paddingRight: 12 }}>
+          <Text style={styles.screenMainTitle}>{activeWorkout.title}</Text>
+          <Text style={styles.screenSubtitle}>{activeWorkout.subtitle}</Text>
         </View>
 
-        <Pressable
-          style={styles.changeMoodBtn}
-          onPress={() => setActiveModal('checkin')}
-        >
-          <Text style={styles.changeMoodText}>Change my mood</Text>
-          <Text style={styles.changeMoodArrow}>›</Text>
+        <Pressable style={styles.closeCircleBtn} onPress={handleDismiss} hitSlop={12}>
+          <X size={18} color={Colors.textPrimary} />
         </Pressable>
       </View>
 
-      {/* Hero Trainer Card matching video */}
-      <View style={styles.trainerCardContainer}>
-        <Image
-          source={require('../../../assets/images/trainer_inner.jpg')}
-          style={styles.trainerHeroImage}
-          resizeMode="cover"
-        />
-
-        {/* Floating Close Button top-right */}
-        <Pressable
-          style={styles.trainerCloseBtn}
-          onPress={handleDismiss}
-          hitSlop={12}
-        >
-          <X size={18} color="#FFFFFF" strokeWidth={2.5} />
-        </Pressable>
-
-        {/* Coral 'Start training' Button anchored over bottom of image */}
-        <View style={styles.startTrainingWrapper}>
-          <PrimaryButton
-            title="Start training"
-            variant="coral"
-            size="md"
-            onPress={handleStartSession}
-            style={styles.startTrainingBtn}
-            textStyle={styles.startTrainingBtnText}
-          />
-        </View>
-      </View>
-
-      {/* Activity Title and Meta Section matching video */}
-      <View style={styles.bottomMetaContainer}>
-        <Text style={styles.activityTitle}>{activeWorkout.title}</Text>
-
-        <View style={styles.metaRow}>
-          <View style={styles.metaItem}>
-            <Calendar size={14} color={Colors.textMuted} />
-            <Text style={styles.metaText}>{activeWorkout.timeSlot}</Text>
-          </View>
-
-          <View style={styles.metaItem}>
-            <BarChart2 size={14} color={Colors.textMuted} />
-            <Text style={styles.metaText}>{activeWorkout.intensity}</Text>
-          </View>
-        </View>
-
-        {/* Pill Tags: Energizing, Power, Strength */}
-        <View style={styles.tagsContainer}>
-          {(activeWorkout.tags || []).map((tag, idx) => (
-            <View key={idx} style={styles.tagPill}>
-              <Text style={styles.tagPillText}>{tag}</Text>
+      {isLibraryWorkout ? (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
+          {/* Meta & Tags */}
+          <View style={styles.metaRow}>
+            <View style={styles.metaItem}>
+              <Calendar size={14} color={Colors.textMuted} />
+              <Text style={styles.metaText}>{activeWorkout.timeSlot}</Text>
             </View>
-          ))}
-        </View>
-      </View>
+            <View style={styles.metaItem}>
+              <BarChart2 size={14} color={Colors.textMuted} />
+              <Text style={styles.metaText}>
+                {activeWorkout.durationMinutes} min • ~{activeWorkout.estimatedCalories || 180} kcal
+              </Text>
+            </View>
+          </View>
+
+          {Boolean(activeWorkout.safetySummary) && (
+            <View style={styles.overviewSafetyCard}>
+              <ShieldCheck size={16} color="#45D09E" />
+              <Text style={styles.overviewSafetyText}>{activeWorkout.safetySummary}</Text>
+            </View>
+          )}
+
+          {/* Scrollable List of Recommended Exercises (Thumbnails Only) */}
+          <Text style={styles.sectionLabel}>EXERCISES ({steps.length})</Text>
+          <View style={styles.overviewList}>
+            {steps.map((step, idx) => (
+              <Pressable
+                key={`${step.sourceId || idx}`}
+                style={styles.overviewExerciseCard}
+                onPress={() => handleStartSession(idx)}
+              >
+                {step.thumbUrl && step.thumbPath ? (
+                  <ExpoImage
+                    source={getCachedExerciseImageSource(step.thumbUrl, step.thumbPath)}
+                    style={styles.overviewThumb}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                  />
+                ) : (
+                  <View style={[styles.overviewThumb, styles.overviewThumbPlaceholder]}>
+                    <Dumbbell size={18} color={Colors.lightSage} />
+                  </View>
+                )}
+
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.overviewExTitle} numberOfLines={1}>
+                    {idx + 1}. {step.title}
+                  </Text>
+                  <Text style={styles.overviewExSub} numberOfLines={1}>
+                    {step.sets || 3} sets × {step.reps ? `${step.reps} reps` : `${step.durationSeconds}s`} • Rest {step.restSeconds || 45}s
+                  </Text>
+                  <Text style={styles.overviewExMeta} numberOfLines={1}>
+                    {step.targetMuscle} • {step.equipment}
+                  </Text>
+                </View>
+
+                <View style={styles.overviewPlayIcon}>
+                  <Play size={14} color={Colors.coralCTA} />
+                </View>
+              </Pressable>
+            ))}
+          </View>
+
+          <PrimaryButton
+            title="Start Guided Workout"
+            variant="coral"
+            size="lg"
+            onPress={() => handleStartSession(0)}
+            style={{ marginTop: 18 }}
+          />
+        </ScrollView>
+      ) : (
+        <>
+          <View style={styles.trainerCardContainer}>
+            <Image
+              source={require('../../../assets/images/trainer_inner.jpg')}
+              style={styles.trainerHeroImage}
+              resizeMode="cover"
+            />
+            <View style={styles.startTrainingWrapper}>
+              <PrimaryButton
+                title="Start training"
+                variant="coral"
+                size="md"
+                onPress={() => handleStartSession(0)}
+                style={styles.startTrainingBtn}
+                textStyle={styles.startTrainingBtnText}
+              />
+            </View>
+          </View>
+
+          <View style={styles.bottomMetaContainer}>
+            <View style={styles.metaRow}>
+              <View style={styles.metaItem}>
+                <Calendar size={14} color={Colors.textMuted} />
+                <Text style={styles.metaText}>{activeWorkout.timeSlot}</Text>
+              </View>
+              <View style={styles.metaItem}>
+                <BarChart2 size={14} color={Colors.textMuted} />
+                <Text style={styles.metaText}>{activeWorkout.intensity}</Text>
+              </View>
+            </View>
+
+            <View style={styles.tagsContainer}>
+              {(activeWorkout.tags || []).map((tag, idx) => (
+                <View key={idx} style={styles.tagPill}>
+                  <Text style={styles.tagPillText}>{tag}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        </>
+      )}
     </View>
   );
 };
@@ -377,7 +633,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   screenMainTitle: {
     color: Colors.textPrimary,
@@ -389,21 +645,6 @@ const styles = StyleSheet.create({
     fontSize: Typography.fontSizes.sm,
     fontFamily: Typography.fontFamilies.sansMedium,
     marginTop: 2,
-  },
-  changeMoodBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingTop: 4,
-  },
-  changeMoodText: {
-    color: Colors.textSecondary,
-    fontSize: Typography.fontSizes.sm,
-    fontFamily: Typography.fontFamilies.sansMedium,
-  },
-  changeMoodArrow: {
-    color: Colors.textSecondary,
-    fontSize: Typography.fontSizes.md,
   },
   trainerCardContainer: {
     width: '100%',
@@ -418,18 +659,6 @@ const styles = StyleSheet.create({
   trainerHeroImage: {
     width: '100%',
     height: '100%',
-  },
-  trainerCloseBtn: {
-    position: 'absolute',
-    top: 14,
-    right: 14,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10,
   },
   startTrainingWrapper: {
     position: 'absolute',
@@ -449,13 +678,6 @@ const styles = StyleSheet.create({
   bottomMetaContainer: {
     marginTop: 18,
   },
-  activityTitle: {
-    color: Colors.textPrimary,
-    fontSize: Typography.fontSizes.lg + 2,
-    fontFamily: Typography.fontFamilies.serif,
-    letterSpacing: Typography.letterSpacing.tight,
-    marginBottom: 8,
-  },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -474,6 +696,7 @@ const styles = StyleSheet.create({
   },
   tagsContainer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   tagPill: {
@@ -489,13 +712,86 @@ const styles = StyleSheet.create({
     fontSize: Typography.fontSizes.xs,
     fontFamily: Typography.fontFamilies.sansMedium,
   },
-
-  // Active Guided Session Styles
+  overviewSafetyCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: 'rgba(69, 208, 158, 0.1)',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(69, 208, 158, 0.25)',
+    marginBottom: 16,
+  },
+  overviewSafetyText: {
+    flex: 1,
+    color: '#D1FAE5',
+    fontSize: Typography.fontSizes.xs + 1,
+    lineHeight: 18,
+    fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  sectionLabel: {
+    color: Colors.textMuted,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansBold,
+    letterSpacing: 1,
+    marginBottom: 10,
+  },
+  overviewList: {
+    gap: 10,
+  },
+  overviewExerciseCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#191E1B',
+    borderRadius: 16,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#262E28',
+  },
+  overviewThumb: {
+    width: 60,
+    height: 60,
+    borderRadius: 12,
+    backgroundColor: '#242B26',
+  },
+  overviewThumbPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  overviewExTitle: {
+    color: Colors.textPrimary,
+    fontSize: Typography.fontSizes.sm + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
+    textTransform: 'capitalize',
+  },
+  overviewExSub: {
+    color: Colors.coralCTA,
+    fontSize: Typography.fontSizes.xs + 1,
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+    marginTop: 2,
+  },
+  overviewExMeta: {
+    color: Colors.textMuted,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansRegular,
+    marginTop: 2,
+    textTransform: 'capitalize',
+  },
+  overviewPlayIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(249, 107, 79, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   sessionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 20,
+    marginBottom: 14,
   },
   closeCircleBtn: {
     width: 40,
@@ -507,15 +803,65 @@ const styles = StyleSheet.create({
   },
   sessionStepCounter: {
     color: Colors.coralCTA,
-    fontSize: Typography.fontSizes.sm,
+    fontSize: Typography.fontSizes.xs + 1,
     fontFamily: Typography.fontFamilies.sansBold,
     textTransform: 'uppercase',
     letterSpacing: Typography.letterSpacing.wider,
   },
+  setProgressSubtext: {
+    color: Colors.textSecondary,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansMedium,
+    marginTop: 2,
+  },
+  gifCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#2D352E',
+    marginBottom: 10,
+  },
+  gifImage: {
+    width: '100%',
+    height: 220,
+    backgroundColor: '#FFFFFF',
+  },
+  gifLoaderBox: {
+    height: 220,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#181D1A',
+    gap: 8,
+  },
+  gifLoaderText: {
+    color: Colors.textSecondary,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  gifMetaBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#181E1A',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  gifTargetPill: {
+    color: Colors.lightSage,
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+    textTransform: 'capitalize',
+  },
+  gifAttributionText: {
+    color: Colors.textMuted,
+    fontSize: 10,
+    fontFamily: Typography.fontFamilies.sansRegular,
+  },
   timerCenter: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: 20,
+    marginVertical: 14,
   },
   timerInner: {
     alignItems: 'center',
@@ -523,7 +869,7 @@ const styles = StyleSheet.create({
   },
   timerText: {
     color: Colors.textPrimary,
-    fontSize: 44,
+    fontSize: 42,
     fontFamily: Typography.fontFamilies.sansBold,
     letterSpacing: -1,
   },
@@ -532,12 +878,14 @@ const styles = StyleSheet.create({
     fontSize: Typography.fontSizes.xs,
     fontFamily: Typography.fontFamilies.sansMedium,
     marginTop: 4,
+    textAlign: 'center',
+    paddingHorizontal: 12,
   },
   stepDetailsCard: {
     backgroundColor: '#1E2320',
     borderRadius: Spacing.borderRadius.lg,
-    padding: 20,
-    marginVertical: 14,
+    padding: 18,
+    marginVertical: 8,
     borderWidth: 1,
     borderColor: '#262D28',
   },
@@ -545,7 +893,65 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     fontSize: Typography.fontSizes.lg,
     fontFamily: Typography.fontFamilies.serif,
-    marginBottom: 6,
+    marginBottom: 8,
+    textTransform: 'capitalize',
+  },
+  prescriptionBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  rxPill: {
+    backgroundColor: 'rgba(249, 107, 79, 0.16)',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  rxPillText: {
+    color: Colors.coralCTA,
+    fontSize: Typography.fontSizes.xs + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  rxPillSecondary: {
+    backgroundColor: '#262E29',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  rxPillSecondaryText: {
+    color: Colors.textSecondary,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  stepBulletsContainer: {
+    gap: 8,
+  },
+  stepBulletRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  stepNumBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#28332B',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  stepNumText: {
+    color: Colors.lightSage,
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  stepBulletText: {
+    flex: 1,
+    color: Colors.textSecondary,
+    fontSize: Typography.fontSizes.xs + 1,
+    lineHeight: 19,
+    fontFamily: Typography.fontFamilies.sansRegular,
   },
   stepInstructions: {
     color: Colors.textSecondary,
@@ -575,13 +981,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
-    marginTop: 'auto',
+    gap: 10,
+    paddingTop: 10,
   },
   controlCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: '#1E2320',
     alignItems: 'center',
     justifyContent: 'center',
@@ -591,8 +997,6 @@ const styles = StyleSheet.create({
   nextStepBtn: {
     flex: 1,
   },
-
-  // Completion Screen Styles
   celebrationCard: {
     flex: 1,
     alignItems: 'center',

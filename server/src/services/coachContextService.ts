@@ -20,6 +20,8 @@ export interface CoachContextPack {
     target_weight_kg?: number | null;
     diet_type?: string | null;
     activity_level?: string | null;
+    workout_location?: 'home' | 'gym' | 'both' | null;
+    workout_equipment?: string[];
     step_goal?: number;
     water_goal_ml?: number;
   };
@@ -116,7 +118,7 @@ export class CoachContextService {
         const profRes = await pool.query(
           `SELECT name, preferred_language, timezone, preferred_call_time, goal,
                   height_cm, weight_kg, target_weight_kg, biological_sex, age,
-                  diet_type, activity_level, step_goal, water_goal_ml
+                  diet_type, activity_level, workout_location, workout_equipment, step_goal, water_goal_ml
            FROM profiles WHERE id = $1 LIMIT 1;`,
           [userId]
         );
@@ -135,6 +137,8 @@ export class CoachContextService {
             target_weight_kg: row.target_weight_kg ? parseFloat(row.target_weight_kg) : null,
             diet_type: row.diet_type || null,
             activity_level: row.activity_level || null,
+            workout_location: row.workout_location || null,
+            workout_equipment: Array.isArray(row.workout_equipment) ? row.workout_equipment : [],
             step_goal: row.step_goal ? parseInt(row.step_goal, 10) : 10000,
             water_goal_ml: row.water_goal_ml ? parseInt(row.water_goal_ml, 10) : 2500,
           };

@@ -974,23 +974,20 @@ function validateQuestionAnswer(params) {
         }
         case 'q23': {
             const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
-            const mentionsGym = /\bgym\b/i.test(raw) && !/\b(home|no gym|not going to gym)\b/i.test(raw);
-            if (mentionsGym && !obj.space) {
-                return {
-                    accepted: false,
-                    verdict: 'off_topic',
-                    needsConfirmation: false,
-                    normalizedValue: null,
-                    reason: 'Our plans are designed for home workouts only rather than gym equipment. What equipment and space (small, medium, or large) do you have at home?',
-                };
-            }
+            const mentionsGym = /\b(gym|fitness center|health club)\b/i.test(raw) && !/\b(no gym|not going to gym|don'?t go to gym)\b/i.test(raw);
             const noEquipPhrase = /\b(no equipment|zero equipment|bodyweight only|nothing at home|kuch nahi)\b/i.test(raw);
-            const equipmentProvided = Array.isArray(obj.equipment) || noEquipPhrase || Array.isArray(existingPartial?.equipment);
-            const equipment = noEquipPhrase && !Array.isArray(existingPartial?.equipment)
+            const equipmentProvided = Array.isArray(obj.equipment) || noEquipPhrase || Array.isArray(existingPartial?.equipment) || mentionsGym;
+            const equipment = noEquipPhrase && !Array.isArray(existingPartial?.equipment) && !mentionsGym
                 ? []
-                : cleanStringList(obj.equipment ?? existingPartial?.equipment ?? []).map((e) => e.toLowerCase());
+                : mentionsGym && (!Array.isArray(obj.equipment) || obj.equipment.length === 0)
+                    ? ['dumbbell', 'barbell', 'cable', 'leverage machine', 'smith machine']
+                    : cleanStringList(obj.equipment ?? existingPartial?.equipment ?? []).map((e) => e.toLowerCase());
             const spaceRaw = normalizeText(obj.space).toLowerCase();
-            const validSpace = ['small', 'medium', 'large'].includes(spaceRaw) ? spaceRaw : undefined;
+            const validSpace = ['small', 'medium', 'large'].includes(spaceRaw)
+                ? spaceRaw
+                : mentionsGym
+                    ? 'large'
+                    : undefined;
             if (!equipmentProvided || !validSpace) {
                 const partial = {};
                 if (equipmentProvided)

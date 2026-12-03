@@ -97,6 +97,8 @@ export const OnboardingFlow: React.FC = () => {
   // STEP 3: Dietary & Activity State
   const [dietaryPreference, setDietaryPreference] = useState<DietaryPreference>('vegetarian');
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>('moderately_active');
+  const [workoutLocation, setWorkoutLocation] = useState<'home' | 'gym' | 'both'>('home');
+  const [workoutEquipment, setWorkoutEquipment] = useState<string[]>([]);
   const [selectedLang, setSelectedLang] = useState<LanguagePreference>('Hinglish');
 
   // Calculate live targets
@@ -292,6 +294,8 @@ export const OnboardingFlow: React.FC = () => {
         age,
         gender,
         activityLevel,
+        workoutLocation,
+        workoutEquipment: workoutLocation === 'gym' ? [] : workoutEquipment,
         dietaryPreference,
         language: selectedLang,
         weightPace,
@@ -1212,6 +1216,87 @@ export const OnboardingFlow: React.FC = () => {
                   );
                 })}
               </View>
+            </View>
+
+            {/* Workout Location: Gym vs Home */}
+            <View style={styles.metricInputCard}>
+              <Text style={styles.metricLabel}>DO YOU GO TO A GYM OR WORK OUT AT HOME?</Text>
+              <View style={styles.pillChoiceColumn}>
+                {[
+                  {
+                    id: 'home' as const,
+                    label: 'Home Workouts Only',
+                    desc: 'Bodyweight or basic home gear tailored for small spaces.',
+                  },
+                  {
+                    id: 'gym' as const,
+                    label: 'Gym Member',
+                    desc: 'Access to dumbbells, barbells, cables, and gym machines.',
+                  },
+                  {
+                    id: 'both' as const,
+                    label: 'Both Home & Gym',
+                    desc: 'Flexible workouts depending on where you train that day.',
+                  },
+                ].map((opt) => {
+                  const isSelected = workoutLocation === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      style={[
+                        styles.skinTypeCard,
+                        isSelected && styles.skinTypeCardActive,
+                      ]}
+                      onPress={() => {
+                        triggerHaptic('selection');
+                        setWorkoutLocation(opt.id);
+                      }}
+                    >
+                      <View style={styles.skinTypeHeader}>
+                        <Text style={[styles.skinTypeTitle, isSelected && styles.skinTypeTitleActive]}>
+                          {opt.label}
+                        </Text>
+                        {isSelected && <Check size={16} color={Colors.forestGreenLight} />}
+                      </View>
+                      <Text style={styles.skinTypeDesc}>{opt.desc}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {workoutLocation !== 'gym' && (
+                <View style={{ marginTop: 14 }}>
+                  <Text style={styles.metricLabel}>HOME EQUIPMENT AVAILABLE (OPTIONAL)</Text>
+                  <View style={[styles.pillChoiceRow, { flexWrap: 'wrap' }]}>
+                    {[
+                      { id: 'dumbbell', label: 'Dumbbells' },
+                      { id: 'band', label: 'Resistance Band' },
+                      { id: 'kettlebell', label: 'Kettlebell' },
+                      { id: 'pull-up bar', label: 'Pull-up Bar' },
+                      { id: 'stability ball', label: 'Stability Ball' },
+                      { id: 'bench', label: 'Bench' },
+                    ].map((eq) => {
+                      const active = workoutEquipment.includes(eq.id);
+                      return (
+                        <Pressable
+                          key={eq.id}
+                          style={[styles.pillChoice, active && styles.pillChoiceActive]}
+                          onPress={() => {
+                            triggerHaptic('selection');
+                            setWorkoutEquipment((prev) =>
+                              prev.includes(eq.id) ? prev.filter((x) => x !== eq.id) : [...prev, eq.id]
+                            );
+                          }}
+                        >
+                          <Text style={[styles.pillChoiceText, active && styles.pillChoiceTextActive]}>
+                            {eq.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
             </View>
 
             {/* Language Preference */}

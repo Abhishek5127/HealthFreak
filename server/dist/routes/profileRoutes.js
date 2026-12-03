@@ -19,6 +19,8 @@ const OnboardingPayloadSchema = zod_1.z.object({
     primary_goal: zod_1.z.string().max(100).nullable().optional(),
     diet_type: zod_1.z.string().max(50).nullable().optional(),
     activity_level: zod_1.z.string().max(50).nullable().optional(),
+    workout_location: zod_1.z.enum(['home', 'gym', 'both']).nullable().optional(),
+    workout_equipment: zod_1.z.array(zod_1.z.string().max(50)).max(20).optional(),
     step_goal: zod_1.z.number().int().positive().max(100000).optional(),
     water_goal_ml: zod_1.z.number().int().positive().max(15000).optional(),
     language: zod_1.z.string().max(30).optional(),
@@ -90,6 +92,10 @@ exports.profileRouter.post('/onboarding', async (req, res) => {
                 addField('diet_type', data.diet_type);
             if (data.activity_level !== undefined)
                 addField('activity_level', data.activity_level);
+            if (data.workout_location !== undefined)
+                addField('workout_location', data.workout_location);
+            if (data.workout_equipment !== undefined)
+                addField('workout_equipment', data.workout_equipment);
             if (data.step_goal !== undefined)
                 addField('step_goal', data.step_goal);
             if (data.water_goal_ml !== undefined)

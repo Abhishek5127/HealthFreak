@@ -13,6 +13,7 @@ const index_js_1 = require("../db/index.js");
 const healthMemoryEngine_js_1 = require("../services/healthMemoryEngine.js");
 const postCallExtraction_js_1 = require("../coach/postCallExtraction.js");
 const exerciseCatalog_js_1 = require("../coach/exerciseCatalog.js");
+const workoutPlanService_js_1 = require("../exercises/workoutPlanService.js");
 const planGenerationService_js_1 = require("../plans/planGenerationService.js");
 const purgeService_js_1 = require("../coach/memory/purgeService.js");
 const pendingOpsManager_js_1 = require("../coach/memory/pendingOpsManager.js");
@@ -412,19 +413,47 @@ exports.coachRouter.post('/suggest-workout', async (req, res) => {
                 ];
             }
         }
-        const exercises = (0, exerciseCatalog_js_1.getSuggestedExercises)({
-            body_part: String(body_part),
-            userIssues: openIssues,
-            conditions,
-            equipment: healthProfile?.equipment,
-            limit: 4,
-        });
+        let workoutActivity = null;
+        let exercises = [];
+        if (pool) {
+            try {
+                workoutActivity = await workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
+                    userId,
+                    userMessage: String(body_part),
+                    source: 'voice_coach',
+                    exerciseCount: 4,
+                });
+                exercises = workoutActivity.exercises.map((ex) => ({
+                    id: ex.sourceId,
+                    name: ex.name,
+                    body_part: ex.bodyPart,
+                    sets: ex.sets,
+                    reps_or_seconds: ex.reps ? `${ex.reps} reps` : `${ex.durationSeconds} seconds`,
+                    rest_seconds: ex.restSeconds,
+                    cues: ex.stepsEn?.slice(0, 2) || [],
+                    avoid_if: ex.cautionAreas || [],
+                }));
+            }
+            catch (err) {
+                console.warn('[CoachRoutes/suggest-workout] Library plan fallback:', err?.message);
+            }
+        }
+        if (exercises.length === 0) {
+            exercises = (0, exerciseCatalog_js_1.getSuggestedExercises)({
+                body_part: String(body_part),
+                userIssues: openIssues,
+                conditions,
+                equipment: healthProfile?.equipment,
+                limit: 4,
+            });
+        }
         res.json({
             success: true,
             body_part,
             duration_minutes,
             level,
             exercises,
+            workoutActivity,
             exercise_clearance_required: false,
             filtered_against_issues: openIssues.map(i => i.title),
         });
