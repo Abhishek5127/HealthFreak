@@ -1,4 +1,5 @@
 import { SupabaseDb } from '../db/supabaseClient.js';
+import { LabReportStore } from '../db/labReportStore.js';
 import { db } from '../db/index.js';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { MemoryPurgeService } from '../coach/memory/purgeService.js';
@@ -50,7 +51,7 @@ export class HealthMemoryEngine {
   public static async getRelevantContext(
     userId: string,
     currentMessage: string,
-    activityContext?: { todaySteps?: number; stepGoal?: number; caloriesBurned?: number }
+    activityContext?: { todaySteps?: number; stepGoal?: number; caloriesBurned?: number; labReports?: any[] }
   ): Promise<RetrievedHealthContext> {
     const pool = SupabaseDb.getPool();
     const lower = currentMessage.toLowerCase();
@@ -189,6 +190,51 @@ export class HealthMemoryEngine {
       promptLines.push(
         `TODAY'S ACTIVITY: ${activityContext.todaySteps || 0} / ${activityContext.stepGoal || 10000} steps, ${activityContext.caloriesBurned || 0} active kcal.`
       );
+    }
+
+    // Include stored medical/lab reports (DB + client fallback) so the AI coach can explain values, normal ranges & precautions
+    try {
+      let savedReports =
+        userId && userId !== 'default'
+          ? await LabReportStore.getInstance().getReportsForUser(userId, 3)
+          : [];
+
+      const clientReports = Array.isArray(activityContext?.labReports)
+        ? activityContext.labReports
+        : [];
+
+      if (clientReports.length > 0) {
+        for (const cr of clientReports) {
+          if (cr && cr.id && !savedReports.some((r) => r.id === cr.id)) {
+            savedReports.push(cr);
+            if (userId && userId !== 'default') {
+              LabReportStore.getInstance().saveReport(userId, cr).catch(() => {});
+            }
+          }
+        }
+        savedReports = savedReports.slice(0, 3);
+      }
+
+      if (savedReports.length > 0) {
+        promptLines.push('STORED MEDICAL & LAB REPORTS (latest first):');
+        savedReports.forEach((rep, rIdx) => {
+          promptLines.push(
+            `${rIdx + 1}. "${rep.title}" (${rep.labName || 'Uploaded Report'}, Date: ${rep.date}): Summary: ${rep.summary || 'N/A'} | Precautions/Advice: ${rep.coachRecommendation || 'N/A'}`
+          );
+          if (Array.isArray(rep.biomarkers) && rep.biomarkers.length > 0) {
+            const markerText = rep.biomarkers
+              .slice(0, 20)
+              .map(
+                (b: any) =>
+                  `${b.name}: ${b.value}${b.unit ? ' ' + b.unit : ''} (Normal: ${b.referenceRange}, Status: ${b.status}${b.insight ? `, Note: ${b.insight}` : ''})`
+              )
+              .join(' | ');
+            promptLines.push(`   Findings: ${markerText}`);
+          }
+        });
+      }
+    } catch (repErr: any) {
+      console.warn('[HealthMemoryEngine] Lab report context warning:', repErr?.message);
     }
 
     return {

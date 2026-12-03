@@ -14,6 +14,7 @@ import {
   Info,
   Sparkles,
   AlertTriangle,
+  MessageSquare,
 } from 'lucide-react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useApp } from '../../state/AppContext';
@@ -26,7 +27,7 @@ import { LabReportService } from '../../services/labReportService';
 
 export const LabReportsScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
-  const { setActiveModal, triggerHaptic } = useApp();
+  const { setActiveModal, setActiveTab, triggerHaptic } = useApp();
 
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [processingStep, setProcessingStep] = useState<string>('');
@@ -44,7 +45,10 @@ export const LabReportsScreen: React.FC = () => {
         if (!mounted || reports.length === 0) return;
         setSavedReports(reports);
         setAnalyzedReport(reports[0]);
-        setExpandedBiomarker(reports[0].biomarkers?.[0]?.id || null);
+        const firstFlagged = reports[0].biomarkers?.find(
+          (b) => b.status === 'attention' || b.status === 'borderline'
+        );
+        setExpandedBiomarker(firstFlagged?.id || reports[0].biomarkers?.[0]?.id || null);
       })
       .catch(() => {});
     return () => {
@@ -88,7 +92,10 @@ export const LabReportsScreen: React.FC = () => {
             const newReport = analysis.report;
             setAnalyzedReport(newReport);
             setSavedReports((prev) => [newReport, ...prev.filter((r) => r.id !== newReport.id)]);
-            setExpandedBiomarker(newReport.biomarkers[0]?.id || null);
+            const firstFlagged = newReport.biomarkers.find(
+              (b) => b.status === 'attention' || b.status === 'borderline'
+            );
+            setExpandedBiomarker(firstFlagged?.id || newReport.biomarkers[0]?.id || null);
           }
         } catch (err: any) {
           triggerHaptic('impact');
@@ -232,13 +239,45 @@ export const LabReportsScreen: React.FC = () => {
                 {analyzedReport.title}
               </Text>
               {analyzedReport.summary ? (
-                <Text style={[styles.coachSummaryBody, { marginBottom: 8, color: Colors.textPrimary }]}>
+                <Text style={[styles.coachSummaryBody, { marginBottom: 10, color: Colors.textPrimary }]}>
                   {analyzedReport.summary}
                 </Text>
               ) : null}
-              <Text style={styles.coachSummaryBody}>
-                {analyzedReport.coachRecommendation}
-              </Text>
+
+              <View style={styles.precautionsBox}>
+                <Text style={styles.precautionsLabel}>Precautions &amp; Next Steps</Text>
+                <Text style={styles.coachSummaryBody}>
+                  {analyzedReport.coachRecommendation}
+                </Text>
+              </View>
+
+              {/* Status Overview Counts */}
+              {analyzedReport.biomarkers.length > 0 && (
+                <View style={styles.statusSummaryRow}>
+                  <View style={[styles.statusSummaryChip, { backgroundColor: 'rgba(78, 154, 111, 0.14)' }]}>
+                    <Text style={[styles.statusSummaryText, { color: '#4E9A6F' }]}>
+                      {analyzedReport.biomarkers.filter((b) => b.status === 'optimal' || b.status === 'normal').length} Normal / Optimal
+                    </Text>
+                  </View>
+                  <View style={[styles.statusSummaryChip, { backgroundColor: 'rgba(255, 113, 95, 0.14)' }]}>
+                    <Text style={[styles.statusSummaryText, { color: '#FF715F' }]}>
+                      {analyzedReport.biomarkers.filter((b) => b.status === 'attention' || b.status === 'borderline').length} Needs Attention
+                    </Text>
+                  </View>
+                </View>
+              )}
+
+              <Pressable
+                style={styles.askCoachBtn}
+                onPress={() => {
+                  triggerHaptic('selection');
+                  setActiveModal(null);
+                  setActiveTab('coach');
+                }}
+              >
+                <MessageSquare size={15} color="#0E1610" />
+                <Text style={styles.askCoachBtnText}>Ask Coach About This Report</Text>
+              </Pressable>
             </View>
 
             {/* Biomarkers Section */}
@@ -606,6 +645,52 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     fontSize: 10,
     marginTop: 2,
+  },
+  precautionsBox: {
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#2B362D',
+    marginBottom: 12,
+  },
+  precautionsLabel: {
+    color: Colors.lightSage,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansBold,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 4,
+  },
+  statusSummaryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  statusSummaryChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  statusSummaryText: {
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  askCoachBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#7AE69E',
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+  },
+  askCoachBtnText: {
+    color: '#0E1610',
+    fontSize: Typography.fontSizes.sm,
+    fontFamily: Typography.fontFamilies.sansBold,
   },
 });
 

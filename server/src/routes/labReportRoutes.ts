@@ -65,8 +65,8 @@ Extract the actual values visible in the report into JSON:
   "title": "Short descriptive report title (e.g., Lipid & Metabolic Panel, Ultrasound Abdomen Report, Doctor Prescription)",
   "date": "Report date if visible, or Today",
   "labName": "Lab or hospital/clinic name if visible, else Uploaded Report",
-  "summary": "1-2 sentence overall clinical summary of what this report shows.",
-  "coachRecommendation": "2-3 concise, practical wellness/follow-up sentences based ONLY on the actual findings in this report. Always remind the user to consult their physician for medical decisions.",
+  "summary": "2-3 clear, patient-friendly sentences summarizing overall findings, what is normal, and what needs attention.",
+  "coachRecommendation": "3-4 practical precautions, diet/hydration/lifestyle steps, and doctor follow-up guidance based ONLY on the actual findings in this report. Always remind the user to consult their physician for medical decisions.",
   "biomarkers": [
     {
       "id": "bio_1",
@@ -76,7 +76,7 @@ Extract the actual values visible in the report into JSON:
       "referenceRange": "Reference range if shown, else N/A",
       "status": "optimal" | "normal" | "borderline" | "attention",
       "category": "e.g. Metabolic, Thyroid, Lipid, Hematology, Imaging, Clinical",
-      "insight": "1-2 sentence plain-English explanation of this specific result."
+      "insight": "2-3 plain-English sentences explaining what this measured value means vs the normal range, why it matters, and any relevant precaution."
     }
   ]
 }

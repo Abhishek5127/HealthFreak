@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { fetchWithAuth } from './apiClient';
 import { PROMPT_VERSION } from '../constants/version';
+import { LabReportService } from './labReportService';
 
 export interface AudioChunkPayload {
   sequence: number;
@@ -114,6 +115,12 @@ export async function askHealthCoachAI(
   }
 
   try {
+    const localLabReports = await LabReportService.getLocalReports().catch(() => []);
+    const enrichedActivityContext = {
+      ...(activityContext || {}),
+      labReports: localLabReports.slice(0, 3),
+    };
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 35000);
 
@@ -124,7 +131,7 @@ export async function askHealthCoachAI(
         message,
         userId: userId || '',
         userName,
-        activityContext,
+        activityContext: enrichedActivityContext,
         history,
         sessionId,
         callId,
@@ -196,10 +203,16 @@ export async function streamHealthCoachAI(params: {
   const { message, userId = '', userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId, onTextDelta, onAudioChunk, onComplete, signal } = params;
 
   try {
+    const localLabReports = await LabReportService.getLocalReports().catch(() => []);
+    const enrichedActivityContext = {
+      ...(activityContext || {}),
+      labReports: localLabReports.slice(0, 3),
+    };
+
     const res = await fetchWithAuth(`${backendUrl}/api/voice/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, userId, userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId }),
+      body: JSON.stringify({ message, userId, userName, activityContext: enrichedActivityContext, history, sessionId, callId, userMessageId, coachMessageId }),
       signal,
     });
 

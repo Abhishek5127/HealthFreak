@@ -1,8 +1,11 @@
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LabReport, BiomarkerResult } from '../types';
 import { fetchWithAuth, getAccessToken, getAuthHeaders } from './apiClient';
 import { getBackendBaseUrl } from './aiChatService';
+
+const LOCAL_LAB_REPORTS_KEY = 'HEALTHFREAK_SAVED_LAB_REPORTS_V1';
 
 export interface LabReportAnalysisResponse {
   isMedicalReport: boolean;
@@ -43,21 +46,48 @@ async function readFileAsBase64(fileUri: string): Promise<string> {
 }
 
 export class LabReportService {
+  private static async saveLocally(report: LabReport): Promise<void> {
+    try {
+      const raw = await AsyncStorage.getItem(LOCAL_LAB_REPORTS_KEY);
+      const existing: LabReport[] = raw ? JSON.parse(raw) : [];
+      const next = [report, ...(Array.isArray(existing) ? existing.filter((r) => r.id !== report.id) : [])].slice(0, 10);
+      await AsyncStorage.setItem(LOCAL_LAB_REPORTS_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  public static async getLocalReports(): Promise<LabReport[]> {
+    try {
+      const raw = await AsyncStorage.getItem(LOCAL_LAB_REPORTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
   /**
-   * Fetches previously analyzed & database-stored medical/lab reports for the user.
+   * Fetches previously analyzed & stored medical/lab reports (DB + local cache).
    */
   public static async fetchSavedReports(): Promise<LabReport[]> {
+    const local = await this.getLocalReports();
     try {
       const backendBase = getBackendBaseUrl();
       const res = await fetchWithAuth(`${backendBase}/api/lab-reports`, {
         method: 'GET',
       });
-      if (!res.ok) return [];
+      if (!res.ok) return local;
       const json = await res.json();
-      return Array.isArray(json?.reports) ? json.reports : [];
+      const remote: LabReport[] = Array.isArray(json?.reports) ? json.reports : [];
+      const merged = [...remote];
+      for (const loc of local) {
+        if (!merged.some((r) => r.id === loc.id)) {
+          merged.push(loc);
+        }
+      }
+      return merged;
     } catch (err) {
       console.warn('[LabReportService] fetchSavedReports note:', err);
-      return [];
+      return local;
     }
   }
 
@@ -93,6 +123,9 @@ export class LabReportService {
           if (uploadRes.status >= 200 && uploadRes.status < 300) {
             const parsed = JSON.parse(uploadRes.body);
             if (parsed.success) {
+              if (parsed.isMedicalReport && parsed.report) {
+                await this.saveLocally(parsed.report);
+              }
               return {
                 isMedicalReport: Boolean(parsed.isMedicalReport),
                 rejectionReason: parsed.rejectionReason,
@@ -114,6 +147,9 @@ export class LabReportService {
         if (backendRes.ok) {
           const parsed = await backendRes.json();
           if (parsed.success) {
+            if (parsed.isMedicalReport && parsed.report) {
+              await this.saveLocally(parsed.report);
+            }
             return {
               isMedicalReport: Boolean(parsed.isMedicalReport),
               rejectionReason: parsed.rejectionReason,
@@ -147,8 +183,8 @@ Extract the actual values visible in the report into JSON:
   "title": "Short descriptive report title",
   "date": "Report date if visible, or Today",
   "labName": "Lab or hospital/clinic name if visible, else Uploaded Report",
-  "summary": "1-2 sentence overall clinical summary of what this report shows.",
-  "coachRecommendation": "2-3 concise, practical wellness/follow-up sentences based ONLY on the actual findings in this report. Always remind the user to consult their physician for medical decisions.",
+  "summary": "2-3 clear, patient-friendly sentences summarizing overall findings, what is normal, and what needs attention.",
+  "coachRecommendation": "3-4 practical precautions, diet/hydration/lifestyle steps, and doctor follow-up guidance based ONLY on the actual findings in this report. Always remind the user to consult their physician for medical decisions.",
   "biomarkers": [
     {
       "id": "bio_1",
@@ -158,7 +194,7 @@ Extract the actual values visible in the report into JSON:
       "referenceRange": "Reference range if shown, else N/A",
       "status": "optimal" | "normal" | "borderline" | "attention",
       "category": "e.g. Metabolic, Thyroid, Lipid, Hematology, Imaging, Clinical",
-      "insight": "1-2 sentence plain-English explanation of this specific result."
+      "insight": "2-3 plain-English sentences explaining what this measured value means vs the normal range, why it matters, and any relevant precaution."
     }
   ]
 }
@@ -258,6 +294,8 @@ Return ONLY valid JSON with no markdown fences.`;
           'Review these findings with your healthcare provider for personalized medical guidance.'
       ),
     };
+
+    await this.saveLocally(report);
 
     return {
       isMedicalReport: true,

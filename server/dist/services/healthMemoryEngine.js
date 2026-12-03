@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HealthMemoryEngine = void 0;
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
+const labReportStore_js_1 = require("../db/labReportStore.js");
 const purgeService_js_1 = require("../coach/memory/purgeService.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const coachContextService_js_1 = require("./coachContextService.js");
@@ -124,6 +125,42 @@ class HealthMemoryEngine {
         }
         if (activityContext) {
             promptLines.push(`TODAY'S ACTIVITY: ${activityContext.todaySteps || 0} / ${activityContext.stepGoal || 10000} steps, ${activityContext.caloriesBurned || 0} active kcal.`);
+        }
+        // Include stored medical/lab reports (DB + client fallback) so the AI coach can explain values, normal ranges & precautions
+        try {
+            let savedReports = userId && userId !== 'default'
+                ? await labReportStore_js_1.LabReportStore.getInstance().getReportsForUser(userId, 3)
+                : [];
+            const clientReports = Array.isArray(activityContext?.labReports)
+                ? activityContext.labReports
+                : [];
+            if (clientReports.length > 0) {
+                for (const cr of clientReports) {
+                    if (cr && cr.id && !savedReports.some((r) => r.id === cr.id)) {
+                        savedReports.push(cr);
+                        if (userId && userId !== 'default') {
+                            labReportStore_js_1.LabReportStore.getInstance().saveReport(userId, cr).catch(() => { });
+                        }
+                    }
+                }
+                savedReports = savedReports.slice(0, 3);
+            }
+            if (savedReports.length > 0) {
+                promptLines.push('STORED MEDICAL & LAB REPORTS (latest first):');
+                savedReports.forEach((rep, rIdx) => {
+                    promptLines.push(`${rIdx + 1}. "${rep.title}" (${rep.labName || 'Uploaded Report'}, Date: ${rep.date}): Summary: ${rep.summary || 'N/A'} | Precautions/Advice: ${rep.coachRecommendation || 'N/A'}`);
+                    if (Array.isArray(rep.biomarkers) && rep.biomarkers.length > 0) {
+                        const markerText = rep.biomarkers
+                            .slice(0, 20)
+                            .map((b) => `${b.name}: ${b.value}${b.unit ? ' ' + b.unit : ''} (Normal: ${b.referenceRange}, Status: ${b.status}${b.insight ? `, Note: ${b.insight}` : ''})`)
+                            .join(' | ');
+                        promptLines.push(`   Findings: ${markerText}`);
+                    }
+                });
+            }
+        }
+        catch (repErr) {
+            console.warn('[HealthMemoryEngine] Lab report context warning:', repErr?.message);
         }
         return {
             activeIssues,
