@@ -95,6 +95,14 @@ class SupabaseDb {
                     missing.push(`table:${t}`);
                 }
             }
+            // Non-fatal schema check for Migration 013 onboarding tables
+            const optionalRes = await p.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY($1)`, [['onboarding_sessions', 'health_profiles']]);
+            const existingOptional = new Set(optionalRes.rows.map((r) => r.table_name));
+            for (const optTable of ['onboarding_sessions', 'health_profiles']) {
+                if (!existingOptional.has(optTable)) {
+                    console.warn(`[SupabaseDb/checkMigrations] Optional onboarding table missing (apply migration 013): ${optTable}`);
+                }
+            }
             // Check migration 005 and 006 specific columns
             const requiredColumns = [
                 { table: 'calls', column: 'summary' },

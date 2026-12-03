@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Pressable,
   BackHandler,
+  Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -61,6 +62,10 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
 
   const callId = call?.id;
   const callUserId = call?.userId;
+  const onCallEndedRef = useRef(onCallEnded);
+  useEffect(() => {
+    onCallEndedRef.current = onCallEnded;
+  }, [onCallEnded]);
 
   // Initialize and drive session using voiceClient (calibrated audio pipeline)
   useEffect(() => {
@@ -75,9 +80,21 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     // Allow dynamic time-aware Hinglish greeting when greeting prop is not explicitly passed
     voiceClient.startSession(effectiveUserId, greeting || undefined, userName, callId);
 
+    const handledEndRef = { current: false };
     const unsubscribe = voiceClient.subscribe((state) => {
       if (isMountedRef.current) {
         setSessionState(state);
+        if (state.signupIncomplete && !handledEndRef.current) {
+          handledEndRef.current = true;
+          Alert.alert(
+            'Complete Profile Setup',
+            'Please finish filling in your signup profile (including age) before starting your Coach Mack call.',
+            [{ text: 'OK', onPress: () => onCallEndedRef.current() }]
+          );
+        } else if (state.callEndedByServer && state.status === 'disconnected' && !handledEndRef.current) {
+          handledEndRef.current = true;
+          onCallEndedRef.current();
+        }
       }
     });
 

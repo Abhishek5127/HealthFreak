@@ -8,6 +8,8 @@ const openaiRealtimeBridge_js_1 = require("../agent/openaiRealtimeBridge.js");
 const aiCallScheduler_js_1 = require("../queue/aiCallScheduler.js");
 const index_js_2 = require("../config/index.js");
 const sarvamService_js_1 = require("../services/sarvamService.js");
+const sessionService_js_1 = require("../onboarding/sessionService.js");
+const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
 exports.aiCallRouter = (0, express_1.Router)();
 /**
  * 1. POST /api/ai-calls/schedule
@@ -126,7 +128,12 @@ exports.aiCallRouter.post('/token', async (req, res) => {
             roomNameOverride: roomName,
         });
         if (!result.success) {
-            res.status(400).json({ error: result.errorMessage, code: result.errorCode });
+            const status = result.errorCode === 'SIGNUP_INCOMPLETE' ? 428 : 400;
+            res.status(status).json({
+                error: result.errorMessage,
+                code: result.errorCode,
+                mode: result.errorCode === 'SIGNUP_INCOMPLETE' ? 'signup_incomplete' : undefined,
+            });
             return;
         }
         res.json(result.data);
@@ -189,11 +196,29 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
             callIdOverride: session.id,
             roomNameOverride: session.roomName,
         });
+        if (!tokenResult.success && tokenResult.errorCode === 'SIGNUP_INCOMPLETE') {
+            res.status(428).json({
+                error: tokenResult.errorMessage,
+                code: 'SIGNUP_INCOMPLETE',
+                mode: 'signup_incomplete',
+            });
+            return;
+        }
         const user = index_js_1.db.getUser(session.userId) || { name: 'there' };
         const firstName = user.name ? user.name.split(' ')[0] : 'there';
         const lang = session.language || 'English';
         let greeting = `Hello ${firstName}! Coach Mack here. How is your energy and body feeling today?`;
-        if (lang === 'Hinglish') {
+        if (tokenResult.data?.callMode === 'onboarding_new' || tokenResult.data?.callMode === 'onboarding_resume') {
+            const resolution = await sessionService_js_1.OnboardingSessionService.resolveCallMode(session.userId);
+            const state = await sessionService_js_1.OnboardingSessionService.getPublicState(session.userId);
+            greeting = (0, onboardingCoach_js_1.buildOnboardingGreeting)({
+                name: resolution.signupProfile?.name || firstName,
+                mode: tokenResult.data.callMode,
+                signupProfile: resolution.signupProfile,
+                state,
+            });
+        }
+        else if (lang === 'Hinglish') {
             greeting = `Namaste ${firstName}! Coach Mack here. Aaj aap kaisa feel kar rahe hain?`;
         }
         else if (lang === 'Hindi') {

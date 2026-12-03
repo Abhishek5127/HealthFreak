@@ -2,6 +2,8 @@ import { SupabaseDb } from '../db/supabaseClient.js';
 import { db } from '../db/index.js';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { MemoryPurgeService } from '../coach/memory/purgeService.js';
+import { OnboardingSessionService, isExerciseClearancePending } from '../onboarding/sessionService.js';
+import { CoachContextService } from './coachContextService.js';
 
 export interface RetrievedHealthContext {
   activeIssues: Array<{
@@ -143,8 +145,33 @@ export class HealthMemoryEngine {
       historicalIssues = [];
     }
 
-    // Format concise prompt snippet (guaranteed < 150 tokens)
+    // Format concise prompt snippet (guaranteed compact & grounded in committed health profile + daily snapshots + mood)
     const promptLines: string[] = [];
+    const committedHealthProfile = await OnboardingSessionService.getHealthProfile(userId);
+    if (committedHealthProfile) {
+      try {
+        const pack = await CoachContextService.buildContextPack(userId);
+        promptLines.push(CoachContextService.renderInstructionBlock(pack));
+      } catch {
+        if (committedHealthProfile.allergies?.length) {
+          promptLines.push(`ALLERGIES (NEVER SUGGEST): ${committedHealthProfile.allergies.join(', ')}`);
+        }
+        if (committedHealthProfile.intolerances?.length) {
+          promptLines.push(`INTOLERANCES (NEVER TRIGGER): ${committedHealthProfile.intolerances.join(', ')}`);
+        }
+        if (committedHealthProfile.food_exclusions?.length) {
+          promptLines.push(`EXCLUDED FOODS: ${committedHealthProfile.food_exclusions.join(', ')}`);
+        }
+        if (isExerciseClearancePending(committedHealthProfile)) {
+          promptLines.push('SAFETY GATE: exercise_clearance_required=true (withhold workouts until cleared).');
+        }
+      }
+      // TODO: Implement explicit confirmed profile-update flow if a normal call introduces a new allergy, injury, or medical condition.
+      promptLines.push(
+        '[NORMAL CALL BOUNDARY]: Onboarding is complete—never restart onboarding. If user mentions a new allergy, injury, or condition, respect it for this call only without silently overwriting health_profiles.'
+      );
+    }
+
     if (activeIssues.length > 0) {
       promptLines.push('ACTIVE HEALTH ISSUES (Remember & show continuity):');
       activeIssues.forEach((issue) => {
@@ -168,7 +195,15 @@ export class HealthMemoryEngine {
       activeIssues,
       historicalIssues,
       commitments,
-      relevantDietaryPreferences: isDietOrMeal ? ['High protein target (120g)', 'Light vegetarian dinner'] : [],
+      relevantDietaryPreferences: committedHealthProfile
+        ? [
+            ...(committedHealthProfile.allergies || []).map((a) => `no_${a}`),
+            ...(committedHealthProfile.intolerances || []).map((i) => `${i}_free`),
+            ...(committedHealthProfile.food_exclusions || []).map((e) => `avoid_${e}`),
+          ]
+        : isDietOrMeal
+        ? ['Balanced protein intake', 'Home-cooked meals']
+        : [],
       todayActivity: activityContext,
       promptSnippet: promptLines.join('\n'),
     };

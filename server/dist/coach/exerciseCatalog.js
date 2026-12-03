@@ -314,15 +314,16 @@ exports.EXERCISE_CATALOG = [
  * Filter exercises from catalog by body part, open issues, and conditions.
  */
 function getSuggestedExercises(params) {
-    const { body_part, userIssues = [], conditions = [], limit = 4 } = params;
+    const { body_part, userIssues = [], conditions = [], equipment, limit = 4 } = params;
     // Build a set of contraindication keywords
     const contraindications = new Set();
-    userIssues.forEach((i) => {
-        const t = i.title.toLowerCase();
+    const addContraFromText = (text) => {
+        const t = text.toLowerCase();
         if (t.includes('shoulder') || t.includes('neck')) {
             contraindications.add('shoulder_pain');
             contraindications.add('shoulder_strain');
             contraindications.add('shoulder_injury');
+            contraindications.add('shoulder_impingement');
             contraindications.add('shoulder/neck strain');
             contraindications.add('neck_strain');
         }
@@ -332,18 +333,24 @@ function getSuggestedExercises(params) {
         }
         if (t.includes('back')) {
             contraindications.add('lower_back_pain');
+            contraindications.add('severe_lower_back_pain');
         }
-    });
-    conditions.forEach((c) => {
-        const t = c.toLowerCase();
-        if (t.includes('shoulder'))
-            contraindications.add('shoulder_pain');
-        if (t.includes('knee'))
-            contraindications.add('knee_pain');
-        if (t.includes('back'))
-            contraindications.add('lower_back_pain');
-    });
+        if (t.includes('wrist')) {
+            contraindications.add('wrist_pain');
+        }
+    };
+    userIssues.forEach((i) => addContraFromText(i.title));
+    conditions.forEach((c) => addContraFromText(c));
+    const hasDumbbellOrBand = Array.isArray(equipment)
+        ? equipment.some((e) => /dumbbell|band|weight|kettlebell|bottle/i.test(e))
+        : true;
     let filtered = exports.EXERCISE_CATALOG.filter((ex) => {
+        // 0. Respect home equipment availability when explicitly empty
+        if (Array.isArray(equipment) && equipment.length === 0 && !hasDumbbellOrBand) {
+            if (/\bdumbbell\b/i.test(ex.name) && !/bodyweight|bottle/i.test(ex.name)) {
+                return false;
+            }
+        }
         // 1. Body part matching if requested
         if (body_part && body_part !== 'full_body') {
             const bp = body_part.toLowerCase();

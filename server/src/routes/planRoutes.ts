@@ -2,21 +2,77 @@ import { Router, Request, Response } from 'express';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { PlanGenerationService } from '../plans/planGenerationService.js';
 import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
+import { OnboardingSessionService, isExerciseClearancePending } from '../onboarding/sessionService.js';
 
 export const planRouter = Router();
 
 planRouter.use(authenticateSupabaseToken as any);
 
 /**
- * GET /api/plans/active
+ * GET /api/plans/clearance-status
  */
-planRouter.get('/active', (req: Request, res: Response): void => {
+planRouter.get('/clearance-status', async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as AuthenticatedRequest).userId!;
+    const hp = await OnboardingSessionService.getHealthProfile(userId);
+    res.json({
+      success: true,
+      hasHealthProfile: Boolean(hp),
+      exercise_clearance_required: Boolean(hp?.exercise_clearance_required),
+      clearancePending: isExerciseClearancePending(hp),
+      clearance_confirmed_at: hp?.clearance_confirmed_at || null,
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/plans/confirm-clearance
+ * Authenticated endpoint recording doctor clearance and unlocking workouts.
+ */
+planRouter.post('/confirm-clearance', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const conf = await OnboardingSessionService.confirmDoctorClearance(userId);
+    if (!conf.ok || !conf.healthProfile) {
+      res.status(404).json({ success: false, error: 'Health profile not found.' });
+      return;
+    }
+
+    const regenerated = await PlanGenerationService.generatePersonalizedPlanDraft({
+      userId,
+      requestedLevel: 2,
+      triggerReason: 'Doctor clearance confirmed — unlocked workout plan',
+      healthProfileOverride: conf.healthProfile,
+    }).catch(() => null);
+
+    res.json({
+      success: true,
+      clearancePending: conf.clearancePending,
+      clearance_confirmed_at: conf.healthProfile.clearance_confirmed_at,
+      regeneratedPlan: regenerated?.draftPlan || null,
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * GET /api/plans/active
+ */
+planRouter.get('/active', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const hp = await OnboardingSessionService.getHealthProfile(userId);
     const plans = healthMemoryStore.healthPlans.get(userId) || [];
     const active = plans.find((p) => p.status === 'active') || plans[0];
 
-    res.json({ success: true, plan: active || null });
+    res.json({
+      success: true,
+      plan: active || null,
+      exercise_clearance_required: isExerciseClearancePending(hp),
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -52,13 +108,18 @@ planRouter.post('/generate-draft', async (req: Request, res: Response): Promise<
   try {
     const userId = (req as AuthenticatedRequest).userId!;
     const { requestedLevel = 2, reason = 'User requested routine update' } = req.body;
+    const hp = await OnboardingSessionService.getHealthProfile(userId);
     const result = await PlanGenerationService.generatePersonalizedPlanDraft({
       userId,
       requestedLevel,
       triggerReason: reason,
     });
 
-    res.json({ success: result.success, result });
+    res.json({
+      success: result.success,
+      exercise_clearance_required: isExerciseClearancePending(hp),
+      result,
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

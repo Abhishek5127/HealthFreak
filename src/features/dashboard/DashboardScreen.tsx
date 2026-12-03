@@ -25,6 +25,8 @@ import {
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
 import { ActivitySyncService } from '../activity/services/activitySyncService';
+import { fetchWithAuth } from '../../services/apiClient';
+import { getBackendBaseUrl } from '../../services/aiChatService';
 import { Colors } from '../../theme/colors';
 import { RemoteAssets } from '../../constants/remoteAssets';
 import { Typography } from '../../theme/typography';
@@ -80,6 +82,25 @@ export const DashboardScreen: React.FC = () => {
 
   const [showWaterTargetModal, setShowWaterTargetModal] = useState<boolean>(false);
   const [showNutritionModal, setShowNutritionModal] = useState<boolean>(false);
+  const [clearancePending, setClearancePending] = useState<boolean>(false);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const res = await fetchWithAuth(`${getBackendBaseUrl()}/api/plans/clearance-status`);
+        if (res.ok && mounted) {
+          const data = await res.json();
+          setClearancePending(Boolean(data.clearancePending));
+        }
+      } catch {
+        // Ignore offline notice
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const {
     todaySteps,
@@ -781,7 +802,33 @@ export const DashboardScreen: React.FC = () => {
         actionText="View all in Plan"
         onActionPress={() => setActiveTab('plan')}
       />
-      {focusWorkout ? (
+      {clearancePending ? (
+        <View style={styles.focusWorkoutCard}>
+          <View style={styles.focusWorkoutTop}>
+            <View style={styles.focusIconBadge}>
+              <Heart size={22} color="#FFB84D" />
+            </View>
+            <View style={styles.focusInfoCol}>
+              <Text style={styles.focusTitleText}>Workouts Paused Pending Clearance</Text>
+              <Text style={styles.focusMetaText}>
+                Confirm doctor clearance on the Plan tab to unlock home workouts.
+              </Text>
+            </View>
+          </View>
+          <View style={styles.focusActionsRow}>
+            <GlassButton
+              title="Open Plan & Confirm Clearance"
+              titleColor="#FFFFFF"
+              icon={<Zap size={14} color="#FFFFFF" />}
+              size="sm"
+              height={38}
+              borderRadius={12}
+              style={{ flex: 1 }}
+              onPress={() => setActiveTab('plan')}
+            />
+          </View>
+        </View>
+      ) : focusWorkout ? (
         <View style={styles.focusWorkoutCard}>
           <View style={styles.focusWorkoutTop}>
             <View style={styles.focusIconBadge}>

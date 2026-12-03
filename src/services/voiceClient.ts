@@ -44,6 +44,9 @@ export interface VoiceSessionState {
   hasAudioPermission: boolean;
   audioLevel: number;
   isHandsFree: boolean;
+  signupIncomplete?: boolean;
+  callEndedByServer?: boolean;
+  callMode?: string;
 }
 
 export class VoiceClientService {
@@ -59,6 +62,9 @@ export class VoiceClientService {
   private provider: 'sarvam' | 'livekit' | 'gemini' | 'openai' = 'sarvam';
   private isSynthetic: boolean = true;
   private hasAudioPermission: boolean = false;
+  private signupIncomplete: boolean = false;
+  private callEndedByServer: boolean = false;
+  private callMode: string = 'normal';
   private currentUserId: string = '';
   private currentUserName: string = 'Abhishek';
   private audioLevel: number = 0;
@@ -192,6 +198,9 @@ export class VoiceClientService {
       hasAudioPermission: this.hasAudioPermission,
       audioLevel: this.audioLevel,
       isHandsFree: this.isHandsFree,
+      signupIncomplete: this.signupIncomplete,
+      callEndedByServer: this.callEndedByServer,
+      callMode: this.callMode,
     };
   }
 
@@ -272,16 +281,20 @@ export class VoiceClientService {
     if (this.isDisconnected()) return;
     if (!this.isPlayingChunkQueue && this.audioChunkQueue.length === 0) {
       this.isProcessingTurn = false;
+      if (this.callEndedByServer) {
+        this.endSession();
+        return;
+      }
       if (this.status === 'speaking' || this.status === 'connecting') {
         this.status = 'listening';
         this.notify();
         if (this.halfDuplexEnabled) {
-          // Half-duplex: resume microphone ~300ms after audio playback ends
+          // Half-duplex: resume microphone ~450ms after playback ends to prevent tail-echo capture
           setTimeout(() => {
             if (this.status === 'listening' && !this.isDisconnected()) {
               this.startListening();
             }
-          }, 300);
+          }, 450);
         } else {
           this.startListening();
         }
@@ -868,9 +881,18 @@ export class VoiceClientService {
       );
       console.log(`[VoiceClient] Turn response received from backend in ${Date.now() - turnStartTime}ms`);
 
-      // Server-Enforced Call End (Hard Limit Reached)
+      // Server-Enforced Call End (Hard Limit or Onboarding Completed)
+      if (result.signupIncomplete) {
+        this.signupIncomplete = true;
+        this.errorMessage = 'Please complete your signup profile first.';
+        this.isProcessingTurn = false;
+        this.endSession();
+        return;
+      }
+
       if (result.end) {
         console.log('[VoiceClient] Server signaled call end (end: true)');
+        this.callEndedByServer = true;
         const cleanReply = cleanCoachReplyOnly(result.coachReply);
         this.lastCoachReply = cleanReply;
         this.userTranscript = result.userTranscript;
@@ -1076,12 +1098,12 @@ export class VoiceClientService {
 
           // Active Turn Silence Detection
           if (this.status === 'listening' && !this.isMuted) {
-            // Highly sensitive threshold for natural speaking distance (-52 dB vs old -38 dB)
-            const isSpeechFrame = metering >= -52;
+            // Threshold filtering ambient room hum while catching natural speech
+            const isSpeechFrame = metering >= -46;
             if (isSpeechFrame) {
               consecutiveSpeechFrames++;
-              // 2 consecutive frames (~160ms) confirms user is speaking (filters sudden mic bumps/clicks)
-              if (consecutiveSpeechFrames >= 2) {
+              // 3 consecutive frames (~240ms) confirms real speech rather than brief ambient bumps
+              if (consecutiveSpeechFrames >= 3) {
                 if (!speechDetected) {
                   speechDetected = true;
                   speechDurationMs = 0;
@@ -1095,18 +1117,24 @@ export class VoiceClientService {
             } else {
               consecutiveSpeechFrames = 0;
               if (speechDetected) {
-                // User spoke, and volume has now dropped below the voice peak or below quiet threshold
-                const silenceThreshold = Math.max(-54, peakVoiceDb - 12);
+                // User spoke, and volume has now dropped below the voice peak or quiet threshold
+                const silenceThreshold = Math.max(-50, peakVoiceDb - 14);
                 const isQuietNow = metering <= silenceThreshold;
 
                 if (isQuietNow) {
                   silenceDurationMs += 80;
 
-                  // Rapid real-time conversational turn completion:
-                  // 500ms of quiet after speaking confirms turn completion
-                  const requiredSilenceMs = speechDurationMs >= 350 ? 500 : 700;
+                  // Allow natural pauses (~1.05s) so users finish complete answers uninterrupted
+                  const requiredSilenceMs = speechDurationMs >= 600 ? 1050 : 1200;
 
                   if (silenceDurationMs >= requiredSilenceMs) {
+                    if (speechDurationMs < 400) {
+                      // Too short to be real speech — reset buffer quietly instead of submitting noise
+                      speechDetected = false;
+                      silenceDurationMs = 0;
+                      this.startListening();
+                      return;
+                    }
                     console.log(`[VoiceClient] End of user speech detected (${speechDurationMs}ms speech, ${silenceDurationMs}ms silence). Submitting turn...`);
                     speechDetected = false;
                     silenceDurationMs = 0;
@@ -1291,6 +1319,7 @@ export class VoiceClientService {
         message: text,
         userId: this.currentUserId,
         userName: this.currentUserName || 'Abhishek',
+        callId: this.callId || undefined,
         signal: this.currentStreamAbortController.signal,
         onTextDelta: (delta) => {
           if (this.status === 'disconnected' || this.status === 'idle') return;
@@ -1304,6 +1333,15 @@ export class VoiceClientService {
         },
         onComplete: (result) => {
           if (this.isDisconnected()) return;
+          if (result.signupIncomplete) {
+            this.signupIncomplete = true;
+            this.errorMessage = 'Please complete your signup profile first.';
+            this.endSession();
+            return;
+          }
+          if (result.end) {
+            this.callEndedByServer = true;
+          }
           this.lastCoachReply = result.fullText;
           this.coachTranscript = result.fullText;
           this.notify();
@@ -1352,6 +1390,9 @@ export class VoiceClientService {
     }
     this.status = 'connecting';
     this.errorMessage = null;
+    this.signupIncomplete = false;
+    this.callEndedByServer = false;
+    this.callMode = 'normal';
     this.durationSeconds = 0;
     this.provider = 'sarvam';
     const defaultGreeting =
@@ -1409,6 +1450,13 @@ export class VoiceClientService {
           this.callId = data.callId;
           this.provider = data.provider || 'sarvam';
           this.isSynthetic = data.isSynthetic ?? true;
+          if (data.callMode) this.callMode = data.callMode;
+        } else if (res.status === 428) {
+          const data = await res.json().catch(() => ({}));
+          this.signupIncomplete = true;
+          this.errorMessage = data.error || 'Please finish your signup profile before starting a call.';
+          this.endSession();
+          return;
         } else if (res.status === 401) {
           console.warn('[VoiceClient] 401 on /api/voice/session: User authentication required.');
         }
@@ -1434,7 +1482,7 @@ export class VoiceClientService {
       try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 25000);
-        const greetRes = await fetch(`${backendUrl}/api/voice/greeting`, {
+        const greetRes = await fetchWithAuth(`${backendUrl}/api/voice/greeting`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ userId, userName }),
@@ -1444,6 +1492,15 @@ export class VoiceClientService {
 
         if (greetRes.ok) {
           const greetData = await greetRes.json();
+          if (greetData.signupIncomplete || greetData.mode === 'signup_incomplete') {
+            this.signupIncomplete = true;
+            this.errorMessage = 'Please finish your signup profile before starting a call.';
+            this.endSession();
+            return;
+          }
+          if (greetData.mode) {
+            this.callMode = greetData.mode;
+          }
           if (!customGreeting && greetData.greeting) {
             greeting = greetData.greeting;
           }

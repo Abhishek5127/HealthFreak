@@ -19,6 +19,8 @@ import { getSuggestedExercises } from '../coach/exerciseCatalog.js';
 import { PlanGenerationService } from '../plans/planGenerationService.js';
 import { MemoryPurgeService } from '../coach/memory/purgeService.js';
 import { PendingOpsManager } from '../coach/memory/pendingOpsManager.js';
+import { OnboardingAgentTools } from '../onboarding/onboardingCoach.js';
+import { OnboardingSessionService, isExerciseClearancePending } from '../onboarding/sessionService.js';
 
 export const coachRouter = Router();
 
@@ -436,10 +438,41 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
       }
     }
 
+    const healthProfile = await OnboardingSessionService.getHealthProfile(userId);
+    if (isExerciseClearancePending(healthProfile)) {
+      res.json({
+        success: true,
+        body_part,
+        duration_minutes,
+        level,
+        exercises: [],
+        exercise_clearance_required: true,
+        message: 'Workouts are paused until doctor clearance is confirmed.',
+        filtered_against_issues: [],
+      });
+      return;
+    }
+
+    if (healthProfile) {
+      if (Array.isArray(healthProfile.medical_conditions)) {
+        conditions = [...conditions, ...healthProfile.medical_conditions];
+      }
+      if (Array.isArray(healthProfile.injuries)) {
+        openIssues = [
+          ...openIssues,
+          ...healthProfile.injuries.map((inj) => ({
+            title: `${inj.body_part} ${inj.note || ''}`.trim(),
+            category: 'pain',
+          })),
+        ];
+      }
+    }
+
     const exercises = getSuggestedExercises({
       body_part: String(body_part),
       userIssues: openIssues,
       conditions,
+      equipment: healthProfile?.equipment,
       limit: 4,
     });
 
@@ -449,6 +482,7 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
       duration_minutes,
       level,
       exercises,
+      exercise_clearance_required: false,
       filtered_against_issues: openIssues.map(i => i.title),
     });
   } catch (err: any) {
@@ -466,6 +500,7 @@ coachRouter.post('/create-plan-draft', async (req: Request, res: Response): Prom
     const userId = coachReq.coachUserId!;
     const { requestedLevel = 2, reason = 'Voice coach generated draft routine' } = req.body;
 
+    const healthProfile = await OnboardingSessionService.getHealthProfile(userId);
     const result = await PlanGenerationService.generatePersonalizedPlanDraft({
       userId,
       requestedLevel,
@@ -474,7 +509,10 @@ coachRouter.post('/create-plan-draft', async (req: Request, res: Response): Prom
 
     res.json({
       success: true,
-      message: 'draft saved, approve it in the app',
+      message: isExerciseClearancePending(healthProfile)
+        ? 'Meal plan draft saved; workouts withheld pending doctor clearance.'
+        : 'draft saved, approve it in the app',
+      exercise_clearance_required: isExerciseClearancePending(healthProfile),
       draft: result,
     });
   } catch (err: any) {
@@ -592,6 +630,99 @@ coachRouter.get('/extraction-job', async (req: Request, res: Response): Promise<
     res.json({ success: true, call_id: callId, job });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to get extraction job' });
+  }
+});
+
+// ==============================================================================
+// HMAC-AUTHENTICATED ONBOARDING CALL AGENT TOOLS (LiveKit worker / server tools)
+// userId and callId are derived strictly from verifyCoachSignature session binding.
+// ==============================================================================
+
+coachRouter.get('/onboarding/state', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const coachReq = req as AuthenticatedCoachRequest;
+    const userId = coachReq.coachUserId!;
+    const callId = coachReq.coachCallId!;
+    const resolution = await OnboardingSessionService.resolveCallMode(userId);
+    if (resolution.mode === 'onboarding_new' || resolution.mode === 'onboarding_resume') {
+      await OnboardingSessionService.startOrResumeSession(userId, callId);
+    }
+    const result = await OnboardingAgentTools.getOnboardingState(userId);
+    res.json({ success: true, call_id: callId, ...result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load onboarding state' });
+  }
+});
+
+coachRouter.post('/onboarding/submit', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const coachReq = req as AuthenticatedCoachRequest;
+    const userId = coachReq.coachUserId!;
+    const callId = coachReq.coachCallId!;
+    const { question_id, value, verdict, raw_utterance, reason, confidence, turn_id } = req.body;
+    const result = await OnboardingAgentTools.submitAnswer({
+      userId,
+      callId,
+      question_id,
+      value,
+      verdict,
+      raw_utterance: String(raw_utterance ?? ''),
+      reason,
+      confidence,
+      turn_id,
+    });
+    if (result.staleCall) {
+      res.status(409).json({ success: false, ...result });
+      return;
+    }
+    res.json({ success: result.ok, ...result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to submit onboarding answer' });
+  }
+});
+
+coachRouter.post('/onboarding/confirm', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const coachReq = req as AuthenticatedCoachRequest;
+    const userId = coachReq.coachUserId!;
+    const callId = coachReq.coachCallId!;
+    const { question_id, confirmed, turn_id } = req.body;
+    const result = await OnboardingAgentTools.confirmAnswer({
+      userId,
+      callId,
+      question_id,
+      confirmed: Boolean(confirmed),
+      turn_id,
+    });
+    if (result.staleCall) {
+      res.status(409).json({ success: false, ...result });
+      return;
+    }
+    res.json({ success: result.ok, ...result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to confirm onboarding answer' });
+  }
+});
+
+coachRouter.post('/onboarding/defer', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const coachReq = req as AuthenticatedCoachRequest;
+    const userId = coachReq.coachUserId!;
+    const callId = coachReq.coachCallId!;
+    const { question_id, reason } = req.body;
+    const result = await OnboardingAgentTools.deferQuestion({
+      userId,
+      callId,
+      question_id,
+      reason: String(reason || 'Deferred after retries'),
+    });
+    if (result.staleCall) {
+      res.status(409).json({ success: false, ...result });
+      return;
+    }
+    res.json({ success: result.ok, ...result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to defer question' });
   }
 });
 

@@ -6,7 +6,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from typing import Annotated, Optional, AsyncIterable, AsyncGenerator
+from typing import Annotated, Any, Dict, Optional, AsyncIterable, AsyncGenerator
 from dotenv import load_dotenv
 from pydantic import Field
 from livekit import rtc
@@ -110,6 +110,8 @@ def _build_instructions(context_pack: Optional[ContextPack] = None, is_anonymous
         "Call opening: Follow up ONLY on issues under Open Issues. Never mention anything under Resolved recently unless the user brings it up. "
         'Never recite all data. Mention numbers naturally ("kal aapne 8 हज़ार steps किए").\n'
         "Opener style: Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): none.\n"
+        "Never restart onboarding or run a medical checkup questionnaire in a normal call. "
+        "If the user mentions a new allergy, injury, or medical condition, respect it for the rest of this call without silently altering the saved profile (TODO: trigger future profile update flow).\n"
         "Tools available: log_meal, log_workout, update_issue_status, suggest_workout, and create_plan_draft. "
         "Use suggest_workout to retrieve safe exercises matched to the requested body part and filtered against open issues. "
         "Use create_plan_draft when the user has no active plan and agrees to create a draft.\n"
@@ -268,6 +270,25 @@ class HealthFreakCoachAgent(Agent):
         self.coach_state = coach_state
 
     async def on_enter(self) -> None:
+        if self.coach_state.call_mode in ("onboarding_new", "onboarding_resume"):
+            st = self.coach_state.onboarding_state or {}
+            pending = st.get("pendingConfirmation")
+            curr_q = st.get("currentQuestion") or {}
+            if pending:
+                prompt_text = pending.get("prompt", "Please confirm your previous answer.")
+            else:
+                prompt_text = curr_q.get("suggested_prompt") or curr_q.get("intent") or "What would you like to focus on first?"
+
+            if self.coach_state.call_mode == "onboarding_resume":
+                self.session.generate_reply(
+                    instructions=f'Welcome the user back in one warm line (we will continue right where we stopped without restarting) and ask: "{prompt_text}"'
+                )
+            else:
+                self.session.generate_reply(
+                    instructions=f'Greet warmly as Coach Mack, mention this onboarding call takes just a few minutes, and ask: "{prompt_text}"'
+                )
+            return
+
         gender = _get_speaker_gender()
         suffix = "सकती हूँ" if gender == "female" else "सकता हूँ"
 
@@ -564,6 +585,10 @@ class HealthFreakCoachAgent(Agent):
                 async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
                     if resp.status == 200:
                         data = await resp.json()
+                        if data.get("exercise_clearance_required"):
+                            return (
+                                "Doctor clearance is required before starting workouts. Please ask your doctor for clearance first, and once confirmed in the app your workouts will unlock."
+                            )
                         exercises = data.get("exercises", [])
                         if exercises:
                             # Deliver two exercises per turn, then ask 'aage bataun?'
@@ -615,6 +640,140 @@ class HealthFreakCoachAgent(Agent):
         except Exception as err:
             logger.error(f"Exception creating plan draft: {err}")
             return "Server से connect नहीं हो पाया plan draft save करने के लिए।"
+
+    @function_tool
+    async def get_onboarding_state(self, context: RunContext) -> str:
+        """Returns current onboarding state: status, answered list, current question, pending confirmation, context summary, and recent turns."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return json.dumps({"error": "Call session ID missing"})
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/onboarding/state"
+        headers = sign_coach_request("GET", path, call_id)
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4.0)) as http_session:
+                async with http_session.get(f"{backend_url}{path}", headers=headers) as resp:
+                    data = await resp.json()
+                    if isinstance(data, dict) and data.get("state"):
+                        self.coach_state.onboarding_state = data["state"]
+                    return json.dumps(data)
+        except Exception as err:
+            logger.error(f"Exception in get_onboarding_state: {err}")
+            return json.dumps({"error": "Failed to fetch onboarding state"})
+
+    @function_tool
+    async def submit_answer(
+        self,
+        context: RunContext,
+        question_id: Annotated[str, Field(description="Question ID e.g. q01..q30")],
+        value_json: Annotated[str, Field(description="JSON-encoded structured value extracted from user speech")],
+        verdict: Annotated[str, Field(description="valid, incomplete, unclear, off_topic, unrealistic, contradictory, or refused")],
+        raw_utterance: Annotated[str, Field(description="Verbatim words spoken by user")],
+    ) -> str:
+        """Submits an extracted answer for server validation and persistence in the onboarding draft."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return json.dumps({"accepted": False, "reason": "Call session ID missing"})
+        try:
+            parsed_value: Any = json.loads(value_json) if value_json else {}
+        except Exception:
+            parsed_value = value_json
+
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/onboarding/submit"
+        body_dict = {
+            "question_id": question_id,
+            "value": parsed_value,
+            "verdict": verdict,
+            "raw_utterance": raw_utterance,
+        }
+        body_bytes = json.dumps(body_dict).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    data = await resp.json()
+                    if isinstance(data, dict) and data.get("state"):
+                        self.coach_state.onboarding_state = data["state"]
+                    return json.dumps(data)
+        except Exception as err:
+            logger.error(f"Exception in submit_answer: {err}")
+            return json.dumps({"accepted": False, "reason": "Server connection error while saving answer"})
+
+    @function_tool
+    async def confirm_answer(
+        self,
+        context: RunContext,
+        question_id: Annotated[str, Field(description="Question ID awaiting read-back confirmation")],
+        confirmed: Annotated[bool, Field(description="True if user said yes/confirmed, False if rejected")],
+    ) -> str:
+        """Confirms or rejects an awaiting_confirmation onboarding answer after read-back."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return json.dumps({"accepted": False, "reason": "Call session ID missing"})
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/onboarding/confirm"
+        body_bytes = json.dumps({"question_id": question_id, "confirmed": confirmed}).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    data = await resp.json()
+                    if isinstance(data, dict) and data.get("state"):
+                        self.coach_state.onboarding_state = data["state"]
+                    return json.dumps(data)
+        except Exception as err:
+            logger.error(f"Exception in confirm_answer: {err}")
+            return json.dumps({"accepted": False, "reason": "Server connection error during confirmation"})
+
+    @function_tool
+    async def defer_question(
+        self,
+        context: RunContext,
+        question_id: Annotated[str, Field(description="Question ID to defer after retries")],
+        reason: Annotated[str, Field(description="Reason question is deferred")],
+    ) -> str:
+        """Marks an unanswered onboarding question as deferred so remaining questions continue cleanly."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return json.dumps({"ok": False, "reason": "Call session ID missing"})
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/onboarding/defer"
+        body_bytes = json.dumps({"question_id": question_id, "reason": reason}).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    data = await resp.json()
+                    if isinstance(data, dict) and data.get("state"):
+                        self.coach_state.onboarding_state = data["state"]
+                    return json.dumps(data)
+        except Exception as err:
+            logger.error(f"Exception in defer_question: {err}")
+            return json.dumps({"ok": False, "reason": "Server connection error deferring question"})
+
+async def _fetch_onboarding_state(call_id: str) -> Optional[Dict[str, Any]]:
+    port = os.getenv("PORT", "3001")
+    backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+    path = "/api/coach/onboarding/state"
+    headers = sign_coach_request("GET", path, call_id)
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2.5)) as http_session:
+            async with http_session.get(f"{backend_url}{path}", headers=headers) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    if data.get("success"):
+                        return data
+    except Exception as err:
+        logger.warning(f"Could not fetch onboarding state from backend ({err})")
+    return None
 
 async def _fetch_context_pack(call_id: str, user_id: Optional[str] = None) -> ContextPack:
     port = os.getenv("PORT", "3001")
@@ -740,16 +899,24 @@ async def entrypoint(ctx: JobContext) -> None:
         logger.info("No dispatch metadata provided. Engaging anonymous mode.")
         is_anonymous = True
 
-    # 3. Context Pack
+    # 3. Context Pack + Authoritative Call Mode
     context_pack = None
+    onboarding_data = None
+    call_mode = "normal"
     if not is_anonymous and call_id:
-        context_pack = await _fetch_context_pack(call_id, user_id=validated_user_id)
+        onboarding_data = await _fetch_onboarding_state(call_id)
+        if onboarding_data and onboarding_data.get("mode"):
+            call_mode = onboarding_data["mode"]
+        if call_mode == "normal":
+            context_pack = await _fetch_context_pack(call_id, user_id=validated_user_id)
 
     # 4. Typed Session Userdata
     coach_state = CoachState(
         user_id=validated_user_id,
         call_id=call_id,
         purpose=purpose,
+        call_mode=call_mode,
+        onboarding_state=onboarding_data.get("state") if onboarding_data else None,
         scheduled_call_id=scheduled_call_id,
         context_pack=context_pack,
         issues_touched=[],
@@ -811,7 +978,10 @@ async def entrypoint(ctx: JobContext) -> None:
         except Exception as e:
             logger.warning(f"Noise cancellation unavailable: {e}")
 
-    instructions = _build_instructions(context_pack, is_anonymous)
+    if call_mode in ("onboarding_new", "onboarding_resume") and onboarding_data and onboarding_data.get("system_prompt"):
+        instructions = onboarding_data["system_prompt"]
+    else:
+        instructions = _build_instructions(context_pack, is_anonymous)
     coach_agent = HealthFreakCoachAgent(instructions=instructions, coach_state=coach_state)
 
     await session.start(agent=coach_agent, room=ctx.room, room_options=room_options)

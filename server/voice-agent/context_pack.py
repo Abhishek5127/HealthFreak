@@ -61,6 +61,7 @@ class ContextPack(BaseModel):
     open_issues: List[OpenIssue] = Field(default_factory=list)
     last_call: Optional[LastCall] = None
     next_call: Optional[NextCall] = None
+    health_profile: Optional[Dict[str, Any]] = None
 
     @model_validator(mode='before')
     @classmethod
@@ -130,6 +131,32 @@ class ContextPack(BaseModel):
                 + (f" ({self.next_call.reason})" if self.next_call.reason else "")
             )
 
+        if self.health_profile:
+            hp = self.health_profile
+            allergies = hp.get("allergies") or []
+            intolerances = hp.get("intolerances") or []
+            exclusions = hp.get("food_exclusions") or []
+            injuries = hp.get("injuries") or []
+            equipment = hp.get("equipment") or []
+            clearance = bool(hp.get("exercise_clearance_required") and not hp.get("clearance_confirmed_at"))
+            lines.append("Committed Health Profile Constraints:")
+            if allergies:
+                lines.append(f"- Allergies (NEVER suggest): {', '.join(allergies)}")
+            if intolerances:
+                lines.append(f"- Intolerances (AVOID): {', '.join(intolerances)}")
+            if exclusions:
+                lines.append(f"- Excluded foods: {', '.join(exclusions)}")
+            if injuries:
+                lines.append(f"- Injuries: {', '.join(str(i.get('body_part', i)) for i in injuries)}")
+            lines.append(
+                f"- Workout setup: home space={hp.get('space', 'small')}, equipment={', '.join(equipment) if equipment else 'none'}, "
+                f"days/week={hp.get('workout_days_per_week', 3)}, preference={', '.join(hp.get('workout_preference') or [])}"
+            )
+            if hp.get("food_budget"):
+                lines.append(f"- Food budget: {hp.get('food_budget')}")
+            if clearance:
+                lines.append("- CRITICAL SAFETY GATE: exercise_clearance_required=true (WITHHOLD ALL WORKOUTS until doctor clearance confirmed).")
+
         return "\n".join(lines)
 
     def estimate_tokens(self) -> int:
@@ -141,6 +168,8 @@ class CoachState:
     user_id: Optional[str] = None
     call_id: Optional[str] = None
     purpose: str = "checkin"
+    call_mode: str = "normal"
+    onboarding_state: Optional[Dict[str, Any]] = None
     scheduled_call_id: Optional[str] = None
     context_pack: Optional[ContextPack] = None
     issues_touched: List[str] = field(default_factory=list)

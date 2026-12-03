@@ -239,6 +239,45 @@ export class SarvamService {
   }
 
   /**
+   * Direct JSON-mode chat completion via Sarvam without TTS normalization, SentenceLimiter, or persona overrides.
+   */
+  public static async generateStructuredJson(systemPrompt: string, userPrompt: string): Promise<string | null> {
+    const apiKey = this.getApiKey();
+    if (!apiKey) return null;
+
+    try {
+      const response = await fetch('https://api.sarvam.ai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-subscription-key': apiKey,
+        },
+        body: JSON.stringify({
+          model: config.sarvam?.chatModel || 'sarvam-105b-conversations',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: 0.1,
+          max_tokens: 600,
+        }),
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        console.warn(`[SarvamService] Structured JSON error (${response.status}):`, errText);
+        return null;
+      }
+
+      const data: any = await response.json();
+      return data?.choices?.[0]?.message?.content?.trim() || null;
+    } catch (err: any) {
+      console.warn('[SarvamService] Structured JSON exception:', err?.message || err);
+      return null;
+    }
+  }
+
+  /**
    * Genuine Server-Sent Events (SSE) streaming chat completion with Sarvam 105B Conversations.
    */
   public static async streamChatCompletion(params: {

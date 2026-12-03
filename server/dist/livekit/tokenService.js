@@ -4,7 +4,9 @@ exports.LiveKitTokenService = void 0;
 const livekit_server_sdk_1 = require("livekit-server-sdk");
 const index_js_1 = require("../config/index.js");
 const index_js_2 = require("../db/index.js");
+const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const callService_js_1 = require("../services/callService.js");
+const sessionService_js_1 = require("../onboarding/sessionService.js");
 let callInsertFailureCounter = 0;
 class LiveKitTokenService {
     static getCallInsertFailureCount() {
@@ -36,6 +38,25 @@ class LiveKitTokenService {
             index_js_2.db.saveUser(newUser);
             user = newUser;
         }
+        // 0. Server-determined call mode (client cannot force a mode)
+        const isLegacySyntheticInMem = (!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_1.config.privacy.syntheticDataMode && params.userId.startsWith('usr_')) ||
+            (!supabaseClient_js_1.SupabaseDb.getPool() && index_js_1.config.privacy.syntheticDataMode);
+        let resolvedMode = 'normal';
+        let onboardingMaxDurationSeconds = index_js_1.config.callingLimits.maxDurationSeconds;
+        if (!isLegacySyntheticInMem) {
+            const resolution = await sessionService_js_1.OnboardingSessionService.resolveCallMode(params.userId);
+            if (resolution.mode === 'signup_incomplete') {
+                return {
+                    success: false,
+                    errorCode: 'SIGNUP_INCOMPLETE',
+                    errorMessage: 'Signup is incomplete (missing age or profile details). Please complete signup first.',
+                };
+            }
+            resolvedMode = resolution.mode;
+            if (resolvedMode === 'onboarding_new' || resolvedMode === 'onboarding_resume') {
+                onboardingMaxDurationSeconds = parseInt(process.env.CALL_FIRST_HARD_END_SECONDS || '720', 10);
+            }
+        }
         // 1. Admission Control: Check Global Concurrency Limits
         const currentActiveCalls = index_js_2.db.getActiveCallsCount();
         if (currentActiveCalls >= index_js_1.config.callingLimits.maxConcurrentCalls) {
@@ -45,9 +66,9 @@ class LiveKitTokenService {
                 errorMessage: `Max concurrent active calls (${index_js_1.config.callingLimits.maxConcurrentCalls}) reached. Free-tier admission control engaged.`,
             };
         }
-        // 2. User Daily Quota Check
+        // 2. User Daily Quota Check (never block an onboarding resume or initial onboarding call)
         const userTodayCalls = index_js_2.db.getUserCallsToday(params.userId);
-        if (userTodayCalls >= index_js_1.config.callingLimits.dailyQuotaPerUser) {
+        if (resolvedMode === 'normal' && userTodayCalls >= index_js_1.config.callingLimits.dailyQuotaPerUser) {
             return {
                 success: false,
                 errorCode: 'DAILY_QUOTA_EXCEEDED',
@@ -69,10 +90,16 @@ class LiveKitTokenService {
         const roomName = params.roomNameOverride || `room_${params.userId}_${Date.now()}`;
         const participantIdentity = `user_${params.userId}`;
         const provider = params.providerOverride || index_js_1.config.voiceProvider;
+        // Acquire or take over onboarding session lock atomically when starting/resuming onboarding
+        if (!isLegacySyntheticInMem && (resolvedMode === 'onboarding_new' || resolvedMode === 'onboarding_resume')) {
+            await sessionService_js_1.OnboardingSessionService.startOrResumeSession(params.userId, callId);
+        }
+        const effectivePurpose = params.purpose || 'checkin';
         const dispatchMetadata = JSON.stringify({
             user_id: user.id,
             call_id: callId,
-            purpose: params.purpose || 'checkin',
+            purpose: effectivePurpose,
+            call_mode: resolvedMode,
             scheduled_call_id: params.scheduledCallId || null,
         });
         // 5. Generate LiveKit AccessToken and Dispatch Agent only when COACH_LIVEKIT_ENABLED is true
@@ -143,7 +170,8 @@ class LiveKitTokenService {
             callId,
             userId: user.id,
             channel: params.callType === 'pstn_outbound' ? 'phone' : 'app',
-            purpose: params.purpose || 'checkin',
+            purpose: effectivePurpose,
+            callMode: resolvedMode,
             scheduledCallId: params.scheduledCallId || null,
         });
         if (!callRes.success) {
@@ -159,8 +187,9 @@ class LiveKitTokenService {
                 participantIdentity,
                 callId,
                 provider,
-                maxDurationSeconds: index_js_1.config.callingLimits.maxDurationSeconds,
+                maxDurationSeconds: onboardingMaxDurationSeconds,
                 isSynthetic: index_js_1.config.privacy.syntheticDataMode,
+                callMode: resolvedMode,
             },
         };
     }

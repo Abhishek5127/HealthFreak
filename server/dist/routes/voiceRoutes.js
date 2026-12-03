@@ -25,6 +25,8 @@ const callLimitEnforcer_js_1 = require("../coach/callLimitEnforcer.js");
 const callService_js_1 = require("../services/callService.js");
 const bulkSyncService_js_1 = require("../services/bulkSyncService.js");
 const chatPersistenceService_js_1 = require("../services/chatPersistenceService.js");
+const sessionService_js_1 = require("../onboarding/sessionService.js");
+const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
 let geminiClient = null;
 function getGeminiClient() {
     if (!geminiClient) {
@@ -115,10 +117,17 @@ exports.voiceRouter.post('/session', authMiddleware_js_1.authenticateSupabaseTok
             if (result.errorCode === 'CONCURRENCY_LIMIT' || result.errorCode === 'DAILY_QUOTA_EXCEEDED') {
                 statusCode = 429;
             }
+            else if (result.errorCode === 'SIGNUP_INCOMPLETE') {
+                statusCode = 428;
+            }
             else {
                 statusCode = 400;
             }
-            res.status(statusCode).json({ error: result.errorMessage, code: result.errorCode });
+            res.status(statusCode).json({
+                error: result.errorMessage,
+                code: result.errorCode,
+                mode: result.errorCode === 'SIGNUP_INCOMPLETE' ? 'signup_incomplete' : undefined,
+            });
             return;
         }
         // Standalone console mode only launched if explicitly requested by developer in non-production environments
@@ -395,12 +404,24 @@ const greetingAudioCache = new Map();
 exports.voiceRouter.post('/greeting', async (req, res) => {
     try {
         const { userId, userName: incomingUserName } = req.body;
+        let verifiedAuthUserId = null;
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith('Bearer ') && supabaseClient_js_1.SupabaseDb.isConfigured()) {
+            try {
+                const token = authHeader.slice(7).trim();
+                const { data } = await supabaseClient_js_1.SupabaseDb.getClient().auth.getUser(token);
+                if (data?.user?.id)
+                    verifiedAuthUserId = data.user.id;
+            }
+            catch { }
+        }
         let pool = supabaseClient_js_1.SupabaseDb.getPool();
         let userTz = 'Asia/Kolkata';
         let dbName = '';
-        if (pool && userId) {
+        const lookupUserId = verifiedAuthUserId || userId;
+        if (pool && lookupUserId) {
             try {
-                const pRes = await pool.query('SELECT name, timezone FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+                const pRes = await pool.query('SELECT name, timezone FROM profiles WHERE id = $1 LIMIT 1;', [lookupUserId]);
                 if (pRes.rows[0]) {
                     if (pRes.rows[0].timezone)
                         userTz = pRes.rows[0].timezone;
@@ -410,9 +431,42 @@ exports.voiceRouter.post('/greeting', async (req, res) => {
             }
             catch { }
         }
-        const user = userId ? index_js_1.db.getUser(userId) : null;
+        const user = lookupUserId ? index_js_1.db.getUser(lookupUserId) : null;
         const resolvedName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
         const firstName = resolvedName && resolvedName !== 'Friend' ? resolvedName : '';
+        // Mode-aware greeting only when caller proved identity via Bearer JWT (prevents leaking draft state)
+        if (verifiedAuthUserId) {
+            const resolution = await sessionService_js_1.OnboardingSessionService.resolveCallMode(verifiedAuthUserId);
+            if (resolution.mode === 'signup_incomplete') {
+                res.json({
+                    greeting: '',
+                    mode: 'signup_incomplete',
+                    signupIncomplete: true,
+                });
+                return;
+            }
+            if (resolution.mode === 'onboarding_new' || resolution.mode === 'onboarding_resume') {
+                const state = await sessionService_js_1.OnboardingSessionService.getPublicState(verifiedAuthUserId);
+                const onboardingGreeting = (0, onboardingCoach_js_1.buildOnboardingGreeting)({
+                    name: resolution.signupProfile?.name || firstName,
+                    mode: resolution.mode,
+                    signupProfile: resolution.signupProfile,
+                    state,
+                });
+                let audioBase64Onb;
+                if (sarvamService_js_1.SarvamService.isConfigured()) {
+                    audioBase64Onb = await sarvamService_js_1.SarvamService.synthesizeSpeech(onboardingGreeting);
+                }
+                res.json({
+                    greeting: onboardingGreeting,
+                    audioBase64: audioBase64Onb,
+                    audioMime: 'audio/wav',
+                    provider: 'sarvam',
+                    mode: resolution.mode,
+                });
+                return;
+            }
+        }
         const hourStr = new Intl.DateTimeFormat('en-US', {
             timeZone: userTz,
             hour: 'numeric',
@@ -506,7 +560,7 @@ exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupaba
 // 13. Health Coach Streaming Turn (SSE: Sarvam AI 105B + Bulbul Neural Voice)
 exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const startTime = Date.now();
-    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, userMessageId, coachMessageId } = req.body;
+    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, callId, history, userMessageId, coachMessageId } = req.body;
     if (!message || typeof message !== 'string') {
         res.status(400).json({ error: 'message is required' });
         return;
@@ -558,6 +612,109 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const user = effectiveUserId ? index_js_1.db.getUser(effectiveUserId) : null;
     const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
     const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
+    // Route active voice call turns through authoritative onboarding state machine when in onboarding mode
+    const effectiveVoiceCallId = callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
+    if (effectiveUserId && effectiveVoiceCallId) {
+        const isLegacySyntheticInMem = (!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && effectiveUserId.startsWith('usr_')) ||
+            (!pool && index_js_2.config.privacy.syntheticDataMode);
+        if (!isLegacySyntheticInMem) {
+            const modeResolution = await sessionService_js_1.OnboardingSessionService.resolveCallMode(effectiveUserId);
+            if (modeResolution.mode === 'signup_incomplete') {
+                sendEvent('response_complete', { durationMs: Date.now() - startTime, end: true, signupIncomplete: true });
+                res.end();
+                return;
+            }
+            if (modeResolution.mode === 'onboarding_new' || modeResolution.mode === 'onboarding_resume') {
+                await callService_js_1.CallService.createOrGetCall({
+                    callId: effectiveVoiceCallId,
+                    userId: effectiveUserId,
+                    channel: 'app',
+                    purpose: 'checkin',
+                    callMode: modeResolution.mode,
+                });
+                if (!modeResolution.session?.active_call_id) {
+                    await sessionService_js_1.OnboardingSessionService.startOrResumeSession(effectiveUserId, effectiveVoiceCallId);
+                }
+                let callStartedAt = new Date();
+                const memSess = index_js_1.db.getCallSession(effectiveVoiceCallId);
+                if (memSess?.startedAt)
+                    callStartedAt = new Date(memSess.startedAt);
+                const completedCallsCount = await callService_js_1.CallService.getCompletedCallsCount(effectiveUserId);
+                const limitDecision = callLimitEnforcer_js_1.CallLimitEnforcer.evaluateLimits({
+                    callStartedAt,
+                    completedCallsCount,
+                    callMode: modeResolution.mode,
+                    isCrisis: false,
+                    isAlreadyEnded: false,
+                });
+                const onbResult = await (0, onboardingCoach_js_1.runOnboardingVoiceTurn)({
+                    userId: effectiveUserId,
+                    callId: effectiveVoiceCallId,
+                    mode: modeResolution.mode,
+                    userTranscript: message,
+                    signupProfile: modeResolution.signupProfile,
+                    limitDecision,
+                    turnId: userMessageId,
+                });
+                if (onbResult.staleCall) {
+                    sendEvent('response_complete', { durationMs: Date.now() - startTime, staleCall: true, end: true });
+                    res.end();
+                    return;
+                }
+                if (onbResult.coachReply) {
+                    await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+                        userId: effectiveUserId,
+                        speaker: 'coach',
+                        text: onbResult.coachReply,
+                        messageId: coachMessageId,
+                        sessionId,
+                        provider: 'sarvam',
+                    });
+                    await callService_js_1.CallService.recordTurn({
+                        callId: effectiveVoiceCallId,
+                        userId: effectiveUserId,
+                        role: 'agent',
+                        text: onbResult.coachReply,
+                    });
+                }
+                if (onbResult.end) {
+                    await callService_js_1.CallService.endCall({
+                        callId: effectiveVoiceCallId,
+                        userId: effectiveUserId,
+                        reason: onbResult.completed ? 'client_ended' : 'hard_limit',
+                    });
+                }
+                sendEvent('response_start', { timestamp: Date.now(), mode: modeResolution.mode });
+                sendEvent('text_delta', { delta: onbResult.coachReply });
+                sendEvent('text_complete', {
+                    fullText: onbResult.coachReply,
+                    suggestions: [],
+                    end: onbResult.end,
+                    completed: onbResult.completed,
+                });
+                let totalChunks = 0;
+                if (sarvamService_js_1.SarvamService.isConfigured() && onbResult.coachReply) {
+                    try {
+                        const audio = await sarvamService_js_1.SarvamService.synthesizeSpeech(onbResult.coachReply, 'shubh');
+                        if (audio) {
+                            totalChunks = 1;
+                            sendEvent('audio_chunk', { sequence: 0, text: onbResult.coachReply, audioBase64: audio, sampleRate: 22050, mimeType: 'audio/wav' });
+                        }
+                    }
+                    catch { }
+                }
+                sendEvent('audio_complete', { totalChunks });
+                sendEvent('response_complete', {
+                    durationMs: Date.now() - startTime,
+                    end: onbResult.end,
+                    completed: onbResult.completed,
+                    mode: modeResolution.mode,
+                });
+                res.end();
+                return;
+            }
+        }
+    }
     const lowerMsg = message.toLowerCase();
     // 1. Critical Health Safety & Red Flag Escalation
     const isRedFlag = lowerMsg.includes('chest pain') ||
@@ -794,6 +951,57 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         const user = canonicalUserId ? index_js_1.db.getUser(canonicalUserId) : null;
         const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
         const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
+        const effectiveVoiceCallId = req.body.callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
+        if (canonicalUserId && effectiveVoiceCallId) {
+            const isLegacySyntheticInMem = (!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && canonicalUserId.startsWith('usr_')) ||
+                (!pool && index_js_2.config.privacy.syntheticDataMode);
+            if (!isLegacySyntheticInMem) {
+                const modeResolution = await sessionService_js_1.OnboardingSessionService.resolveCallMode(canonicalUserId);
+                if (modeResolution.mode === 'signup_incomplete') {
+                    res.status(428).json({ text: '', end: true, signupIncomplete: true });
+                    return;
+                }
+                if (modeResolution.mode === 'onboarding_new' || modeResolution.mode === 'onboarding_resume') {
+                    if (!modeResolution.session?.active_call_id) {
+                        await sessionService_js_1.OnboardingSessionService.startOrResumeSession(canonicalUserId, effectiveVoiceCallId);
+                    }
+                    const completedCallsCount = await callService_js_1.CallService.getCompletedCallsCount(canonicalUserId);
+                    const limitDecision = callLimitEnforcer_js_1.CallLimitEnforcer.evaluateLimits({
+                        callStartedAt: new Date(),
+                        completedCallsCount,
+                        callMode: modeResolution.mode,
+                    });
+                    const onbResult = await (0, onboardingCoach_js_1.runOnboardingVoiceTurn)({
+                        userId: canonicalUserId,
+                        callId: effectiveVoiceCallId,
+                        mode: modeResolution.mode,
+                        userTranscript: message,
+                        signupProfile: modeResolution.signupProfile,
+                        limitDecision,
+                        turnId: userMessageId,
+                    });
+                    if (onbResult.staleCall) {
+                        res.status(409).json({ text: '', staleCall: true, end: true });
+                        return;
+                    }
+                    let audioBase64Onb;
+                    if (sarvamService_js_1.SarvamService.isConfigured() && onbResult.coachReply) {
+                        audioBase64Onb = await sarvamService_js_1.SarvamService.synthesizeSpeech(onbResult.coachReply, 'shubh');
+                    }
+                    res.json({
+                        text: onbResult.coachReply,
+                        suggestions: [],
+                        audioBase64: audioBase64Onb,
+                        audioMime: 'audio/wav',
+                        provider: 'sarvam',
+                        mode: modeResolution.mode,
+                        end: onbResult.end,
+                        completed: onbResult.completed,
+                    });
+                    return;
+                }
+            }
+        }
         const lower = message.toLowerCase();
         // Critical Red Flag check
         if (lower.includes('chest pain') || lower.includes('chhati') || lower.includes('shortness of breath')) {
@@ -1082,17 +1290,40 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
             res.status(400).json({ error: 'audioBase64 is required' });
             return;
         }
-        // Call Limit Enforcement keyed on calls.started_at
+        // Authoritative server-side mode resolution (ignores any client-forced mode)
+        const isLegacySyntheticInMem = (!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && userId.startsWith('usr_')) ||
+            (!pool && index_js_2.config.privacy.syntheticDataMode);
+        const modeResolution = isLegacySyntheticInMem
+            ? { mode: 'normal', signupProfile: null, healthProfile: null, session: null }
+            : await sessionService_js_1.OnboardingSessionService.resolveCallMode(userId);
+        if (modeResolution.mode === 'signup_incomplete') {
+            res.status(428).json({
+                error: 'Signup profile incomplete (missing age). Please complete signup first.',
+                code: 'SIGNUP_INCOMPLETE',
+                mode: 'signup_incomplete',
+                end: true,
+            });
+            return;
+        }
+        const callMode = modeResolution.mode;
+        // Call Limit Enforcement keyed on calls.started_at & callMode (600/720s for ALL onboarding calls; 360/480s normal)
         const isCrisis = Boolean(req.body.isCrisis || (req.body.conditions && req.body.conditions.includes('crisis')));
         let callStartedAt = new Date();
         let isAlreadyEnded = false;
-        if (callId) {
+        const effectiveCallId = callId || `call_${userId}_audio`;
+        if (effectiveCallId) {
             await callService_js_1.CallService.createOrGetCall({
-                callId,
+                callId: effectiveCallId,
                 userId,
                 channel: 'app',
-                purpose: 'audio_turn',
+                purpose: 'checkin',
+                callMode,
             });
+            if (!isLegacySyntheticInMem &&
+                (callMode === 'onboarding_new' || callMode === 'onboarding_resume') &&
+                !modeResolution.session?.active_call_id) {
+                await sessionService_js_1.OnboardingSessionService.startOrResumeSession(userId, effectiveCallId);
+            }
         }
         const memSession = callId ? index_js_1.db.getCallSession(callId) : undefined;
         if (memSession?.startedAt) {
@@ -1117,6 +1348,7 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
         const limitDecision = callLimitEnforcer_js_1.CallLimitEnforcer.evaluateLimits({
             callStartedAt,
             completedCallsCount,
+            callMode,
             isCrisis,
             isAlreadyEnded,
         });
@@ -1172,6 +1404,69 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
                 provider: 'sarvam',
                 wrap_up: limitDecision.wrap_up,
                 end: limitDecision.end,
+            });
+            return;
+        }
+        // 4a. Onboarding mode branch (authoritative state machine + 3-layer validation)
+        if (callMode === 'onboarding_new' || callMode === 'onboarding_resume') {
+            const onbResult = await (0, onboardingCoach_js_1.runOnboardingVoiceTurn)({
+                userId,
+                callId: effectiveCallId,
+                mode: callMode,
+                userTranscript,
+                signupProfile: modeResolution.signupProfile,
+                limitDecision,
+                turnId: req.body.turnId,
+            });
+            if (onbResult.staleCall) {
+                res.status(409).json({
+                    error: 'Stale call session superseded by a newer call.',
+                    staleCall: true,
+                    end: true,
+                });
+                return;
+            }
+            if (callId && onbResult.coachReply) {
+                await callService_js_1.CallService.recordTurn({
+                    callId,
+                    userId,
+                    role: 'agent',
+                    text: onbResult.coachReply,
+                });
+            }
+            if (onbResult.end && callId) {
+                await callService_js_1.CallService.endCall({
+                    callId,
+                    userId,
+                    reason: onbResult.completed ? 'client_ended' : 'hard_limit',
+                });
+            }
+            let audioReplyOnb;
+            let audioUrlOnb;
+            if (sarvamService_js_1.SarvamService.isConfigured() && onbResult.coachReply) {
+                audioReplyOnb = await sarvamService_js_1.SarvamService.synthesizeSpeech(onbResult.coachReply, 'shubh');
+                if (audioReplyOnb) {
+                    const audioId = `turn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+                    generatedAudioCache.set(audioId, {
+                        buffer: Buffer.from(audioReplyOnb, 'base64'),
+                        createdAt: Date.now(),
+                    });
+                    audioUrlOnb = `/api/voice/audio/${audioId}.wav`;
+                }
+            }
+            res.json({
+                userTranscript,
+                coachReply: onbResult.coachReply,
+                audioBase64: audioReplyOnb,
+                audioUrl: audioUrlOnb,
+                audioMime: 'audio/wav',
+                provider: 'sarvam',
+                mode: callMode,
+                isEcho: false,
+                wrap_up: onbResult.wrap_up,
+                end: onbResult.end,
+                completed: onbResult.completed,
+                state: onbResult.state,
             });
             return;
         }

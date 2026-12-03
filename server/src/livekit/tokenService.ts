@@ -3,6 +3,7 @@ import { config } from '../config/index.js';
 import { db, User } from '../db/index.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { CallService } from '../services/callService.js';
+import { OnboardingSessionService } from '../onboarding/sessionService.js';
 
 export interface TokenRequestParams {
   userId: string;
@@ -24,6 +25,7 @@ export interface TokenResponse {
   provider: string;
   maxDurationSeconds: number;
   isSynthetic: boolean;
+  callMode?: 'normal' | 'onboarding_new' | 'onboarding_resume' | 'signup_incomplete';
 }
 
 let callInsertFailureCounter = 0;
@@ -43,7 +45,13 @@ export class LiveKitTokenService {
   public static async createCallSessionAndToken(params: TokenRequestParams): Promise<{
     success: boolean;
     data?: TokenResponse;
-    errorCode?: 'USER_NOT_FOUND' | 'CONCURRENCY_LIMIT' | 'DAILY_QUOTA_EXCEEDED' | 'NO_CONSENT' | 'CALL_RECORD_CREATION_FAILED';
+    errorCode?:
+      | 'USER_NOT_FOUND'
+      | 'CONCURRENCY_LIMIT'
+      | 'DAILY_QUOTA_EXCEEDED'
+      | 'NO_CONSENT'
+      | 'CALL_RECORD_CREATION_FAILED'
+      | 'SIGNUP_INCOMPLETE';
     errorMessage?: string;
   }> {
     let user = db.getUser(params.userId);
@@ -66,6 +74,29 @@ export class LiveKitTokenService {
       user = newUser;
     }
 
+    // 0. Server-determined call mode (client cannot force a mode)
+    const isLegacySyntheticInMem =
+      (!SupabaseDb.isTestPool() && config.privacy.syntheticDataMode && params.userId.startsWith('usr_')) ||
+      (!SupabaseDb.getPool() && config.privacy.syntheticDataMode);
+
+    let resolvedMode: 'normal' | 'onboarding_new' | 'onboarding_resume' = 'normal';
+    let onboardingMaxDurationSeconds = config.callingLimits.maxDurationSeconds;
+
+    if (!isLegacySyntheticInMem) {
+      const resolution = await OnboardingSessionService.resolveCallMode(params.userId);
+      if (resolution.mode === 'signup_incomplete') {
+        return {
+          success: false,
+          errorCode: 'SIGNUP_INCOMPLETE',
+          errorMessage: 'Signup is incomplete (missing age or profile details). Please complete signup first.',
+        };
+      }
+      resolvedMode = resolution.mode;
+      if (resolvedMode === 'onboarding_new' || resolvedMode === 'onboarding_resume') {
+        onboardingMaxDurationSeconds = parseInt(process.env.CALL_FIRST_HARD_END_SECONDS || '720', 10);
+      }
+    }
+
     // 1. Admission Control: Check Global Concurrency Limits
     const currentActiveCalls = db.getActiveCallsCount();
     if (currentActiveCalls >= config.callingLimits.maxConcurrentCalls) {
@@ -76,9 +107,9 @@ export class LiveKitTokenService {
       };
     }
 
-    // 2. User Daily Quota Check
+    // 2. User Daily Quota Check (never block an onboarding resume or initial onboarding call)
     const userTodayCalls = db.getUserCallsToday(params.userId);
-    if (userTodayCalls >= config.callingLimits.dailyQuotaPerUser) {
+    if (resolvedMode === 'normal' && userTodayCalls >= config.callingLimits.dailyQuotaPerUser) {
       return {
         success: false,
         errorCode: 'DAILY_QUOTA_EXCEEDED',
@@ -103,10 +134,18 @@ export class LiveKitTokenService {
     const participantIdentity = `user_${params.userId}`;
     const provider = params.providerOverride || config.voiceProvider;
 
+    // Acquire or take over onboarding session lock atomically when starting/resuming onboarding
+    if (!isLegacySyntheticInMem && (resolvedMode === 'onboarding_new' || resolvedMode === 'onboarding_resume')) {
+      await OnboardingSessionService.startOrResumeSession(params.userId, callId);
+    }
+
+    const effectivePurpose = params.purpose || 'checkin';
+
     const dispatchMetadata = JSON.stringify({
       user_id: user.id,
       call_id: callId,
-      purpose: params.purpose || 'checkin',
+      purpose: effectivePurpose,
+      call_mode: resolvedMode,
       scheduled_call_id: params.scheduledCallId || null,
     });
 
@@ -181,7 +220,8 @@ export class LiveKitTokenService {
       callId,
       userId: user.id,
       channel: params.callType === 'pstn_outbound' ? 'phone' : 'app',
-      purpose: params.purpose || 'checkin',
+      purpose: effectivePurpose,
+      callMode: resolvedMode,
       scheduledCallId: params.scheduledCallId || null,
     });
 
@@ -199,8 +239,9 @@ export class LiveKitTokenService {
         participantIdentity,
         callId,
         provider,
-        maxDurationSeconds: config.callingLimits.maxDurationSeconds,
+        maxDurationSeconds: onboardingMaxDurationSeconds,
         isSynthetic: config.privacy.syntheticDataMode,
+        callMode: resolvedMode,
       },
     };
   }

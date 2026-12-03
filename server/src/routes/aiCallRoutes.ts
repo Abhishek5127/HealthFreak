@@ -6,6 +6,8 @@ import { AICallScheduler } from '../queue/aiCallScheduler.js';
 import { config } from '../config/index.js';
 import { buildCoachSystemPrompt } from '../agent/coachPrompt.js';
 import { SarvamService } from '../services/sarvamService.js';
+import { OnboardingSessionService } from '../onboarding/sessionService.js';
+import { buildOnboardingGreeting } from '../onboarding/onboardingCoach.js';
 
 export const aiCallRouter = Router();
 
@@ -143,7 +145,12 @@ aiCallRouter.post('/token', async (req: Request, res: Response): Promise<void> =
     });
 
     if (!result.success) {
-      res.status(400).json({ error: result.errorMessage, code: result.errorCode });
+      const status = result.errorCode === 'SIGNUP_INCOMPLETE' ? 428 : 400;
+      res.status(status).json({
+        error: result.errorMessage,
+        code: result.errorCode,
+        mode: result.errorCode === 'SIGNUP_INCOMPLETE' ? 'signup_incomplete' : undefined,
+      });
       return;
     }
 
@@ -213,12 +220,30 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
       roomNameOverride: session.roomName,
     });
 
+    if (!tokenResult.success && tokenResult.errorCode === 'SIGNUP_INCOMPLETE') {
+      res.status(428).json({
+        error: tokenResult.errorMessage,
+        code: 'SIGNUP_INCOMPLETE',
+        mode: 'signup_incomplete',
+      });
+      return;
+    }
+
     const user = db.getUser(session.userId) || { name: 'there' };
     const firstName = user.name ? user.name.split(' ')[0] : 'there';
     const lang = (session as any).language || 'English';
 
     let greeting = `Hello ${firstName}! Coach Mack here. How is your energy and body feeling today?`;
-    if (lang === 'Hinglish') {
+    if (tokenResult.data?.callMode === 'onboarding_new' || tokenResult.data?.callMode === 'onboarding_resume') {
+      const resolution = await OnboardingSessionService.resolveCallMode(session.userId);
+      const state = await OnboardingSessionService.getPublicState(session.userId);
+      greeting = buildOnboardingGreeting({
+        name: resolution.signupProfile?.name || firstName,
+        mode: tokenResult.data.callMode,
+        signupProfile: resolution.signupProfile,
+        state,
+      });
+    } else if (lang === 'Hinglish') {
       greeting = `Namaste ${firstName}! Coach Mack here. Aaj aap kaisa feel kar rahe hain?`;
     } else if (lang === 'Hindi') {
       greeting = `नमस्ते ${firstName}! मैं Coach Mack हूँ। आज आप कैसा महसूस कर रहे हैं?`;

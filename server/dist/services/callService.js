@@ -19,7 +19,7 @@ class CallService {
      * Can be used by both WebRTC/LiveKit and HTTP audio-turn pipelines.
      */
     static async createOrGetCall(params) {
-        const { callId, userId, channel = 'app', purpose = 'checkin', scheduledCallId = null } = params;
+        const { callId, userId, channel = 'app', purpose = 'checkin', callMode = 'normal', scheduledCallId = null } = params;
         // 1. Sync in-memory session in DB
         const existingMem = index_js_1.db.getCallSession(callId);
         if (!existingMem) {
@@ -50,6 +50,12 @@ class CallService {
            ON CONFLICT (id) DO UPDATE SET 
              status = CASE WHEN calls.status = 'completed' THEN 'completed' ELSE 'initiating' END,
              updated_at = NOW();`, [callId, userId, channel, purpose, scheduledCallId]);
+                // Additive migration 012 column (non-fatal if pre-012 test DB)
+                if (callMode) {
+                    await pool
+                        .query(`UPDATE calls SET call_mode = COALESCE(call_mode, $2) WHERE id = $1`, [callId, callMode])
+                        .catch(() => { });
+                }
             }
             catch (err) {
                 missingRecordingTablesCounter++;

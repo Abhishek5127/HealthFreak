@@ -104,8 +104,9 @@ export async function askHealthCoachAI(
   history?: { role: string; content?: string; text?: string }[],
   sessionId?: string,
   userMessageId?: string,
-  coachMessageId?: string
-): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string; isError?: boolean }> {
+  coachMessageId?: string,
+  callId?: string
+): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string; isError?: boolean; end?: boolean; signupIncomplete?: boolean }> {
   const backendUrl = getBackendBaseUrl();
 
   if (__DEV__) {
@@ -126,6 +127,7 @@ export async function askHealthCoachAI(
         activityContext,
         history,
         sessionId,
+        callId,
         userMessageId,
         coachMessageId,
       }),
@@ -135,9 +137,9 @@ export async function askHealthCoachAI(
 
     if (res.ok) {
       const data = await res.json();
-      if (data.text) {
+      if (data.text || data.end) {
         return {
-          text: data.text,
+          text: data.text || '',
           suggestions: data.suggestions || [
             'Log my meal',
             'Check my workout plan',
@@ -146,6 +148,8 @@ export async function askHealthCoachAI(
           audioBase64: data.audioBase64,
           audioMime: data.audioMime,
           audioUrl: data.audioUrl,
+          end: Boolean(data.end),
+          signupIncomplete: Boolean(data.signupIncomplete),
         };
       }
     } else if (res.status === 401) {
@@ -180,21 +184,22 @@ export async function streamHealthCoachAI(params: {
   activityContext?: any;
   history?: { role: string; content?: string; text?: string }[];
   sessionId?: string;
+  callId?: string;
   userMessageId?: string;
   coachMessageId?: string;
   onTextDelta?: (delta: string) => void;
   onAudioChunk?: (chunk: AudioChunkPayload) => void;
-  onComplete?: (result: { fullText: string; suggestions: string[] }) => void;
+  onComplete?: (result: { fullText: string; suggestions: string[]; end?: boolean; signupIncomplete?: boolean }) => void;
   signal?: AbortSignal;
 }): Promise<{ text: string; suggestions: string[] }> {
   const backendUrl = getBackendBaseUrl();
-  const { message, userId = '', userName, activityContext, history, sessionId, userMessageId, coachMessageId, onTextDelta, onAudioChunk, onComplete, signal } = params;
+  const { message, userId = '', userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId, onTextDelta, onAudioChunk, onComplete, signal } = params;
 
   try {
     const res = await fetchWithAuth(`${backendUrl}/api/voice/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, userId, userName, activityContext, history, sessionId, userMessageId, coachMessageId }),
+      body: JSON.stringify({ message, userId, userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId }),
       signal,
     });
 
@@ -204,6 +209,8 @@ export async function streamHealthCoachAI(params: {
       let buffer = '';
       let accumulatedText = '';
       let finalSuggestions: string[] = [];
+      let serverEnd = false;
+      let serverSignupIncomplete = false;
 
       while (true) {
         if (signal?.aborted) {
@@ -242,13 +249,15 @@ export async function streamHealthCoachAI(params: {
               accumulatedText = data.fullText;
               finalSuggestions = data.suggestions || [];
             }
+            if (data.end) serverEnd = true;
+            if (data.signupIncomplete) serverSignupIncomplete = true;
           } catch {}
         }
       }
 
-      if (accumulatedText.trim()) {
+      if (accumulatedText.trim() || serverEnd || serverSignupIncomplete) {
         const suggestions = finalSuggestions.length > 0 ? finalSuggestions : ['Check my active plan', 'Hydration target', 'Log my workout'];
-        onComplete?.({ fullText: accumulatedText.trim(), suggestions });
+        onComplete?.({ fullText: accumulatedText.trim(), suggestions, end: serverEnd, signupIncomplete: serverSignupIncomplete });
         return {
           text: accumulatedText.trim(),
           suggestions,
@@ -265,6 +274,8 @@ export async function streamHealthCoachAI(params: {
       }
       let accumulatedText = '';
       let finalSuggestions: string[] = [];
+      let serverEnd = false;
+      let serverSignupIncomplete = false;
 
       const lines = rawText.split('\n');
       for (const line of lines) {
@@ -295,6 +306,8 @@ export async function streamHealthCoachAI(params: {
             accumulatedText = data.fullText;
             finalSuggestions = data.suggestions || [];
           }
+          if (data.end) serverEnd = true;
+          if (data.signupIncomplete) serverSignupIncomplete = true;
         } catch {}
       }
 
@@ -302,17 +315,17 @@ export async function streamHealthCoachAI(params: {
         return { text: '', suggestions: [] };
       }
 
-      if (accumulatedText.trim()) {
+      if (accumulatedText.trim() || serverEnd || serverSignupIncomplete) {
         const suggestions = finalSuggestions.length > 0 ? finalSuggestions : ['Check my active plan', 'Hydration target', 'Log my workout'];
-        onComplete?.({ fullText: accumulatedText.trim(), suggestions });
+        onComplete?.({ fullText: accumulatedText.trim(), suggestions, end: serverEnd, signupIncomplete: serverSignupIncomplete });
         return {
           text: accumulatedText.trim(),
           suggestions,
         };
       } else {
-        const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId);
+        const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId, callId);
         if (signal?.aborted) return { text: '', suggestions: [] };
-        onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
+        onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions, end: fallback.end, signupIncomplete: fallback.signupIncomplete });
         return fallback;
       }
     } else {
@@ -321,9 +334,17 @@ export async function streamHealthCoachAI(params: {
         onComplete?.({ fullText: authMsg, suggestions: ['Sign in again'] });
         return { text: authMsg, suggestions: ['Sign in again'] };
       }
-      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId);
+      if (res.status === 428) {
+        onComplete?.({ fullText: '', suggestions: [], end: true, signupIncomplete: true });
+        return { text: '', suggestions: [] };
+      }
+      if (res.status === 409) {
+        onComplete?.({ fullText: '', suggestions: [], end: true });
+        return { text: '', suggestions: [] };
+      }
+      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId, callId);
       if (signal?.aborted) return { text: '', suggestions: [] };
-      onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
+      onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions, end: fallback.end, signupIncomplete: fallback.signupIncomplete });
       return fallback;
     }
   } catch (err: any) {
@@ -422,6 +443,8 @@ export interface AudioTurnResponse {
   isEcho?: boolean;
   wrap_up?: boolean;
   end?: boolean;
+  signupIncomplete?: boolean;
+  staleCall?: boolean;
 }
 
 export async function transcribeAndReplyAudio(
@@ -468,7 +491,7 @@ export async function transcribeAndReplyAudio(
         wrap_up: Boolean(data.wrap_up),
         end: Boolean(data.end),
       };
-    } else if (res.status === 410) {
+    } else if (res.status === 410 || res.status === 409 || res.status === 428) {
       const data = await res.json().catch(() => ({}));
       return {
         userTranscript: '',
@@ -476,6 +499,8 @@ export async function transcribeAndReplyAudio(
         isEcho: false,
         wrap_up: true,
         end: true,
+        signupIncomplete: res.status === 428 || data.code === 'SIGNUP_INCOMPLETE',
+        staleCall: res.status === 409 || Boolean(data.staleCall),
       };
     }
   } catch (err: any) {

@@ -7,6 +7,7 @@ export interface CallRecordParams {
   userId: string;
   channel?: 'app' | 'phone';
   purpose?: string;
+  callMode?: string;
   scheduledCallId?: string | null;
 }
 
@@ -40,7 +41,7 @@ export class CallService {
    * Can be used by both WebRTC/LiveKit and HTTP audio-turn pipelines.
    */
   public static async createOrGetCall(params: CallRecordParams): Promise<{ success: boolean; error?: string }> {
-    const { callId, userId, channel = 'app', purpose = 'checkin', scheduledCallId = null } = params;
+    const { callId, userId, channel = 'app', purpose = 'checkin', callMode = 'normal', scheduledCallId = null } = params;
 
     // 1. Sync in-memory session in DB
     const existingMem = db.getCallSession(callId);
@@ -81,6 +82,12 @@ export class CallService {
              updated_at = NOW();`,
           [callId, userId, channel, purpose, scheduledCallId]
         );
+        // Additive migration 012 column (non-fatal if pre-012 test DB)
+        if (callMode) {
+          await pool
+            .query(`UPDATE calls SET call_mode = COALESCE(call_mode, $2) WHERE id = $1`, [callId, callMode])
+            .catch(() => {});
+        }
       } catch (err: any) {
         missingRecordingTablesCounter++;
         console.error(`[CRITICAL CallService] Failed to record call in database (missing tables or pending migration? count=${missingRecordingTablesCounter}):`, err.message);

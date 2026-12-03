@@ -7,6 +7,7 @@ const healthSnapshotService_js_1 = require("./healthSnapshotService.js");
 const achievements_js_1 = require("../coach/achievements.js");
 const index_js_1 = require("../config/index.js");
 const syntheticUsers_js_1 = require("../fixtures/syntheticUsers.js");
+const sessionService_js_1 = require("../onboarding/sessionService.js");
 class CoachContextService {
     /**
      * Builds the compact context pack for the voice coach (under ~1,000 tokens).
@@ -283,6 +284,10 @@ class CoachContextService {
                 console.warn('[CoachContextService] Next call query warning:', err.message);
             }
         }
+        // 6. Committed Health Profile (never reads onboarding draft)
+        const healthProfile = isSyntheticAlex
+            ? null
+            : await sessionService_js_1.OnboardingSessionService.getHealthProfile(userId);
         return {
             profile: profileData,
             metrics,
@@ -291,6 +296,7 @@ class CoachContextService {
             open_issues: openIssues,
             last_call: lastCall,
             next_call: nextCall,
+            health_profile: healthProfile,
         };
     }
     /**
@@ -339,6 +345,31 @@ class CoachContextService {
         }
         if (pack.next_call) {
             lines.push(`Next Scheduled Call: ${pack.next_call.scheduled_for} via ${pack.next_call.channel.toUpperCase()}${pack.next_call.reason ? ` (${pack.next_call.reason})` : ''}`);
+        }
+        if (pack.health_profile) {
+            const hp = pack.health_profile;
+            const clearancePending = (0, sessionService_js_1.isExerciseClearancePending)(hp);
+            lines.push('Committed Health Profile Constraints (NORMAL CALL MODE):');
+            lines.push(`- Detailed Goal: ${hp.goal_detail} | Target Timeline: ${JSON.stringify(hp.target_timeline)}`);
+            if (hp.allergies?.length)
+                lines.push(`- Allergies (NEVER suggest): ${hp.allergies.join(', ')}`);
+            if (hp.intolerances?.length)
+                lines.push(`- Intolerances (NEVER trigger): ${hp.intolerances.join(', ')}`);
+            if (hp.food_exclusions?.length)
+                lines.push(`- Excluded Foods: ${hp.food_exclusions.join(', ')}`);
+            if (hp.injuries?.length) {
+                lines.push(`- Injuries (RESPECT STRICTLY): ${hp.injuries.map((i) => `${i.body_part} (${i.note})`).join(', ')}`);
+            }
+            if (hp.medical_conditions?.length) {
+                lines.push(`- Medical Conditions: ${hp.medical_conditions.join(', ')}`);
+            }
+            lines.push(`- Workout setup: home space=${hp.space}, equipment=${hp.equipment?.length ? hp.equipment.join(', ') : 'none'}, days=${hp.workout_days_per_week}/wk, style=${hp.workout_preference?.join(', ')}, time=${hp.workout_time?.slot}`);
+            lines.push(`- Food context: source=${hp.food_source?.join(', ')}, budget=${JSON.stringify(hp.food_budget)}, sleep=${hp.sleep?.hours}h (${hp.sleep?.quality})`);
+            if (clearancePending) {
+                lines.push('- SAFETY GATE ACTIVE: exercise_clearance_required=true and unconfirmed. WITHHOLD ALL WORKOUTS and remind user to confirm doctor clearance in Plan screen. Meal plans are still safe.');
+            }
+            // TODO: Build dedicated profile update confirmation flow if user mentions a new allergy, injury, or condition during a normal call. Never silently overwrite health_profiles here.
+            lines.push('- Normal Call Rule: Never restart onboarding or run a checkup questionnaire. If user mentions a new allergy/injury/condition, respect it for the rest of this call without silently changing the saved profile.');
         }
         return lines.join('\n');
     }

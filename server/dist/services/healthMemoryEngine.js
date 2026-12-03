@@ -3,6 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.HealthMemoryEngine = void 0;
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const purgeService_js_1 = require("../coach/memory/purgeService.js");
+const sessionService_js_1 = require("../onboarding/sessionService.js");
+const coachContextService_js_1 = require("./coachContextService.js");
 class HealthMemoryEngine {
     /**
      * Intelligently retrieves and ranks memories based on user message semantic context.
@@ -86,8 +88,31 @@ class HealthMemoryEngine {
             activeIssues = activeIssues.filter((i) => i.category !== 'pain' && i.category !== 'injury');
             historicalIssues = [];
         }
-        // Format concise prompt snippet (guaranteed < 150 tokens)
+        // Format concise prompt snippet (guaranteed compact & grounded in committed health profile + daily snapshots + mood)
         const promptLines = [];
+        const committedHealthProfile = await sessionService_js_1.OnboardingSessionService.getHealthProfile(userId);
+        if (committedHealthProfile) {
+            try {
+                const pack = await coachContextService_js_1.CoachContextService.buildContextPack(userId);
+                promptLines.push(coachContextService_js_1.CoachContextService.renderInstructionBlock(pack));
+            }
+            catch {
+                if (committedHealthProfile.allergies?.length) {
+                    promptLines.push(`ALLERGIES (NEVER SUGGEST): ${committedHealthProfile.allergies.join(', ')}`);
+                }
+                if (committedHealthProfile.intolerances?.length) {
+                    promptLines.push(`INTOLERANCES (NEVER TRIGGER): ${committedHealthProfile.intolerances.join(', ')}`);
+                }
+                if (committedHealthProfile.food_exclusions?.length) {
+                    promptLines.push(`EXCLUDED FOODS: ${committedHealthProfile.food_exclusions.join(', ')}`);
+                }
+                if ((0, sessionService_js_1.isExerciseClearancePending)(committedHealthProfile)) {
+                    promptLines.push('SAFETY GATE: exercise_clearance_required=true (withhold workouts until cleared).');
+                }
+            }
+            // TODO: Implement explicit confirmed profile-update flow if a normal call introduces a new allergy, injury, or medical condition.
+            promptLines.push('[NORMAL CALL BOUNDARY]: Onboarding is complete—never restart onboarding. If user mentions a new allergy, injury, or condition, respect it for this call only without silently overwriting health_profiles.');
+        }
         if (activeIssues.length > 0) {
             promptLines.push('ACTIVE HEALTH ISSUES (Remember & show continuity):');
             activeIssues.forEach((issue) => {
@@ -104,7 +129,15 @@ class HealthMemoryEngine {
             activeIssues,
             historicalIssues,
             commitments,
-            relevantDietaryPreferences: isDietOrMeal ? ['High protein target (120g)', 'Light vegetarian dinner'] : [],
+            relevantDietaryPreferences: committedHealthProfile
+                ? [
+                    ...(committedHealthProfile.allergies || []).map((a) => `no_${a}`),
+                    ...(committedHealthProfile.intolerances || []).map((i) => `${i}_free`),
+                    ...(committedHealthProfile.food_exclusions || []).map((e) => `avoid_${e}`),
+                ]
+                : isDietOrMeal
+                    ? ['Balanced protein intake', 'Home-cooked meals']
+                    : [],
             todayActivity: activityContext,
             promptSnippet: promptLines.join('\n'),
         };

@@ -2,8 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CallLimitEnforcer = void 0;
 class CallLimitEnforcer {
-    static getSoftLimitSeconds(isFirstCall, isCrisis) {
-        const base = isFirstCall
+    static getSoftLimitSeconds(isOnboardingOrFirstCall, isCrisis) {
+        const base = isOnboardingOrFirstCall
             ? parseInt(process.env.CALL_FIRST_SOFT_WRAP_SECONDS || '600', 10)
             : parseInt(process.env.CALL_SOFT_WRAP_SECONDS || '360', 10);
         const crisisExtra = isCrisis
@@ -11,8 +11,8 @@ class CallLimitEnforcer {
             : 0;
         return base + crisisExtra;
     }
-    static getHardLimitSeconds(isFirstCall, isCrisis) {
-        const base = isFirstCall
+    static getHardLimitSeconds(isOnboardingOrFirstCall, isCrisis) {
+        const base = isOnboardingOrFirstCall
             ? parseInt(process.env.CALL_FIRST_HARD_END_SECONDS || '720', 10)
             : parseInt(process.env.CALL_HARD_END_SECONDS || '480', 10);
         const crisisExtra = isCrisis
@@ -29,7 +29,9 @@ class CallLimitEnforcer {
             ? new Date(params.callStartedAt)
             : params.callStartedAt;
         const elapsedSeconds = Math.max(0, Math.floor((now.getTime() - started.getTime()) / 1000));
-        const isFirstCall = (params.completedCallsCount || 0) === 0;
+        const isOnboarding = params.callMode === 'onboarding_new' || params.callMode === 'onboarding_resume';
+        const isNormalExplicit = params.callMode === 'normal';
+        const isFirstCall = isOnboarding ? true : isNormalExplicit ? false : (params.completedCallsCount || 0) === 0;
         const isCrisis = Boolean(params.isCrisis);
         const softLimitSeconds = this.getSoftLimitSeconds(isFirstCall, isCrisis);
         const hardLimitSeconds = this.getHardLimitSeconds(isFirstCall, isCrisis);

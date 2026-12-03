@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
-import { Calendar as CalendarIcon, Sparkles, Dumbbell, Utensils, Heart } from 'lucide-react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, Pressable, ScrollView, Alert } from 'react-native';
+import { Calendar as CalendarIcon, Sparkles, Dumbbell, Utensils, Heart, ShieldAlert } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
+import { fetchWithAuth } from '../../services/apiClient';
+import { getBackendBaseUrl } from '../../services/aiChatService';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
@@ -26,16 +28,69 @@ export const PlanScreen: React.FC = () => {
   const [selectedDay, setSelectedDay] = useState<number>(29);
   const [planViewMode, setPlanViewMode] = useState<'rhythm' | 'calendar'>('rhythm');
   const [filterCategory, setFilterCategory] = useState<'all' | 'movement' | 'nutrition' | 'recovery'>('all');
+  const [clearancePending, setClearancePending] = useState<boolean>(false);
+  const [confirmingClearance, setConfirmingClearance] = useState<boolean>(false);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const res = await fetchWithAuth(`${getBackendBaseUrl()}/api/plans/clearance-status`);
+        if (res.ok && mounted) {
+          const data = await res.json();
+          setClearancePending(Boolean(data.clearancePending));
+        }
+      } catch {
+        // Non-fatal offline guard
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleConfirmClearance = () => {
+    Alert.alert(
+      'Confirm Doctor Clearance',
+      'Have you received clearance from a doctor to start home workouts? You can pause again if any new symptom occurs.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Confirm Clearance',
+          onPress: async () => {
+            setConfirmingClearance(true);
+            try {
+              const res = await fetchWithAuth(`${getBackendBaseUrl()}/api/plans/confirm-clearance`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+              });
+              if (res.ok) {
+                setClearancePending(false);
+              }
+            } catch {
+              // Keep safe paused state on error
+            } finally {
+              setConfirmingClearance(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   if (planViewMode === 'calendar') {
     return <CalendarScheduleScreen onClose={() => setPlanViewMode('rhythm')} />;
   }
 
-  const completedActivities = activities.filter((a) => a.completed).length;
-  const totalActivities = activities.length;
+  const visibleActivities = clearancePending
+    ? activities.filter((a) => a.category !== 'movement')
+    : activities;
+
+  const completedActivities = visibleActivities.filter((a) => a.completed).length;
+  const totalActivities = visibleActivities.length;
   const completionPercentage = totalActivities > 0 ? completedActivities / totalActivities : 0;
 
-  const filteredActivities = activities.filter((act) => {
+  const filteredActivities = visibleActivities.filter((act) => {
     if (filterCategory === 'all') return true;
     if (filterCategory === 'movement') return act.category === 'movement';
     if (filterCategory === 'nutrition') return act.category === 'nutrition';
@@ -175,6 +230,27 @@ export const PlanScreen: React.FC = () => {
       </ScrollView>
 
       <View style={styles.activitiesList}>
+        {clearancePending && (
+          <View style={styles.clearanceBanner}>
+            <View style={styles.clearanceHeader}>
+              <ShieldAlert size={18} color="#FFB84D" />
+              <Text style={styles.clearanceTitle}>Workouts Paused Pending Doctor Clearance</Text>
+            </View>
+            <Text style={styles.clearanceBody}>
+              You noted a medical restriction, pregnancy/postpartum, or symptom like chest pain, dizziness, or breathlessness during onboarding. Your nutrition plan stays active while workouts wait for medical approval.
+            </Text>
+            <Pressable
+              style={[styles.clearanceButton, confirmingClearance && { opacity: 0.6 }]}
+              onPress={handleConfirmClearance}
+              disabled={confirmingClearance}
+            >
+              <Text style={styles.clearanceButtonText}>
+                {confirmingClearance ? 'Confirming...' : 'My doctor has cleared me to exercise'}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
         {filteredActivities.length > 0 ? (
           filteredActivities.map((activity) => (
             <PlanActivityCard
@@ -363,6 +439,47 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     fontSize: Typography.fontSizes.xs + 1,
     fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  clearanceBanner: {
+    backgroundColor: '#241D14',
+    borderWidth: 1,
+    borderColor: '#5C431C',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 14,
+  },
+  clearanceHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 6,
+  },
+  clearanceTitle: {
+    color: '#FFD28A',
+    fontSize: Typography.fontSizes.sm + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
+    flex: 1,
+  },
+  clearanceBody: {
+    color: Colors.textSecondary,
+    fontSize: Typography.fontSizes.xs + 1,
+    fontFamily: Typography.fontFamilies.sansMedium,
+    lineHeight: 19,
+    marginBottom: 12,
+  },
+  clearanceButton: {
+    backgroundColor: '#3A5A46',
+    borderRadius: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#568568',
+  },
+  clearanceButtonText: {
+    color: '#FFFFFF',
+    fontSize: Typography.fontSizes.xs + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
   },
 });
 

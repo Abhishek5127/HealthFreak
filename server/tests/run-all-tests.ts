@@ -36,6 +36,7 @@ import { runStepFallbackTests } from './step-fallback.test.js';
 import { runVoiceReachabilityTests } from './voice-screen-reachability.test.js';
 import { runModalBackHandlerTests } from './modal-back-handler.test.js';
 import { runPedometerBackgroundCatchUpTests } from './pedometer-background-catchup.test.js';
+import { runOnboardingAcceptanceTests } from '../src/onboarding/__tests__/onboarding.test.js';
 
 interface TestResult {
   name: string;
@@ -931,6 +932,23 @@ async function runTestSuite() {
       'Pedometer Background Catch-Up & Midnight Rollover Suite (6 Scenarios)',
       false,
       err?.message || 'Pedometer background catch-up test failed'
+    );
+  }
+
+  // TEST 37: Coach Mack Resumable Onboarding Call Acceptance Suite (All 22 Scenarios)
+  try {
+    const passed = await runOnboardingAcceptanceTests();
+    recordTest(
+      'Coach Mack Resumable Onboarding Call Acceptance Suite (22 Scenarios)',
+      passed,
+      '19-question config, 3-layer validation, atomic commit, call lock/takeover, limits, RLS, clearance gate, and /audio-turn vs agent.py parity',
+      'Onboarding Acceptance Suite: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Coach Mack Resumable Onboarding Call Acceptance Suite (22 Scenarios)',
+      false,
+      err?.message || 'Onboarding acceptance suite failed'
     );
   }
 

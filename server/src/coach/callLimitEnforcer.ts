@@ -18,13 +18,14 @@ export interface EvaluateLimitsParams {
   callStartedAt: Date | string;
   now?: Date;
   completedCallsCount?: number;
+  callMode?: 'normal' | 'onboarding_new' | 'onboarding_resume' | 'signup_incomplete';
   isCrisis?: boolean;
   isAlreadyEnded?: boolean;
 }
 
 export class CallLimitEnforcer {
-  public static getSoftLimitSeconds(isFirstCall: boolean, isCrisis: boolean): number {
-    const base = isFirstCall
+  public static getSoftLimitSeconds(isOnboardingOrFirstCall: boolean, isCrisis: boolean): number {
+    const base = isOnboardingOrFirstCall
       ? parseInt(process.env.CALL_FIRST_SOFT_WRAP_SECONDS || '600', 10)
       : parseInt(process.env.CALL_SOFT_WRAP_SECONDS || '360', 10);
     const crisisExtra = isCrisis
@@ -33,8 +34,8 @@ export class CallLimitEnforcer {
     return base + crisisExtra;
   }
 
-  public static getHardLimitSeconds(isFirstCall: boolean, isCrisis: boolean): number {
-    const base = isFirstCall
+  public static getHardLimitSeconds(isOnboardingOrFirstCall: boolean, isCrisis: boolean): number {
+    const base = isOnboardingOrFirstCall
       ? parseInt(process.env.CALL_FIRST_HARD_END_SECONDS || '720', 10)
       : parseInt(process.env.CALL_HARD_END_SECONDS || '480', 10);
     const crisisExtra = isCrisis
@@ -53,7 +54,9 @@ export class CallLimitEnforcer {
       : params.callStartedAt;
     
     const elapsedSeconds = Math.max(0, Math.floor((now.getTime() - started.getTime()) / 1000));
-    const isFirstCall = (params.completedCallsCount || 0) === 0;
+    const isOnboarding = params.callMode === 'onboarding_new' || params.callMode === 'onboarding_resume';
+    const isNormalExplicit = params.callMode === 'normal';
+    const isFirstCall = isOnboarding ? true : isNormalExplicit ? false : (params.completedCallsCount || 0) === 0;
     const isCrisis = Boolean(params.isCrisis);
 
     const softLimitSeconds = this.getSoftLimitSeconds(isFirstCall, isCrisis);
