@@ -491,13 +491,22 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     );
   }
 
-  // Overview Screen (Shows full tailored exercise plan with thumbnails before starting!)
+  // Overview Screen (Personalized & simplified exercise plan before starting)
+  const firstName = userProfile?.name?.trim() ? userProfile.name.trim().split(' ')[0] : 'You';
+
   return (
     <View style={[styles.root, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 16) }]}>
       <View style={styles.videoHeaderRow}>
-        <View style={{ flex: 1, paddingRight: 12 }}>
-          <Text style={styles.screenMainTitle}>{activeWorkout.title}</Text>
-          <Text style={styles.screenSubtitle}>{activeWorkout.subtitle}</Text>
+        <View style={{ flex: 1, minWidth: 0, paddingRight: 12 }}>
+          <View style={styles.personalizedEyebrowRow}>
+            <View style={styles.personalizedBadge}>
+              <Text style={styles.personalizedBadgeText}>BUILT FOR {firstName.toUpperCase()}</Text>
+            </View>
+            <View style={styles.locationBadge}>
+              <Text style={styles.locationBadgeText}>{activeWorkout.timeSlot}</Text>
+            </View>
+          </View>
+          <Text style={styles.screenMainTitle} numberOfLines={2}>{activeWorkout.title}</Text>
         </View>
 
         <Pressable style={styles.closeCircleBtn} onPress={handleDismiss} hitSlop={12}>
@@ -507,29 +516,33 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
 
       {isLibraryWorkout ? (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
-          {/* Meta & Tags */}
-          <View style={styles.metaRow}>
-            <View style={styles.metaItem}>
-              <Calendar size={14} color={Colors.textMuted} />
-              <Text style={styles.metaText}>{activeWorkout.timeSlot}</Text>
+          {/* Clean 3-Metric Pill Strip */}
+          <View style={styles.overviewStatsStrip}>
+            <View style={styles.overviewStatBox}>
+              <Text style={styles.overviewStatVal}>{steps.length}</Text>
+              <Text style={styles.overviewStatLbl}>Exercises</Text>
             </View>
-            <View style={styles.metaItem}>
-              <BarChart2 size={14} color={Colors.textMuted} />
-              <Text style={styles.metaText}>
-                {activeWorkout.durationMinutes} min • ~{activeWorkout.estimatedCalories || 180} kcal
-              </Text>
+            <View style={styles.overviewStatDivider} />
+            <View style={styles.overviewStatBox}>
+              <Text style={styles.overviewStatVal}>{activeWorkout.durationMinutes} min</Text>
+              <Text style={styles.overviewStatLbl}>Duration</Text>
+            </View>
+            <View style={styles.overviewStatDivider} />
+            <View style={styles.overviewStatBox}>
+              <Text style={styles.overviewStatVal}>~{activeWorkout.estimatedCalories || 180}</Text>
+              <Text style={styles.overviewStatLbl}>kcal Burn</Text>
             </View>
           </View>
 
           {Boolean(activeWorkout.safetySummary) && (
             <View style={styles.overviewSafetyCard}>
-              <ShieldCheck size={16} color="#45D09E" />
+              <ShieldCheck size={15} color="#7AE69E" />
               <Text style={styles.overviewSafetyText}>{activeWorkout.safetySummary}</Text>
             </View>
           )}
 
-          {/* Scrollable List of Recommended Exercises (Thumbnails Only) */}
-          <Text style={styles.sectionLabel}>EXERCISES ({steps.length})</Text>
+          {/* Simplified Exercise List */}
+          <Text style={styles.sectionLabel}>ROUTINE ({steps.length})</Text>
           <View style={styles.overviewList}>
             {steps.map((step, idx) => (
               <Pressable
@@ -550,20 +563,17 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                   </View>
                 )}
 
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.overviewExTitle} numberOfLines={1}>
                     {idx + 1}. {step.title}
                   </Text>
                   <Text style={styles.overviewExSub} numberOfLines={1}>
-                    {step.sets || 3} sets × {step.reps ? `${step.reps} reps` : `${step.durationSeconds}s`} • Rest {step.restSeconds || 45}s
-                  </Text>
-                  <Text style={styles.overviewExMeta} numberOfLines={1}>
-                    {step.targetMuscle} • {step.equipment}
+                    {step.sets || 3} sets × {step.reps ? `${step.reps} reps` : `${step.durationSeconds}s`} • {step.targetMuscle}
                   </Text>
                 </View>
 
                 <View style={styles.overviewPlayIcon}>
-                  <Play size={14} color={Colors.coralCTA} />
+                  <Play size={13} color="#7AE69E" />
                 </View>
               </Pressable>
             ))}
@@ -714,21 +724,84 @@ const styles = StyleSheet.create({
   },
   overviewSafetyCard: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(69, 208, 158, 0.1)',
+    backgroundColor: 'rgba(122, 230, 158, 0.08)',
     borderRadius: 14,
-    padding: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderWidth: 1,
-    borderColor: 'rgba(69, 208, 158, 0.25)',
+    borderColor: 'rgba(122, 230, 158, 0.22)',
     marginBottom: 16,
   },
   overviewSafetyText: {
     flex: 1,
-    color: '#D1FAE5',
+    color: Colors.lightSage,
     fontSize: Typography.fontSizes.xs + 1,
-    lineHeight: 18,
+    lineHeight: 17,
     fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  personalizedEyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  personalizedBadge: {
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  personalizedBadgeText: {
+    color: '#7AE69E',
+    fontSize: 10,
+    fontFamily: Typography.fontFamilies.sansBold,
+    letterSpacing: 0.7,
+  },
+  locationBadge: {
+    backgroundColor: '#1E2320',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#2A302B',
+  },
+  locationBadgeText: {
+    color: Colors.textSecondary,
+    fontSize: 10,
+    fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  overviewStatsStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1A201C',
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: '#263029',
+    marginBottom: 12,
+  },
+  overviewStatBox: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  overviewStatVal: {
+    color: Colors.textPrimary,
+    fontSize: Typography.fontSizes.md,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  overviewStatLbl: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansMedium,
+    marginTop: 2,
+  },
+  overviewStatDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: '#29332C',
   },
   sectionLabel: {
     color: Colors.textMuted,

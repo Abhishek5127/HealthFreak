@@ -74,28 +74,34 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
 
           {msg.workoutActivity && msg.workoutActivity.exercises?.length > 0 && (
             <View style={styles.workoutCard}>
+              {/* Personalized Header */}
               <View style={styles.workoutCardHeader}>
                 <View style={styles.workoutIconBadge}>
-                  <Dumbbell size={15} color={Colors.forestGreenLight} />
+                  <Dumbbell size={15} color="#7AE69E" />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.workoutCardTitle}>{msg.workoutActivity.title}</Text>
-                  <Text style={styles.workoutCardMeta}>
-                    {msg.workoutActivity.exercises.length} exercises • {msg.workoutActivity.totalDurationMin} min •{' '}
-                    {msg.workoutActivity.location === 'gym' ? 'Gym' : 'Home'}
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.workoutTailoredTag}>TAILORED FOR YOU</Text>
+                  <Text style={styles.workoutCardTitle} numberOfLines={1}>
+                    {msg.workoutActivity.title}
+                  </Text>
+                </View>
+                <View style={styles.workoutDurationChip}>
+                  <Text style={styles.workoutDurationChipText}>
+                    {msg.workoutActivity.totalDurationMin} min
                   </Text>
                 </View>
               </View>
 
-              {Boolean(msg.workoutActivity.safetySummary) && (
-                <View style={styles.workoutSafetyBanner}>
-                  <ShieldCheck size={13} color="#45D09E" />
-                  <Text style={styles.workoutSafetyText}>{msg.workoutActivity.safetySummary}</Text>
-                </View>
-              )}
+              {/* Compact Summary & Safety Note */}
+              <Text style={styles.workoutCardMeta} numberOfLines={2}>
+                {msg.workoutActivity.exercises.length} exercises •{' '}
+                {msg.workoutActivity.location === 'gym' ? 'Gym' : 'Home'}
+                {msg.workoutActivity.safetySummary ? ` • ${msg.workoutActivity.safetySummary}` : ''}
+              </Text>
 
+              {/* Clean Minimal Exercise Preview (Top 3) */}
               <View style={styles.workoutExercisePreviewList}>
-                {msg.workoutActivity.exercises.slice(0, 4).map((ex) => (
+                {msg.workoutActivity.exercises.slice(0, 3).map((ex, exIdx) => (
                   <View key={ex.sourceId} style={styles.workoutExerciseRow}>
                     <ExpoImage
                       source={getCachedExerciseImageSource(ex.thumbUrl, ex.thumbPath)}
@@ -103,19 +109,24 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
                       contentFit="cover"
                       cachePolicy="memory-disk"
                     />
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.workoutExName} numberOfLines={1}>
-                        {ex.name}
+                        {exIdx + 1}. {ex.name}
                       </Text>
                       <Text style={styles.workoutExMeta} numberOfLines={1}>
-                        {ex.sets} sets × {ex.reps ? `${ex.reps} reps` : `${ex.durationSeconds || 30}s`} • {ex.targetMuscle}
+                        {ex.targetMuscle}
+                      </Text>
+                    </View>
+                    <View style={styles.workoutSetsPill}>
+                      <Text style={styles.workoutSetsPillText}>
+                        {ex.sets}×{ex.reps ? ex.reps : `${ex.durationSeconds || 30}s`}
                       </Text>
                     </View>
                   </View>
                 ))}
-                {msg.workoutActivity.exercises.length > 4 && (
+                {msg.workoutActivity.exercises.length > 3 && (
                   <Text style={styles.workoutMoreText}>
-                    +{msg.workoutActivity.exercises.length - 4} more exercises inside
+                    +{msg.workoutActivity.exercises.length - 3} more exercises in routine
                   </Text>
                 )}
               </View>
@@ -124,8 +135,8 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
                 style={styles.workoutStartBtn}
                 onPress={() => onOpenWorkout(msg.workoutActivity!)}
               >
-                <Play size={14} color="#FFFFFF" />
-                <Text style={styles.workoutStartBtnText}>Open & Start Step-by-Step</Text>
+                <Play size={14} color="#0E1610" />
+                <Text style={styles.workoutStartBtnText}>Start Guided Workout</Text>
               </Pressable>
             </View>
           )}
@@ -752,71 +763,76 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.coralCTA,
   },
   workoutCard: {
-    marginTop: 12,
-    backgroundColor: '#141A16',
-    borderRadius: 16,
-    padding: 12,
+    marginTop: 10,
+    backgroundColor: '#161C18',
+    borderRadius: 18,
+    padding: 14,
     borderWidth: 1,
-    borderColor: '#2B3A30',
+    borderColor: '#28352C',
   },
   workoutCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginBottom: 8,
+    marginBottom: 6,
   },
   workoutIconBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: 'rgba(131, 219, 113, 0.14)',
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  workoutTailoredTag: {
+    color: '#7AE69E',
+    fontSize: 9.5,
+    fontFamily: Typography.fontFamilies.sansBold,
+    letterSpacing: 0.8,
   },
   workoutCardTitle: {
     color: Colors.textPrimary,
     fontSize: Typography.fontSizes.sm + 1,
     fontFamily: Typography.fontFamilies.sansBold,
+    marginTop: 1,
+  },
+  workoutDurationChip: {
+    backgroundColor: '#222D25',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#2F3F34',
+  },
+  workoutDurationChipText: {
+    color: Colors.lightSage,
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansBold,
   },
   workoutCardMeta: {
-    color: Colors.textMuted,
-    fontSize: Typography.fontSizes.xs,
-    fontFamily: Typography.fontFamilies.sansMedium,
-    marginTop: 2,
-  },
-  workoutSafetyBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 6,
-    backgroundColor: 'rgba(69, 208, 158, 0.1)',
-    borderRadius: 10,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
+    color: Colors.textSecondary,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontFamily: Typography.fontFamilies.sansRegular,
     marginBottom: 10,
-  },
-  workoutSafetyText: {
-    flex: 1,
-    color: '#A7F3D0',
-    fontSize: 11,
-    lineHeight: 15,
-    fontFamily: Typography.fontFamilies.sansMedium,
   },
   workoutExercisePreviewList: {
-    gap: 8,
-    marginBottom: 10,
+    gap: 6,
+    marginBottom: 12,
   },
   workoutExerciseRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#1B231E',
-    borderRadius: 10,
-    padding: 6,
+    backgroundColor: '#1D2520',
+    borderRadius: 12,
+    paddingVertical: 7,
+    paddingHorizontal: 8,
   },
   workoutThumb: {
-    width: 42,
-    height: 42,
-    borderRadius: 8,
+    width: 36,
+    height: 36,
+    borderRadius: 9,
     backgroundColor: '#242E28',
   },
   workoutExName: {
@@ -826,30 +842,42 @@ const styles = StyleSheet.create({
     textTransform: 'capitalize',
   },
   workoutExMeta: {
-    color: Colors.textSecondary,
+    color: Colors.textMuted,
     fontSize: 11,
     fontFamily: Typography.fontFamilies.sansRegular,
     marginTop: 1,
     textTransform: 'capitalize',
+  },
+  workoutSetsPill: {
+    backgroundColor: 'rgba(122, 230, 158, 0.12)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  workoutSetsPillText: {
+    color: '#7AE69E',
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansBold,
   },
   workoutMoreText: {
     color: Colors.textMuted,
     fontSize: 11,
     fontFamily: Typography.fontFamilies.sansMedium,
     textAlign: 'center',
+    marginTop: 2,
   },
   workoutStartBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.coralCTA,
-    borderRadius: 12,
-    paddingVertical: 10,
+    gap: 7,
+    backgroundColor: '#7AE69E',
+    borderRadius: 13,
+    paddingVertical: 11,
     paddingHorizontal: 14,
   },
   workoutStartBtnText: {
-    color: '#FFFFFF',
+    color: '#0E1610',
     fontSize: Typography.fontSizes.xs + 1,
     fontFamily: Typography.fontFamilies.sansBold,
   },
