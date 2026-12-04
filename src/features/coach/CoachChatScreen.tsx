@@ -110,7 +110,7 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
                     />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.workoutExName} numberOfLines={1}>
-                        {exIdx + 1}. {ex.name}
+                        {exIdx + 1}. {ex.name.replace(/\s*\((?:male|female)\)\s*/gi, ' ').replace(/\s{2,}/g, ' ').trim()}
                       </Text>
                       <Text style={styles.workoutExMeta} numberOfLines={1}>
                         {ex.targetMuscle}

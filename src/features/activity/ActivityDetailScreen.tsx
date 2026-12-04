@@ -35,6 +35,11 @@ import {
   getCachedExerciseImageSource,
 } from '../../services/exerciseMediaService';
 
+function cleanExerciseTitle(title?: string): string {
+  if (!title) return '';
+  return title.replace(/\s*\((?:male|female)\)\s*/gi, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
 interface ActivityDetailScreenProps {
   activityId?: string;
   onClose?: () => void;
@@ -346,36 +351,40 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
         <View style={styles.activeMediaStage}>
           {!isResting && currentStep.sourceId ? (
             <View style={styles.gifCardFull}>
-              {loadingGif && !activeGifEntry?.gifUrl ? (
-                <View style={styles.gifLoaderBoxFull}>
-                  <ActivityIndicator size="large" color={Colors.coralCTA} />
-                  <Text style={styles.gifLoaderText}>Loading exercise demonstration...</Text>
-                </View>
-              ) : activeGifEntry?.gifUrl && currentStep.gifPath ? (
-                <ExpoImage
-                  source={getCachedExerciseImageSource(activeGifEntry.gifUrl, currentStep.gifPath)}
-                  style={styles.gifImageFull}
-                  contentFit="contain"
-                  cachePolicy="memory-disk"
-                />
-              ) : currentStep.thumbUrl && currentStep.thumbPath ? (
-                <ExpoImage
-                  source={getCachedExerciseImageSource(currentStep.thumbUrl, currentStep.thumbPath)}
-                  style={styles.gifImageFull}
-                  contentFit="contain"
-                  cachePolicy="memory-disk"
-                />
-              ) : null}
+              <View style={styles.gifMediaFrame}>
+                {loadingGif && !activeGifEntry?.gifUrl ? (
+                  <View style={styles.gifLoaderBoxFull}>
+                    <ActivityIndicator size="large" color={Colors.coralCTA} />
+                    <Text style={styles.gifLoaderText}>Loading exercise demonstration...</Text>
+                  </View>
+                ) : activeGifEntry?.gifUrl && currentStep.gifPath ? (
+                  <ExpoImage
+                    source={getCachedExerciseImageSource(activeGifEntry.gifUrl, currentStep.gifPath)}
+                    style={styles.gifImageFull}
+                    contentFit="contain"
+                    cachePolicy="memory-disk"
+                  />
+                ) : currentStep.thumbUrl && currentStep.thumbPath ? (
+                  <ExpoImage
+                    source={getCachedExerciseImageSource(currentStep.thumbUrl, currentStep.thumbPath)}
+                    style={styles.gifImageFull}
+                    contentFit="contain"
+                    cachePolicy="memory-disk"
+                  />
+                ) : null}
+              </View>
 
               <View style={styles.gifOverlayFooter}>
-                <Text style={styles.gifOverlayTitle} numberOfLines={1}>
-                  {currentStep.title}
+                <Text style={styles.gifOverlayTitle} numberOfLines={2}>
+                  {cleanExerciseTitle(currentStep.title)}
                 </Text>
-                <Text style={styles.gifOverlayRx} numberOfLines={1}>
-                  {isRepBased
-                    ? `Set ${currentSet}/${totalSets} • ${currentStep.reps} Reps`
-                    : `Set ${currentSet}/${totalSets} • ${formatTimer(secondsRemaining)}`}
-                </Text>
+                <View style={styles.gifOverlayRxBadge}>
+                  <Text style={styles.gifOverlayRx} numberOfLines={1}>
+                    {isRepBased
+                      ? `Set ${currentSet}/${totalSets} • ${currentStep.reps} Reps`
+                      : `Set ${currentSet}/${totalSets} • ${formatTimer(secondsRemaining)}`}
+                  </Text>
+                </View>
               </View>
             </View>
           ) : (
@@ -394,12 +403,27 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                       ? currentSet < totalSets
                         ? `Next: Set ${currentSet + 1}`
                         : currentStepIndex < steps.length - 1
-                        ? `Up next: ${steps[currentStepIndex + 1]?.title}`
+                        ? 'Next Exercise'
                         : 'Final rest!'
-                      : currentStep.title}
+                      : cleanExerciseTitle(currentStep.title)}
                   </Text>
                 </View>
               </ProgressRing>
+
+              {isResting && (
+                <View style={styles.restUpNextCard}>
+                  <Text style={styles.restUpNextLabel}>
+                    {currentSet < totalSets ? `UP NEXT • SET ${currentSet + 1} OF ${totalSets}` : 'UP NEXT'}
+                  </Text>
+                  <Text style={styles.restUpNextTitle} numberOfLines={2}>
+                    {currentSet < totalSets
+                      ? cleanExerciseTitle(currentStep.title)
+                      : currentStepIndex < steps.length - 1
+                      ? cleanExerciseTitle(steps[currentStepIndex + 1]?.title)
+                      : 'Workout Complete!'}
+                  </Text>
+                </View>
+              )}
             </View>
           )}
         </View>
@@ -518,7 +542,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
 
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.overviewExTitle} numberOfLines={1}>
-                    {idx + 1}. {step.title}
+                    {idx + 1}. {cleanExerciseTitle(step.title)}
                   </Text>
                   <Text style={styles.overviewExSub} numberOfLines={1}>
                     {step.sets || 3} sets × {step.reps ? `${step.reps} reps` : `${step.durationSeconds}s`} • {step.targetMuscle}
@@ -848,16 +872,24 @@ const styles = StyleSheet.create({
   gifCardFull: {
     flex: 1,
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#161C18',
     borderRadius: 22,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#2D352E',
+    borderColor: '#28332B',
+    padding: 10,
+  },
+  gifMediaFrame: {
+    flex: 1,
+    width: '100%',
+    backgroundColor: '#ECEFE9',
+    borderRadius: 16,
+    overflow: 'hidden',
   },
   gifImageFull: {
     flex: 1,
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    transform: [{ scale: 1.2 }],
   },
   gifLoaderBoxFull: {
     flex: 1,
@@ -867,30 +899,63 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   gifOverlayFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 8,
     backgroundColor: '#161C18',
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingHorizontal: 6,
+    paddingTop: 12,
+    paddingBottom: 4,
   },
   gifOverlayTitle: {
-    flex: 1,
     color: Colors.textPrimary,
-    fontSize: Typography.fontSizes.sm + 1,
+    fontSize: 18,
     fontFamily: Typography.fontFamilies.sansBold,
     textTransform: 'capitalize',
   },
+  gifOverlayRxBadge: {
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.25)',
+  },
   gifOverlayRx: {
     color: '#7AE69E',
-    fontSize: Typography.fontSizes.xs + 1,
+    fontSize: 15,
     fontFamily: Typography.fontFamilies.sansBold,
   },
   timerCenterFull: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  restUpNextCard: {
+    marginTop: 24,
+    backgroundColor: '#18201B',
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    borderWidth: 1,
+    borderColor: '#29372D',
+    alignItems: 'center',
+    width: '100%',
+  },
+  restUpNextLabel: {
+    color: '#7AE69E',
+    fontSize: 10.5,
+    fontFamily: Typography.fontFamilies.sansBold,
+    letterSpacing: 1,
+    marginBottom: 4,
+  },
+  restUpNextTitle: {
+    color: Colors.textPrimary,
+    fontSize: 16,
+    fontFamily: Typography.fontFamilies.sansBold,
+    textAlign: 'center',
+    textTransform: 'capitalize',
   },
   gifLoaderText: {
     color: Colors.textSecondary,
