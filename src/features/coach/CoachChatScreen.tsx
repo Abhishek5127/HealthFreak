@@ -92,11 +92,10 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
                 </View>
               </View>
 
-              {/* Compact Summary & Safety Note */}
-              <Text style={styles.workoutCardMeta} numberOfLines={2}>
+              {/* Compact Summary */}
+              <Text style={styles.workoutCardMeta} numberOfLines={1}>
                 {msg.workoutActivity.exercises.length} exercises •{' '}
                 {msg.workoutActivity.location === 'gym' ? 'Gym' : 'Home'}
-                {msg.workoutActivity.safetySummary ? ` • ${msg.workoutActivity.safetySummary}` : ''}
               </Text>
 
               {/* Clean Minimal Exercise Preview (Top 3) */}

@@ -320,7 +320,6 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   // Active Step-by-Step Guided Player
   if (isSessionActive) {
     const activeGifEntry = currentStep.sourceId ? gifCache[currentStep.sourceId] : undefined;
-    const stepList = currentStep.stepsEn || [];
 
     return (
       <View style={[styles.root, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 20) }]}>
@@ -343,45 +342,47 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
           <View style={{ width: 40 }} />
         </View>
 
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 16 }}>
-          {/* Visual GIF Media Viewer for library exercises, OR Timer Ring for rest / timed hold */}
+        {/* Full-screen Exercise Media OR Centered Timer Ring */}
+        <View style={styles.activeMediaStage}>
           {!isResting && currentStep.sourceId ? (
-            <View style={styles.gifCard}>
+            <View style={styles.gifCardFull}>
               {loadingGif && !activeGifEntry?.gifUrl ? (
-                <View style={styles.gifLoaderBox}>
+                <View style={styles.gifLoaderBoxFull}>
                   <ActivityIndicator size="large" color={Colors.coralCTA} />
                   <Text style={styles.gifLoaderText}>Loading exercise demonstration...</Text>
                 </View>
               ) : activeGifEntry?.gifUrl && currentStep.gifPath ? (
                 <ExpoImage
                   source={getCachedExerciseImageSource(activeGifEntry.gifUrl, currentStep.gifPath)}
-                  style={styles.gifImage}
+                  style={styles.gifImageFull}
                   contentFit="contain"
                   cachePolicy="memory-disk"
                 />
               ) : currentStep.thumbUrl && currentStep.thumbPath ? (
                 <ExpoImage
                   source={getCachedExerciseImageSource(currentStep.thumbUrl, currentStep.thumbPath)}
-                  style={styles.gifImage}
+                  style={styles.gifImageFull}
                   contentFit="contain"
                   cachePolicy="memory-disk"
                 />
               ) : null}
 
-              <View style={styles.gifMetaBar}>
-                <Text style={styles.gifTargetPill}>
-                  {currentStep.targetMuscle || 'Targeted'} • {currentStep.equipment || 'Bodyweight'}
+              <View style={styles.gifOverlayFooter}>
+                <Text style={styles.gifOverlayTitle} numberOfLines={1}>
+                  {currentStep.title}
                 </Text>
-                <Text style={styles.gifAttributionText}>
-                  {activeGifEntry?.attribution || currentStep.attribution || '© Gym visual'}
+                <Text style={styles.gifOverlayRx} numberOfLines={1}>
+                  {isRepBased
+                    ? `Set ${currentSet}/${totalSets} • ${currentStep.reps} Reps`
+                    : `Set ${currentSet}/${totalSets} • ${formatTimer(secondsRemaining)}`}
                 </Text>
               </View>
             </View>
           ) : (
-            <View style={styles.timerCenter}>
+            <View style={styles.timerCenterFull}>
               <ProgressRing
-                size={210}
-                strokeWidth={9}
+                size={230}
+                strokeWidth={10}
                 percentage={stepProgress}
                 color={isResting ? '#45D09E' : Colors.coralCTA}
                 bgColor="#232924"
@@ -395,54 +396,13 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                         : currentStepIndex < steps.length - 1
                         ? `Up next: ${steps[currentStepIndex + 1]?.title}`
                         : 'Final rest!'
-                      : 'Time remaining'}
+                      : currentStep.title}
                   </Text>
                 </View>
               </ProgressRing>
             </View>
           )}
-
-          {/* Prescription Banner + Step-by-Step Instructions */}
-          <View style={styles.stepDetailsCard}>
-            <Text style={styles.stepTitle}>{currentStep.title}</Text>
-            <View style={styles.prescriptionBadgeRow}>
-              <View style={styles.rxPill}>
-                <Text style={styles.rxPillText}>
-                  {isRepBased
-                    ? `Set ${currentSet}/${totalSets} • ${currentStep.reps} Reps`
-                    : `Set ${currentSet}/${totalSets} • ${formatTimer(secondsRemaining)}`}
-                </Text>
-              </View>
-              {currentStep.restSeconds ? (
-                <View style={styles.rxPillSecondary}>
-                  <Text style={styles.rxPillSecondaryText}>Rest {currentStep.restSeconds}s</Text>
-                </View>
-              ) : null}
-            </View>
-
-            {stepList.length > 0 ? (
-              <View style={styles.stepBulletsContainer}>
-                {stepList.map((line, i) => (
-                  <View key={i} style={styles.stepBulletRow}>
-                    <View style={styles.stepNumBadge}>
-                      <Text style={styles.stepNumText}>{i + 1}</Text>
-                    </View>
-                    <Text style={styles.stepBulletText}>{line}</Text>
-                  </View>
-                ))}
-              </View>
-            ) : (
-              <Text style={styles.stepInstructions}>{currentStep.instructions}</Text>
-            )}
-
-            {Boolean(currentStep.postureTip) && (
-              <View style={styles.postureTipContainer}>
-                <Text style={styles.postureTipLabel}>Coach Safety & Adaptation:</Text>
-                <Text style={styles.postureTipText}>{currentStep.postureTip}</Text>
-              </View>
-            )}
-          </View>
-        </ScrollView>
+        </View>
 
         {/* Bottom Controls */}
         <View style={styles.controlsRow}>
@@ -533,13 +493,6 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
               <Text style={styles.overviewStatLbl}>kcal Burn</Text>
             </View>
           </View>
-
-          {Boolean(activeWorkout.safetySummary) && (
-            <View style={styles.overviewSafetyCard}>
-              <ShieldCheck size={15} color="#7AE69E" />
-              <Text style={styles.overviewSafetyText}>{activeWorkout.safetySummary}</Text>
-            </View>
-          )}
 
           {/* Simplified Exercise List */}
           <Text style={styles.sectionLabel}>ROUTINE ({steps.length})</Text>
@@ -887,25 +840,57 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansMedium,
     marginTop: 2,
   },
-  gifCard: {
+  activeMediaStage: {
+    flex: 1,
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  gifCardFull: {
+    flex: 1,
+    width: '100%',
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+    borderRadius: 22,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: '#2D352E',
-    marginBottom: 10,
   },
-  gifImage: {
+  gifImageFull: {
+    flex: 1,
     width: '100%',
-    height: 220,
     backgroundColor: '#FFFFFF',
   },
-  gifLoaderBox: {
-    height: 220,
+  gifLoaderBoxFull: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#181D1A',
     gap: 8,
+  },
+  gifOverlayFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: '#161C18',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  gifOverlayTitle: {
+    flex: 1,
+    color: Colors.textPrimary,
+    fontSize: Typography.fontSizes.sm + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
+    textTransform: 'capitalize',
+  },
+  gifOverlayRx: {
+    color: '#7AE69E',
+    fontSize: Typography.fontSizes.xs + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  timerCenterFull: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   gifLoaderText: {
     color: Colors.textSecondary,
