@@ -2,6 +2,7 @@ import { SupabaseDb } from '../db/supabaseClient.js';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { OnboardingSessionService, isExerciseClearancePending } from '../onboarding/sessionService.js';
 import { ExerciseLibraryService } from './exerciseLibraryService.js';
+import { ALLOWED_3D_SOURCE_IDS } from './curated3dIds.js';
 import {
   CanonicalMood,
   COMMERCIAL_GYM_EQUIPMENT,
@@ -266,12 +267,13 @@ async function getActiveExerciseMetaMap(
     return ACTIVE_EXERCISE_META_CACHE.byId;
   }
   const res = await pool.query(
-    `SELECT id, position, is_unilateral, gif_path
+    `SELECT id, source_id, position, is_unilateral, gif_path
      FROM public.exercises
      WHERE is_active = TRUE AND needs_review = FALSE`
   );
   const byId = new Map<string, { position: string; is_unilateral: boolean; gif_path: string }>();
   for (const r of res.rows) {
+    if (!ALLOWED_3D_SOURCE_IDS.has(String(r.source_id))) continue;
     byId.set(String(r.id), {
       position: String(r.position || 'standing'),
       is_unilateral: Boolean(r.is_unilateral),
@@ -748,6 +750,7 @@ export class WorkoutPlanService {
 
       const validated: ValidatedExerciseRow[] = [];
       for (const rec of recRes.items) {
+        if (!ALLOWED_3D_SOURCE_IDS.has(String(rec.source_id))) continue;
         const meta = activeMetaMap.get(String(rec.id));
         if (!meta || rec.needs_review) continue;
         const r: ValidatedExerciseRow = {

@@ -1264,13 +1264,13 @@ export function evaluateExerciseAnimation(
 
     if (a === 'russian_twist') {
       const tw = Math.sin(activeTime * 3.0) * 0.52;
-      rig.pelvis.position.set(0, 0.14, 0.12);
+      rig.pelvis.position.set(0, 0.21, 0.12);
       rig.pelvis.quaternion.setFromEuler(eulerTmp.set(-0.68, 0, 0));
       rotateFromBind(rig, rig.spine, 0.14, tw * 0.5, 0);
       rotateFromBind(rig, rig.chest, 0.16, tw, 0);
       for (const side of [rig.left, rig.right]) {
-        rotateFromBind(rig, side.hip, -0.95, 0, 0);
-        rotateFromBind(rig, side.knee, 1.32, 0, 0);
+        rotateFromBind(rig, side.hip, -1.24, 0, 0);
+        rotateFromBind(rig, side.knee, 1.15, 0, 0);
       }
       const handX = Math.sin(tw) * 0.38;
       vWTargetL.set(handX + 0.06, 0.46, 0.40);
@@ -1314,7 +1314,7 @@ export function evaluateExerciseAnimation(
     return;
   }
 
-  // === PLANK / SIDE PLANK / MOUNTAIN CLIMBER / BEAR CRAWL / BACK EXTENSION ===
+  // === PLANK / SIDE PLANK / REVERSE PLANK / SHOULDER TAP / MOUNTAIN CLIMBER / BEAR CRAWL / BACK EXTENSION ===
   if (a === 'plank' || a === 'side_plank' || a === 'mountain_climber' || a === 'bear_crawl' || a === 'back_extension') {
     if (a === 'back_extension') {
       rig.pelvis.position.set(0, 0.11, 0.08);
@@ -1329,18 +1329,62 @@ export function evaluateExerciseAnimation(
       solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
       return;
     }
+
+    // Reverse plank with alternating straight leg lift (supine bridge facing upward)
+    if (a === 'plank' && spec.variant === 'reverse') {
+      const alt = Math.sin(activeTime * 2.6);
+      rig.pelvis.position.set(0, 0.34, 0.04);
+      rig.pelvis.quaternion.setFromEuler(eulerTmp.set(-Math.PI / 2 + 0.32, 0, 0));
+      rotateFromBind(rig, rig.neck, 0.24, 0, 0);
+      rotateFromBind(rig, rig.left.hip, -0.62 * Math.max(0, alt), 0.06, 0);
+      rotateFromBind(rig, rig.right.hip, -0.62 * Math.max(0, -alt), -0.06, 0);
+      vWTargetL.set(0.24, 0.035, -0.26);
+      vWTargetR.set(-0.24, 0.035, -0.26);
+      vPoleL.set(0.32, 0.2, -0.9);
+      vPoleR.set(-0.32, 0.2, -0.9);
+      solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+      solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+      return;
+    }
+
+    // Side plank with dynamic oblique hip dip, top-leg lift & overhead reach
+    if (a === 'side_plank') {
+      const wave = Math.sin(activeTime * 2.6) * 0.5 + 0.5;
+      const dip = 0.14 * wave;
+      rig.pelvis.position.set(0, 0.42 - dip, -0.02);
+      rig.pelvis.quaternion.setFromEuler(eulerTmp.set(Math.PI / 2 - 0.24, 0, 1.18 + dip * 1.1));
+      rotateFromBind(rig, rig.neck, -0.22, 0, 0);
+      rotateFromBind(rig, rig.spine, 0, 0, -dip * 1.1);
+      rotateFromBind(rig, rig.right.hip, 0, 0, -0.32 * (1 - wave));
+      vWTargetL.set(0.20, 0.035, 0.42);
+      vWTargetR.set(-0.08 + 0.14 * wave, 0.96 - dip * 0.8, 0.34);
+      vPoleL.set(0.55, 0.3, -0.78);
+      vPoleR.set(-0.45, 0.3, -0.78);
+      solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vPushFwd, vPushDown);
+      solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+      return;
+    }
+
     const climb = a === 'mountain_climber' || a === 'bear_crawl' ? Math.sin(activeTime * 4.5) : 0;
-    const sway = a === 'side_plank' ? 1.15 : 0;
+    const isTap = a === 'plank' && spec.variant === 'tap';
+    const isTwist = a === 'plank' && spec.variant === 'twist';
+    const tapWave = Math.sin(activeTime * 2.8);
+    const lTapLift = isTap ? smoothstep(0.1, 0.85, tapWave) : 0;
+    const rTapLift = isTap ? smoothstep(0.1, 0.85, -tapWave) : 0;
+    const hipTwistRoll = isTwist ? Math.sin(activeTime * 2.8) * 0.46 : !climb && !isTap ? Math.sin(activeTime * 2.2) * 0.14 : 0;
+
     const pitch = 0.28;
     rig.pelvis.position.set(0, 0.38, -0.02);
-    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(Math.PI / 2 - pitch, 0, sway));
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(Math.PI / 2 - pitch, 0, hipTwistRoll));
     rotateFromBind(rig, rig.neck, -0.28, 0, 0);
+    rotateFromBind(rig, rig.spine, 0, -hipTwistRoll * 0.45, -hipTwistRoll * 0.35);
     rotateFromBind(rig, rig.left.hip, -0.52 * Math.max(0, climb), 0, 0);
     rotateFromBind(rig, rig.left.knee, 0.82 * Math.max(0, climb), 0, 0);
     rotateFromBind(rig, rig.right.hip, -0.52 * Math.max(0, -climb), 0, 0);
     rotateFromBind(rig, rig.right.knee, 0.82 * Math.max(0, -climb), 0, 0);
-    vWTargetL.set(a === 'side_plank' ? 0.18 : 0.25, 0.035, 0.44);
-    vWTargetR.set(a === 'side_plank' ? -0.18 : -0.25, a === 'side_plank' ? 0.68 : 0.035, 0.44);
+
+    vWTargetL.set(0.25 - 0.30 * lTapLift, 0.035 + 0.36 * lTapLift, 0.44 - 0.14 * lTapLift);
+    vWTargetR.set(-0.25 + 0.30 * rTapLift, 0.035 + 0.36 * rTapLift, 0.44 - 0.14 * rTapLift);
     vPoleL.set(0.55, 0.3, -0.78);
     vPoleR.set(-0.55, 0.3, -0.78);
     solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vPushFwd, vPushDown);

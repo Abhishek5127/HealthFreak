@@ -6,6 +6,7 @@ const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const exerciseLibraryService_js_1 = require("./exerciseLibraryService.js");
+const curated3dIds_js_1 = require("./curated3dIds.js");
 const workoutSlots_config_js_1 = require("./workoutSlots.config.js");
 const MEDIA_BUCKET = 'exercise-media';
 const SIGNED_THUMB_TTL = 3600;
@@ -60,11 +61,13 @@ async function getActiveExerciseMetaMap(pool) {
     if (ACTIVE_EXERCISE_META_CACHE && ACTIVE_EXERCISE_META_CACHE.expiresAt > now) {
         return ACTIVE_EXERCISE_META_CACHE.byId;
     }
-    const res = await pool.query(`SELECT id, position, is_unilateral, gif_path
+    const res = await pool.query(`SELECT id, source_id, position, is_unilateral, gif_path
      FROM public.exercises
      WHERE is_active = TRUE AND needs_review = FALSE`);
     const byId = new Map();
     for (const r of res.rows) {
+        if (!curated3dIds_js_1.ALLOWED_3D_SOURCE_IDS.has(String(r.source_id)))
+            continue;
         byId.set(String(r.id), {
             position: String(r.position || 'standing'),
             is_unilateral: Boolean(r.is_unilateral),
@@ -483,6 +486,8 @@ class WorkoutPlanService {
             const activeMetaMap = await getActiveExerciseMetaMap(pool);
             const validated = [];
             for (const rec of recRes.items) {
+                if (!curated3dIds_js_1.ALLOWED_3D_SOURCE_IDS.has(String(rec.source_id)))
+                    continue;
                 const meta = activeMetaMap.get(String(rec.id));
                 if (!meta || rec.needs_review)
                     continue;

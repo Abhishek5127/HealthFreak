@@ -120,7 +120,9 @@ export interface ExerciseMotionSpec {
     | 'dead_bug'
     | 'lsit'
     | 'vsit'
-    | 'arnold';
+    | 'arnold'
+    | 'reverse'
+    | 'twist';
   tempoSec: number;
 }
 
@@ -501,8 +503,15 @@ function classifyExercise(
     return mk('side_plank', 'none', { tempoSec: 3.2 });
   }
   if (/plank|shoulder tap|reverse plank/i.test(name)) {
+    const variant = /reverse/i.test(name)
+      ? 'reverse'
+      : /tap/i.test(name)
+      ? 'tap'
+      : /twist/i.test(name)
+      ? 'twist'
+      : 'default';
     return mk('plank', 'none', {
-      variant: /tap/i.test(name) ? 'tap' : 'default',
+      variant,
       tempoSec: 2.4,
     });
   }
