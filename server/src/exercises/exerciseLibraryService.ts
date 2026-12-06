@@ -75,6 +75,7 @@ export interface RecommendExercisesParams {
   recentlyDoneIds?: string[];
   limit?: number;
   offset?: number;
+  skipMediaSigning?: boolean;
 }
 
 export interface RecommendedExerciseItem {
@@ -294,7 +295,7 @@ export class ExerciseLibraryService {
     const level = params.level || 'beginner';
     const painAreas = params.painAreas || [];
     const recentlyDoneIds = params.recentlyDoneIds || [];
-    const limit = Math.max(1, Math.min(params.limit ?? 15, 200));
+    const limit = Math.max(1, Math.min(params.limit ?? 15, 1500));
     const offset = Math.max(0, params.offset ?? 0);
 
     const res = await pool.query(
@@ -312,7 +313,9 @@ export class ExerciseLibraryService {
       ]
     );
 
-    const thumbUrls = await signPathsBatch(res.rows.map((r) => r.thumb_path));
+    const thumbUrls = params.skipMediaSigning
+      ? new Map<string, string>()
+      : await signPathsBatch(res.rows.map((r) => r.thumb_path));
     const first = res.rows[0];
     const totalCount = first ? Number(first.total_count || 0) : 0;
 

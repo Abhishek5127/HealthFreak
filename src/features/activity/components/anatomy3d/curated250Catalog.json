@@ -1,0 +1,4630 @@
+[
+  {
+    "sourceId": "0662",
+    "name": "push-up",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "deltoids",
+      "core"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1311",
+    "name": "wide hand push up",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3211",
+    "name": "kneeling push-up (male)",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "kneeling",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3294",
+    "name": "archer push up",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders",
+      "core"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0258",
+    "name": "clock push-up",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders",
+      "core"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0699",
+    "name": "shoulder tap push-up",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "core"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3145",
+    "name": "push-up plus",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3021",
+    "name": "scapula push-up",
+    "bodyPart": "chest",
+    "targetMuscle": "serratus anterior",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3217",
+    "name": "modified hindu push-up (male)",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders",
+      "core"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0251",
+    "name": "chest dip",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "dip bars"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2363",
+    "name": "wide-grip chest dip on high parallel bars",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "dip bars"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0289",
+    "name": "dumbbell bench press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0314",
+    "name": "dumbbell incline bench press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "shoulders",
+      "triceps"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0301",
+    "name": "dumbbell decline bench press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0308",
+    "name": "dumbbell fly",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0319",
+    "name": "dumbbell incline fly",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0375",
+    "name": "dumbbell pullover",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "latissimus dorsi",
+      "triceps"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0025",
+    "name": "barbell bench press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench",
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0047",
+    "name": "barbell incline bench press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "shoulders",
+      "triceps"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0033",
+    "name": "barbell decline bench press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0227",
+    "name": "cable standing fly",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "deltoids",
+      "triceps"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0188",
+    "name": "cable middle fly",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "deltoids",
+      "triceps"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0179",
+    "name": "cable low fly",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "deltoids",
+      "triceps"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0151",
+    "name": "cable bench press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0577",
+    "name": "lever chest press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1299",
+    "name": "lever incline chest press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "shoulders",
+      "triceps"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0596",
+    "name": "lever seated fly",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "deltoids",
+      "trapezius"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0748",
+    "name": "smith bench press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0757",
+    "name": "smith incline bench press",
+    "bodyPart": "chest",
+    "targetMuscle": "pectorals",
+    "secondaryMuscles": [
+      "shoulders",
+      "triceps"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1772",
+    "name": "elbow lift - reverse push-up",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1352",
+    "name": "lower back curl",
+    "bodyPart": "back",
+    "targetMuscle": "spine",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "hinge",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1362",
+    "name": "sphinx",
+    "bodyPart": "back",
+    "targetMuscle": "spine",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1366",
+    "name": "upward facing dog",
+    "bodyPart": "back",
+    "targetMuscle": "spine",
+    "secondaryMuscles": [
+      "shoulders",
+      "chest"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "compound",
+    "movementPattern": "other",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3166",
+    "name": "bodyweight standing row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3158",
+    "name": "bodyweight standing close-grip row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0652",
+    "name": "pull-up",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1326",
+    "name": "chin-up",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1429",
+    "name": "wide grip pull-up",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1327",
+    "name": "close grip chin-up",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0651",
+    "name": "pull up (neutral grip)",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0688",
+    "name": "scapular pull-up",
+    "bodyPart": "back",
+    "targetMuscle": "traps",
+    "secondaryMuscles": [
+      "biceps",
+      "rhomboids",
+      "rear deltoids"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2300",
+    "name": "inverted row bent knees",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar",
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0293",
+    "name": "dumbbell bent over row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0292",
+    "name": "dumbbell one arm bent-over row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0406",
+    "name": "dumbbell shrug",
+    "bodyPart": "back",
+    "targetMuscle": "traps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1329",
+    "name": "dumbbell palm rotational bent over row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0327",
+    "name": "dumbbell incline row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0027",
+    "name": "barbell bent over row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3017",
+    "name": "barbell pendlay row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0118",
+    "name": "barbell reverse grip bent over row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0095",
+    "name": "barbell shrug",
+    "bodyPart": "back",
+    "targetMuscle": "traps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0073",
+    "name": "barbell pullover",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "chest",
+      "triceps"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0198",
+    "name": "cable pulldown",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0245",
+    "name": "cable underhand pulldown",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2616",
+    "name": "cable lateral pulldown with v-bar",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0238",
+    "name": "cable straight arm pulldown",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "shoulders",
+      "biceps"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0861",
+    "name": "cable seated row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0218",
+    "name": "cable seated wide-grip row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0579",
+    "name": "lever front pulldown",
+    "bodyPart": "back",
+    "targetMuscle": "lats",
+    "secondaryMuscles": [
+      "biceps",
+      "rhomboids",
+      "rear deltoids"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1350",
+    "name": "lever seated row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0606",
+    "name": "lever t bar row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0581",
+    "name": "lever high row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "rear deltoids"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0573",
+    "name": "lever back extension",
+    "bodyPart": "back",
+    "targetMuscle": "spine",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "hinge",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1359",
+    "name": "smith bent over row",
+    "bodyPart": "back",
+    "targetMuscle": "upper back",
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0767",
+    "name": "smith shrug",
+    "bodyPart": "back",
+    "targetMuscle": "traps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0426",
+    "name": "dumbbell standing overhead press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0414",
+    "name": "dumbbell standing alternate overhead press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "core"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0334",
+    "name": "dumbbell lateral raise",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "traps"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0310",
+    "name": "dumbbell front raise",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "biceps",
+      "trapezius"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0378",
+    "name": "dumbbell rear fly",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "trapezius",
+      "rhomboids"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0380",
+    "name": "dumbbell rear lateral raise",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "traps",
+      "rhomboids"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0437",
+    "name": "dumbbell upright row",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "traps",
+      "biceps"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2137",
+    "name": "dumbbell arnold press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper chest"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0405",
+    "name": "dumbbell seated shoulder press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0396",
+    "name": "dumbbell seated lateral raise",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "traps",
+      "upper back"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0392",
+    "name": "dumbbell seated front raise",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "trapezius",
+      "biceps"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0361",
+    "name": "dumbbell one arm shoulder press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0299",
+    "name": "dumbbell cuban press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0091",
+    "name": "barbell seated overhead press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench",
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1457",
+    "name": "barbell standing wide military press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0041",
+    "name": "barbell front raise",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "biceps",
+      "triceps"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0120",
+    "name": "barbell upright row",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "traps",
+      "biceps"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0076",
+    "name": "barbell rear delt row",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "trapezius",
+      "rhomboids",
+      "biceps"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0219",
+    "name": "cable shoulder press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0178",
+    "name": "cable lateral raise",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "traps",
+      "triceps"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0162",
+    "name": "cable front raise",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0154",
+    "name": "cable cross-over revers fly",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "rhomboids",
+      "trapezius"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0246",
+    "name": "cable upright row",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "traps",
+      "biceps"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0603",
+    "name": "lever shoulder press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "chest"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0584",
+    "name": "lever lateral raise",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "traps",
+      "upper back"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0602",
+    "name": "lever seated reverse fly",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "trapezius",
+      "rhomboids"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0774",
+    "name": "smith standing military press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0765",
+    "name": "smith seated shoulder press",
+    "bodyPart": "shoulders",
+    "targetMuscle": "delts",
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0283",
+    "name": "diamond push-up",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "chest",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0259",
+    "name": "close-grip push-up",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "chest",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2398",
+    "name": "close-grip push-up (on knees)",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "chest",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "kneeling",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1771",
+    "name": "bodyweight kneeling triceps extension",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders",
+      "chest"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "kneeling",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0814",
+    "name": "triceps dip",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "chest",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "dip bars",
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0140",
+    "name": "biceps pull-up",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "pull",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0294",
+    "name": "dumbbell biceps curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0285",
+    "name": "dumbbell alternate biceps curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0418",
+    "name": "dumbbell standing concentration curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0333",
+    "name": "dumbbell kickback",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0430",
+    "name": "dumbbell standing triceps extension",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0429",
+    "name": "dumbbell standing reverse curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0439",
+    "name": "dumbbell zottman curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0318",
+    "name": "dumbbell incline curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0372",
+    "name": "dumbbell preacher curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0351",
+    "name": "dumbbell lying triceps extension",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2188",
+    "name": "dumbbell seated triceps extension",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1731",
+    "name": "dumbbell close grip press",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "chest",
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0031",
+    "name": "barbell curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0030",
+    "name": "barbell close-grip bench press",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "chest",
+      "shoulders"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0060",
+    "name": "barbell lying triceps extension skull crusher",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench",
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0070",
+    "name": "barbell preacher curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0080",
+    "name": "barbell reverse curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0038",
+    "name": "barbell drag curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0447",
+    "name": "ez barbell curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "ez barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0446",
+    "name": "ez barbell close-grip curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "ez barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2432",
+    "name": "ez-bar close-grip bench press",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "chest",
+      "shoulders"
+    ],
+    "equipment": "ez barbell",
+    "supportEquipment": [
+      "bench",
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0454",
+    "name": "ez barbell spider curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "ez barbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1749",
+    "name": "ez bar standing french press",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "ez barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1748",
+    "name": "ez bar lying close grip triceps extension behind head",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "ez barbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0868",
+    "name": "cable curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0201",
+    "name": "cable pushdown",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0241",
+    "name": "cable triceps pushdown (v-bar)",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0207",
+    "name": "cable reverse-grip pushdown",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1722",
+    "name": "cable high pulley overhead tricep extension",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0860",
+    "name": "cable kickback",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0190",
+    "name": "cable one arm curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1642",
+    "name": "cable seated one arm concentration curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0575",
+    "name": "lever bicep curl",
+    "bodyPart": "upper arms",
+    "targetMuscle": "biceps",
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0607",
+    "name": "lever triceps extension",
+    "bodyPart": "upper arms",
+    "targetMuscle": "triceps",
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1428",
+    "name": "wrist circles",
+    "bodyPart": "lower arms",
+    "targetMuscle": "forearms",
+    "secondaryMuscles": [
+      "hands",
+      "wrists"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1421",
+    "name": "modified push up to lower arms",
+    "bodyPart": "lower arms",
+    "targetMuscle": "forearms",
+    "secondaryMuscles": [
+      "triceps",
+      "chest",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0401",
+    "name": "dumbbell seated palms up wrist curl",
+    "bodyPart": "lower arms",
+    "targetMuscle": "forearms",
+    "secondaryMuscles": [
+      "biceps",
+      "shoulders"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0385",
+    "name": "dumbbell reverse wrist curl",
+    "bodyPart": "lower arms",
+    "targetMuscle": "forearms",
+    "secondaryMuscles": [
+      "biceps",
+      "brachialis"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0126",
+    "name": "barbell wrist curl",
+    "bodyPart": "lower arms",
+    "targetMuscle": "forearms",
+    "secondaryMuscles": [
+      "biceps",
+      "brachialis"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0082",
+    "name": "barbell reverse wrist curl",
+    "bodyPart": "lower arms",
+    "targetMuscle": "forearms",
+    "secondaryMuscles": [
+      "biceps",
+      "brachialis"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "pull",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0247",
+    "name": "cable wrist curl",
+    "bodyPart": "lower arms",
+    "targetMuscle": "forearms",
+    "secondaryMuscles": [
+      "biceps",
+      "brachialis"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2288",
+    "name": "lever gripper hands",
+    "bodyPart": "lower arms",
+    "targetMuscle": "forearms",
+    "secondaryMuscles": [
+      "biceps",
+      "triceps"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1685",
+    "name": "squat to overhead reach",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings",
+      "core"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0514",
+    "name": "jump squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1476",
+    "name": "one leg squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1759",
+    "name": "single leg squat (pistol) male",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3769",
+    "name": "curtsey squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "2368",
+    "name": "split squats",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3470",
+    "name": "forward lunge (male)",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1460",
+    "name": "walking lunge",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3582",
+    "name": "lunge with jump",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3013",
+    "name": "low glute bridge on floor",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "core"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3561",
+    "name": "glute bridge march",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "quadriceps"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "hinge",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3645",
+    "name": "single leg bridge with outstretched leg",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "quadriceps"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0459",
+    "name": "flutter kicks",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hip flexors",
+      "lower abs"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0795",
+    "name": "standing single leg curl",
+    "bodyPart": "upper legs",
+    "targetMuscle": "hamstrings",
+    "secondaryMuscles": [
+      "glutes"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0696",
+    "name": "self assisted inverse leg curl (on floor)",
+    "bodyPart": "upper legs",
+    "targetMuscle": "hamstrings",
+    "secondaryMuscles": [
+      "glutes",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "hinge",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3193",
+    "name": "glute-ham raise",
+    "bodyPart": "upper legs",
+    "targetMuscle": "hamstrings",
+    "secondaryMuscles": [
+      "glutes",
+      "lower back"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "hinge",
+    "position": "kneeling",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0710",
+    "name": "side hip abduction",
+    "bodyPart": "upper legs",
+    "targetMuscle": "abductors",
+    "secondaryMuscles": [
+      "glutes",
+      "quadriceps"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3667",
+    "name": "side lying hip adduction (male)",
+    "bodyPart": "upper legs",
+    "targetMuscle": "adductors",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "lunge",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1774",
+    "name": "side bridge hip abduction",
+    "bodyPart": "upper legs",
+    "targetMuscle": "abductors",
+    "secondaryMuscles": [
+      "glutes",
+      "obliques"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1775",
+    "name": "side plank hip adduction",
+    "bodyPart": "upper legs",
+    "targetMuscle": "adductors",
+    "secondaryMuscles": [
+      "obliques",
+      "glutes"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1760",
+    "name": "dumbbell goblet squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2803",
+    "name": "dumbbell supported squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0413",
+    "name": "dumbbell squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0336",
+    "name": "dumbbell lunge",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0381",
+    "name": "dumbbell rear lunge",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1459",
+    "name": "dumbbell romanian deadlift",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "lower back"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0300",
+    "name": "dumbbell deadlift",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "lower back"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0432",
+    "name": "dumbbell stiff leg deadlift",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "lower back"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1757",
+    "name": "dumbbell single leg deadlift",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "lower back"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0410",
+    "name": "dumbbell single leg split squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "2133",
+    "name": "farmers walk",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "forearms",
+      "core"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "carry",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0043",
+    "name": "barbell full squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves",
+      "core"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0042",
+    "name": "barbell front squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves",
+      "core"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0024",
+    "name": "barbell bench front squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "hamstrings",
+      "glutes",
+      "calves"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "bench",
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0068",
+    "name": "barbell one leg squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0069",
+    "name": "barbell overhead squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings",
+      "calves",
+      "core"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0032",
+    "name": "barbell deadlift",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "lower back"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0085",
+    "name": "barbell romanian deadlift",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "lower back"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0117",
+    "name": "barbell sumo deadlift",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "quadriceps",
+      "lower back"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0116",
+    "name": "barbell straight leg deadlift",
+    "bodyPart": "upper legs",
+    "targetMuscle": "hamstrings",
+    "secondaryMuscles": [
+      "glutes",
+      "lower back"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0044",
+    "name": "barbell good morning",
+    "bodyPart": "upper legs",
+    "targetMuscle": "hamstrings",
+    "secondaryMuscles": [
+      "lower back"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0054",
+    "name": "barbell lunge",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1409",
+    "name": "barbell glute bridge",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "lower back"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0585",
+    "name": "lever leg extension",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "squat",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0586",
+    "name": "lever lying leg curl",
+    "bodyPart": "upper legs",
+    "targetMuscle": "hamstrings",
+    "secondaryMuscles": [
+      "calves"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0599",
+    "name": "lever seated leg curl",
+    "bodyPart": "upper legs",
+    "targetMuscle": "hamstrings",
+    "secondaryMuscles": [
+      "calves"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2287",
+    "name": "lever alternate leg press",
+    "bodyPart": "upper legs",
+    "targetMuscle": "quads",
+    "secondaryMuscles": [
+      "hamstrings",
+      "glutes"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "seated",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0597",
+    "name": "lever seated hip abduction",
+    "bodyPart": "upper legs",
+    "targetMuscle": "abductors",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0598",
+    "name": "lever seated hip adduction",
+    "bodyPart": "upper legs",
+    "targetMuscle": "adductors",
+    "secondaryMuscles": [
+      "hamstrings",
+      "glutes"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0770",
+    "name": "smith squat",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0760",
+    "name": "smith leg press",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0752",
+    "name": "smith deadlift",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "quadriceps",
+      "lower back"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0228",
+    "name": "cable standing hip extension",
+    "bodyPart": "upper legs",
+    "targetMuscle": "glutes",
+    "secondaryMuscles": [
+      "hamstrings",
+      "quadriceps"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "hinge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0168",
+    "name": "cable hip adduction",
+    "bodyPart": "upper legs",
+    "targetMuscle": "adductors",
+    "secondaryMuscles": [
+      "glutes",
+      "quadriceps"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1373",
+    "name": "bodyweight standing calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "ankles",
+      "feet"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1387",
+    "name": "one leg floor calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "ankles",
+      "feet"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1386",
+    "name": "one leg donkey calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "hamstrings",
+      "glutes"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0417",
+    "name": "dumbbell standing calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "ankles"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0409",
+    "name": "dumbbell single leg calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "ankles"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "step"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1379",
+    "name": "dumbbell seated calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [
+      "bench",
+      "step"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1372",
+    "name": "barbell standing calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "hamstrings",
+      "glutes"
+    ],
+    "equipment": "barbell",
+    "supportEquipment": [
+      "squat rack"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1375",
+    "name": "cable standing calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "hamstrings",
+      "glutes"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0605",
+    "name": "lever standing calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "soleus",
+      "ankle stabilizers"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0594",
+    "name": "lever seated calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "soleus",
+      "ankle stabilizers"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0773",
+    "name": "smith standing leg calf raise",
+    "bodyPart": "lower legs",
+    "targetMuscle": "calves",
+    "secondaryMuscles": [
+      "hamstrings",
+      "glutes"
+    ],
+    "equipment": "smith machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0274",
+    "name": "crunch floor",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0267",
+    "name": "crunch (hands overhead)",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0262",
+    "name": "cross body crunch",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0635",
+    "name": "oblique crunches floor",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0872",
+    "name": "reverse crunch",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0871",
+    "name": "tuck crunch",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0003",
+    "name": "air bike",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0276",
+    "name": "dead bug",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors",
+      "lower back"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0006",
+    "name": "alternate heel touchers",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0870",
+    "name": "butt-ups",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors",
+      "lower back"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0865",
+    "name": "lying leg-hip raise",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0687",
+    "name": "russian twist",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0507",
+    "name": "jackknife sit-up",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0456",
+    "name": "flexion leg sit up (bent knee)",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3679",
+    "name": "sit-up with arms on chest",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0464",
+    "name": "front plank with twist",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3544",
+    "name": "bodyweight incline side plank",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3699",
+    "name": "shoulder tap",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "shoulders",
+      "triceps"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3663",
+    "name": "reverse plank with leg lift",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings",
+      "shoulders"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "seated",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3419",
+    "name": "l-sit on floor",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3420",
+    "name": "v-sit on floor",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3147",
+    "name": "pelvic tilt",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "lower back"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0472",
+    "name": "hanging leg raise",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0475",
+    "name": "hanging straight leg raise",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "hanging",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1761",
+    "name": "hanging oblique knee raise",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "pull-up bar"
+    ],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "rotation",
+    "position": "hanging",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0277",
+    "name": "decline crunch",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "hip flexors"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [
+      "bench"
+    ],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0407",
+    "name": "dumbbell side bend",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0175",
+    "name": "cable kneeling crunch",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "kneeling",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0226",
+    "name": "cable standing crunch",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "isolation",
+    "movementPattern": "core",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0243",
+    "name": "cable twist",
+    "bodyPart": "waist",
+    "targetMuscle": "abs",
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "equipment": "cable",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "rotation",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1160",
+    "name": "burpee",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves",
+      "shoulders",
+      "chest"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0501",
+    "name": "jack burpee",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves",
+      "shoulders",
+      "triceps",
+      "core"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "0630",
+    "name": "mountain climber",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "core",
+      "shoulders",
+      "triceps"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "lying",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3360",
+    "name": "bear crawl",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "core",
+      "shoulders",
+      "triceps"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "core",
+    "position": "kneeling",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3224",
+    "name": "jack jump (male)",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3223",
+    "name": "star jump (male)",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "squat",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3219",
+    "name": "scissor jumps (male)",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3361",
+    "name": "skater hops",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "glutes",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "3655",
+    "name": "walking high knees lunge",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "glutes",
+      "calves"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "lunge",
+    "position": "standing",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "1201",
+    "name": "dumbbell burpee",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves",
+      "shoulders",
+      "triceps",
+      "core"
+    ],
+    "equipment": "dumbbell",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "both",
+    "mechanic": "compound",
+    "movementPattern": "push",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "2331",
+    "name": "cycle cross trainer",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "glutes"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "3666",
+    "name": "walking on incline treadmill",
+    "bodyPart": "cardio",
+    "targetMuscle": "cardiovascular system",
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "equipment": "leverage machine",
+    "supportEquipment": [],
+    "requiresEquipment": true,
+    "location": "gym",
+    "mechanic": "compound",
+    "movementPattern": "other",
+    "position": "standing",
+    "isUnilateral": false
+  },
+  {
+    "sourceId": "1403",
+    "name": "neck side stretch",
+    "bodyPart": "neck",
+    "targetMuscle": "levator scapulae",
+    "secondaryMuscles": [
+      "trapezius",
+      "sternocleidomastoid"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": true
+  },
+  {
+    "sourceId": "0716",
+    "name": "side push neck stretch",
+    "bodyPart": "neck",
+    "targetMuscle": "levator scapulae",
+    "secondaryMuscles": [
+      "trapezius",
+      "sternocleidomastoid"
+    ],
+    "equipment": "body weight",
+    "supportEquipment": [],
+    "requiresEquipment": false,
+    "location": "home",
+    "mechanic": "isolation",
+    "movementPattern": "other",
+    "position": "seated",
+    "isUnilateral": true
+  }
+]

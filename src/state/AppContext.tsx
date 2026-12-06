@@ -13,7 +13,11 @@ import {
   UserSurveyAssessment,
   WorkoutActivityData,
 } from '../types';
-import { fetchLatestWorkoutActivitiesApi, markWorkoutActivityCompletedApi } from '../services/exerciseMediaService';
+import {
+  fetchLatestWorkoutActivitiesApi,
+  markWorkoutActivityCompletedApi,
+  swapWorkoutExerciseApi,
+} from '../services/exerciseMediaService';
 import { initialUserProfile } from '../mock-data/healthData';
 import { initialCoachMessages } from '../mock-data/coachChat';
 import {
@@ -161,6 +165,7 @@ interface AppContextType {
   fetchActivePlan: () => Promise<void>;
   openActivityDetail: () => void;
   openWorkoutActivity: (workout: WorkoutActivityData, autoLaunch?: boolean) => void;
+  swapWorkoutExercise: (workoutId: string, exerciseIndex: number) => Promise<WorkoutActivityData | null>;
   completeActiveWorkout: (workoutActivityId?: string) => Promise<void>;
 
   // Meal Scanner & Nutrition Diary
@@ -672,6 +677,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         title: ex.name,
         sourceId: ex.sourceId,
         targetMuscle: ex.targetMuscle,
+        secondaryMuscles: ex.secondaryMuscles,
         equipment: ex.equipment,
         sets: ex.sets,
         reps: ex.reps,
@@ -727,6 +733,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await markWorkoutActivityCompletedApi(workoutActivityId);
     }
   }, []);
+
+  const syncChatWorkoutMessages = useCallback((updatedWorkout: WorkoutActivityData) => {
+    setChatMessages((prev) => {
+      let changed = false;
+      const next = prev.map((m) => {
+        if (m.workoutActivity?.id === updatedWorkout.id) {
+          changed = true;
+          return { ...m, workoutActivity: updatedWorkout };
+        }
+        return m;
+      });
+      if (changed) {
+        AppStorage.setChatMessages(next).catch(() => {});
+        return next;
+      }
+      return prev;
+    });
+  }, []);
+
+  const swapWorkoutExercise = useCallback(
+    async (workoutId: string, exerciseIndex: number): Promise<WorkoutActivityData | null> => {
+      try {
+        const updated: WorkoutActivityData | null = await swapWorkoutExerciseApi(workoutId, {
+          exerciseIndex,
+        });
+        if (updated) {
+          openWorkoutActivity(updated, false);
+          syncChatWorkoutMessages(updated);
+          triggerHaptic('selection');
+          return updated;
+        }
+      } catch (err: any) {
+        console.warn('[AppContext] swapWorkoutExercise warning:', err?.message);
+      }
+      return null;
+    },
+    [openWorkoutActivity, syncChatWorkoutMessages, triggerHaptic]
+  );
 
   const fetchActivePlan = useCallback(async () => {
     setActivitiesStatus('loading');
@@ -1184,15 +1228,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         history: historyForRequest,
         userMessageId: userMsg.id,
         coachMessageId: coachMsgId,
-        activityContext: todaySummary
-          ? {
-              todaySteps: todaySummary.steps || todaySummary.todaySteps || 0,
-              stepGoal: todaySummary.stepGoal || 8000,
-              distanceMeters: todaySummary.distanceMeters || 0,
-              caloriesBurned: todaySummary.caloriesBurned || 0,
-              activeMinutes: todaySummary.activeMinutes || 0,
-            }
-          : undefined,
+        activityContext: {
+          todaySteps: todaySummary?.steps || todaySummary?.todaySteps || 0,
+          stepGoal: todaySummary?.stepGoal || 8000,
+          distanceMeters: todaySummary?.distanceMeters || 0,
+          caloriesBurned: todaySummary?.caloriesBurned || 0,
+          activeMinutes: todaySummary?.activeMinutes || 0,
+          mood: userProfile.currentMood || 'balanced',
+        },
         onTextDelta: (delta) => {
           accumulatedCoachText += delta;
           setChatMessages((prev) =>
@@ -1202,6 +1245,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         onComplete: (res) => {
           if (res.workoutActivity) {
             openWorkoutActivity(res.workoutActivity, false);
+            syncChatWorkoutMessages(res.workoutActivity);
           }
           setChatMessages((prev) => {
             const next = prev.map((m) =>
@@ -1245,7 +1289,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             trimmed,
             firstName,
             [],
-            undefined,
+            { mood: userProfile.currentMood || 'balanced' },
             userProfile.id || '',
             historyForRequest,
             undefined,
@@ -1257,6 +1301,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             fallbackWorkout = directRes.workoutActivity;
             if (directRes.workoutActivity) {
               openWorkoutActivity(directRes.workoutActivity, false);
+              syncChatWorkoutMessages(directRes.workoutActivity);
             }
             if (directRes.suggestions?.length) {
               fallbackSuggestions = directRes.suggestions;
@@ -1662,6 +1707,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchActivePlan,
         openActivityDetail: () => setActiveModal('activity_detail'),
         openWorkoutActivity,
+        swapWorkoutExercise,
         completeActiveWorkout,
         todaysNutrition,
         recentMeals,

@@ -101,6 +101,7 @@ export async function askHealthCoachAI(
     distanceMeters?: number;
     caloriesBurned?: number;
     activeMinutes?: number;
+    mood?: string;
   },
   userId: string = '',
   history?: { role: string; content?: string; text?: string }[],

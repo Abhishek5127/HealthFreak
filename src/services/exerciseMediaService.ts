@@ -153,3 +153,20 @@ export async function markWorkoutActivityCompletedApi(workoutId: string) {
     headers,
   }).catch(() => {});
 }
+
+export async function swapWorkoutExerciseApi(
+  workoutId: string,
+  params: { exerciseIndex?: number; exerciseId?: string; swapTargetHint?: string }
+) {
+  const headers = await buildHeaders();
+  const res = await fetch(`${BACKEND_URL}/api/exercises/workouts/${encodeURIComponent(workoutId)}/swap`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to swap exercise (${res.status})`);
+  }
+  const json = await res.json();
+  return json.workout;
+}

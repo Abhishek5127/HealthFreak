@@ -21,7 +21,6 @@ import {
   Calendar,
   Dumbbell,
   Play,
-  ShieldCheck,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
 import { ChatMessage, WorkoutActivityData } from '../../types';
@@ -172,6 +171,8 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
       prev.msg.text === next.msg.text &&
       prev.msg.timestamp === next.msg.timestamp &&
       prev.msg.workoutActivity?.id === next.msg.workoutActivity?.id &&
+      prev.msg.workoutActivity?.exercises?.map((e) => e.sourceId).join(',') ===
+        next.msg.workoutActivity?.exercises?.map((e) => e.sourceId).join(',') &&
       prev.msg.actionLink?.type === next.msg.actionLink?.type &&
       prev.msg.actionLink?.label === next.msg.actionLink?.label
     );
@@ -207,6 +208,15 @@ export const CoachChatScreen: React.FC = () => {
   };
 
   const handleSuggestionPress = (prompt: string) => {
+    if (prompt.toLowerCase() === 'start guided workout') {
+      const latestWithWorkout = [...chatMessages].reverse().find((m) => Boolean(m.workoutActivity?.exercises?.length));
+      if (latestWithWorkout?.workoutActivity) {
+        openWorkoutActivity(latestWithWorkout.workoutActivity, true);
+        return;
+      }
+      setActiveModal('activity_session');
+      return;
+    }
     sendChatMessage(prompt);
   };
 

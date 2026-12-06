@@ -127,17 +127,46 @@ exerciseRouter.post('/recommend', async (req: AuthenticatedRequest, res: Respons
 exerciseRouter.post('/workouts/generate', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.userId!;
-    const { message = '', source = 'manual', exerciseCount = 5 } = req.body || {};
+    const { message = '', source = 'manual', exerciseCount, history, mood } = req.body || {};
     const workout = await WorkoutPlanService.generateAndSaveWorkoutActivity({
       userId,
       userMessage: String(message),
+      conversationHistory: Array.isArray(history) ? history : [],
+      mood: typeof mood === 'string' ? mood : undefined,
       source,
-      exerciseCount: typeof exerciseCount === 'number' ? exerciseCount : 5,
+      exerciseCount: typeof exerciseCount === 'number' ? exerciseCount : undefined,
     });
     return res.json({ success: true, workout });
   } catch (err: any) {
     console.error('[exerciseRoutes] POST /workouts/generate error:', err.message);
     return res.status(500).json({ success: false, error: 'Failed to generate workout activity' });
+  }
+});
+
+/**
+ * POST /api/exercises/workouts/:id/swap
+ * Replaces one exercise in the same slot without loosening safety/equipment filters.
+ */
+exerciseRouter.post('/workouts/:id/swap', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const rawId = req.params.id;
+    const workoutId = Array.isArray(rawId) ? rawId[0] : rawId;
+    const { exerciseIndex, exerciseId, swapTargetHint } = req.body || {};
+    const updated = await WorkoutPlanService.swapExerciseInWorkout({
+      userId,
+      workoutId,
+      exerciseIndex: typeof exerciseIndex === 'number' ? exerciseIndex : undefined,
+      exerciseId: typeof exerciseId === 'string' ? exerciseId : undefined,
+      swapTargetHint: typeof swapTargetHint === 'string' ? swapTargetHint : undefined,
+    });
+    if (!updated) {
+      return res.status(404).json({ success: false, error: 'Workout activity not found' });
+    }
+    return res.json({ success: true, workout: updated });
+  } catch (err: any) {
+    console.error('[exerciseRoutes] POST /workouts/:id/swap error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to swap exercise' });
   }
 });
 

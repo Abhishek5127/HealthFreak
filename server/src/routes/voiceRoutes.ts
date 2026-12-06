@@ -604,10 +604,39 @@ voiceRouter.post('/chat/message', authenticateSupabaseToken as any, async (req: 
   }
 });
 
+// Helper shared by /chat/stream and /chat so workout card state & directives stay uniform
+function buildWorkoutPromptMeta(generatedWorkout: GeneratedWorkoutActivity | null): {
+  workoutForCard: GeneratedWorkoutActivity | undefined;
+  workoutDirective: string;
+  customStyleRule: string | null;
+} {
+  if (!generatedWorkout) {
+    return { workoutForCard: undefined, workoutDirective: '', customStyleRule: null };
+  }
+
+  if (generatedWorkout.safetyFlags?.noSafeExercises || generatedWorkout.exercises.length === 0) {
+    return {
+      workoutForCard: undefined,
+      workoutDirective: `\n[NO SAFE EXERCISES AVAILABLE]: ${generatedWorkout.safetySummary}`,
+      customStyleRule: `2. Length & style: Based on the verified exercise safety filters, zero safe exercises remain for this request (${generatedWorkout.safetySummary}). Do NOT invent, guess, or suggest ANY exercises. In 2-3 compassionate sentences explain why we are holding off and advise resting that area and consulting a physiotherapist or healthcare professional.`,
+    };
+  }
+
+  const exSummary = generatedWorkout.exercises
+    .map((e) => `${e.name} (${e.sets}x${e.reps ?? `${e.durationSeconds}s`}, rest ${e.restSeconds}s)`)
+    .join('; ');
+
+  return {
+    workoutForCard: generatedWorkout,
+    workoutDirective: `\n[WORKOUT ACTIVITY CREATED & SAVED TO USER PLAN]: "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises, ${generatedWorkout.totalDurationMin} min, ${generatedWorkout.location}, mood: ${generatedWorkout.mood || 'Balanced'}). Safety & personalization: ${generatedWorkout.safetySummary}. Validated DB exercises ONLY: ${exSummary}. Never invent extra exercises beyond this list.`,
+    customStyleRule: `2. Length & style: You ALREADY created and saved the interactive workout activity "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises) attached to this reply. Do NOT write a text bullet list of exercises, do NOT invent any exercises outside the validated list above, and do NOT say "aage bataun?". In 2 short motivating sentences explain the safety/goal adaptations applied and invite the user to tap "Open & Start Step-by-Step" (or ask to "swap" / try "something different") on the workout card below.`,
+  };
+}
+
 // 13. Health Coach Streaming Turn (SSE: Sarvam AI 105B + Bulbul Neural Voice)
 voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   const startTime = Date.now();
-  const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, callId, history, userMessageId, coachMessageId } = req.body;
+  const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, callId, history, userMessageId, coachMessageId, mood } = req.body;
 
   if (!message || typeof message !== 'string') {
     res.status(400).json({ error: 'message is required' });
@@ -830,6 +859,15 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   // 3. Asynchronously ingest symptoms without blocking the response path
   HealthMemoryEngine.scheduleSymptomIngestion(effectiveUserId, message);
 
+  const cleanHistory = history && Array.isArray(history) && history.length > 0
+    ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
+      .map((h: any) => ({
+        role: h.role === 'coach' ? 'assistant' : h.role,
+        content: (h.content || h.text || '').trim(),
+      }))
+      .filter((h: any) => h.content.length > 0)
+    : [];
+
   // 3b. If user asked Coach to recommend exercises / create a workout plan, build a real Workout Activity
   let generatedWorkout: GeneratedWorkoutActivity | null = null;
   if (effectiveUserId && isWorkoutCreationRequest(message)) {
@@ -837,6 +875,8 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
       generatedWorkout = await WorkoutPlanService.generateAndSaveWorkoutActivity({
         userId: effectiveUserId,
         userMessage: message,
+        conversationHistory: cleanHistory,
+        mood: typeof mood === 'string' ? mood : activityContext?.mood,
         source: 'ai_coach',
       });
     } catch (wErr: any) {
@@ -854,12 +894,10 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
     : '';
 
-  const workoutDirective = generatedWorkout
-    ? `\n[WORKOUT ACTIVITY CREATED & SAVED TO USER PLAN]: "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises, ${generatedWorkout.totalDurationMin} min, ${generatedWorkout.location}). Safety: ${generatedWorkout.safetySummary}. Selected: ${generatedWorkout.exercises.map((e) => e.name).join(', ')}. Do NOT write a long text exercise list or step-by-step instructions in chat; in 2-3 encouraging sentences explain what adaptations you applied for them and tell them to tap the workout card below to view each exercise and start step by step.`
-    : '';
+  const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout);
 
-  const styleRule = generatedWorkout
-    ? `2. Length & style: You ALREADY created and saved the interactive workout activity "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises) attached to this reply. Do NOT write a text list of exercises and do NOT say "aage bataun?". In 2 short motivating sentences, explain the personal adaptations applied and invite the user to tap "Open & Start Step-by-Step" on the workout card below.`
+  const styleRule = customStyleRule
+    ? customStyleRule
     : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
 
   // 4. Construct System Prompt with contextual memory snippet
@@ -874,15 +912,6 @@ ${styleRule}
 5. Show continuity naturally: If user mentions pain, reference their earlier reports without reciting bullet lists.
 6. Language: Mirror the user. Hindi or mixed speech gets warm, natural Hinglish. English gets friendly English.
 7. Do NOT use emojis, asterisks, hashtags, or markdown. Output plain spoken conversational text only.`;
-
-  const cleanHistory = history && Array.isArray(history) && history.length > 0
-    ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
-      .map((h: any) => ({
-        role: h.role === 'coach' ? 'assistant' : h.role,
-        content: (h.content || h.text || '').trim(),
-      }))
-      .filter((h: any) => h.content.length > 0)
-    : [];
 
   let totalAudioChunks = 0;
   const ttsBuffer = new SentenceTTSBuffer((chunk) => {
@@ -1002,13 +1031,13 @@ ${styleRule}
     });
   }
 
-  const suggestions = generatedWorkout
-    ? ['Start Guided Workout', 'Modify exercise difficulty', 'Train a different muscle']
+  const suggestions = workoutForCard
+    ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
     : SarvamService.generateSuggestions(message);
   sendEvent('text_complete', {
     fullText: finalCoachText,
     suggestions,
-    workoutActivity: generatedWorkout || undefined,
+    workoutActivity: workoutForCard,
   });
 
   await ttsBuffer.flush();
@@ -1022,7 +1051,7 @@ ${styleRule}
 voiceRouter.post('/chat', async (req: Request, res: Response) => {
   try {
     res.setHeader('X-Prompt-Version', PROMPT_VERSION);
-    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state, userMessageId, coachMessageId } = req.body;
+    const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state, userMessageId, coachMessageId, mood } = req.body;
     if (!message || typeof message !== 'string') {
       res.status(400).json({ error: 'message is required' });
       return;
@@ -1183,6 +1212,15 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
       }
     }
 
+    const cleanHistory = history && Array.isArray(history) && history.length > 0
+      ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
+        .map((h: any) => ({
+          role: h.role === 'coach' ? 'assistant' : h.role,
+          content: (h.content || h.text || '').trim(),
+        }))
+        .filter((h: any) => h.content.length > 0)
+      : [];
+
     // Check if user requested a workout plan / exercise recommendation
     let generatedWorkout: GeneratedWorkoutActivity | null = null;
     if (canonicalUserId && isWorkoutCreationRequest(message)) {
@@ -1190,6 +1228,8 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
         generatedWorkout = await WorkoutPlanService.generateAndSaveWorkoutActivity({
           userId: canonicalUserId,
           userMessage: message,
+          conversationHistory: cleanHistory,
+          mood: typeof mood === 'string' ? mood : activityContext?.mood,
           source: 'ai_coach',
         });
       } catch (wErr: any) {
@@ -1197,9 +1237,7 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
       }
     }
 
-    const workoutDirective = generatedWorkout
-      ? `\n[WORKOUT ACTIVITY CREATED]: "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises, ${generatedWorkout.totalDurationMin} min, ${generatedWorkout.location}). Safety: ${generatedWorkout.safetySummary}. Selected: ${generatedWorkout.exercises.map((e) => e.name).join(', ')}. Introduce this workout briefly in 2-3 sentences and invite the user to tap the workout card to start step by step.`
-      : '';
+    const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout);
 
     const activeFacts = user ? healthMemoryStore.getActiveProfileFacts(user.id) : [];
     const memorySnippet = (healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')) + memoryDirective + workoutDirective;
@@ -1214,15 +1252,6 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
     const nameHint = openerAllowed && userName
       ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
       : '';
-
-    const cleanHistory = history && Array.isArray(history) && history.length > 0
-      ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
-        .map((h: any) => ({
-          role: h.role === 'coach' ? 'assistant' : h.role,
-          content: (h.content || h.text || '').trim(),
-        }))
-        .filter((h: any) => h.content.length > 0)
-      : [];
 
     // PRIMARY: Generate conversational reply and neural voice directly via Sarvam AI
     if (SarvamService.isConfigured()) {
@@ -1250,13 +1279,13 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
         }
         res.json({
           text: sarvamResult.text,
-          suggestions: generatedWorkout
-            ? ['Start Guided Workout', 'Modify exercise difficulty', 'Train a different muscle']
+          suggestions: workoutForCard
+            ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
             : sarvamResult.suggestions,
           audioBase64: sarvamResult.audioBase64,
           audioMime: 'audio/wav',
           provider: 'sarvam',
-          workoutActivity: generatedWorkout || undefined,
+          workoutActivity: workoutForCard,
         });
         return;
       }
@@ -1267,8 +1296,8 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
     let suggestions: string[] = [];
 
     if (config.gemini.apiKey) {
-      const chatStyleRule = generatedWorkout
-        ? `2. Length & style: You ALREADY created and saved the interactive workout activity "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises) attached to this reply. Do NOT write a text list of exercises and do NOT say "aage bataun?". In 2 short motivating sentences explain any personal adaptations applied and invite the user to tap the workout card below to start step by step.`
+      const chatStyleRule = customStyleRule
+        ? customStyleRule
         : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
       const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}${workoutDirective}
@@ -1369,7 +1398,7 @@ ${chatStyleRule}
       suggestions,
       audioBase64,
       audioMime: 'audio/wav',
-      workoutActivity: generatedWorkout || undefined,
+      workoutActivity: workoutForCard,
     });
   } catch (err: any) {
     console.error('❌  [CHAT PROCESSING ERROR]:', err.message);

@@ -475,9 +475,10 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
       try {
         workoutActivity = await WorkoutPlanService.generateAndSaveWorkoutActivity({
           userId,
-          userMessage: String(body_part),
+          userMessage: String(body_part || ''),
+          mood: typeof req.body.mood === 'string' ? req.body.mood : undefined,
           source: 'voice_coach',
-          exerciseCount: 4,
+          exerciseCount: typeof req.body.exerciseCount === 'number' ? req.body.exerciseCount : undefined,
         });
         exercises = workoutActivity.exercises.map((ex: any) => ({
           id: ex.sourceId,
@@ -490,11 +491,11 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
           avoid_if: ex.cautionAreas || [],
         }));
       } catch (err: any) {
-        console.warn('[CoachRoutes/suggest-workout] Library plan fallback:', err?.message);
+        console.warn('[CoachRoutes/suggest-workout] Library plan error:', err?.message);
       }
     }
 
-    if (exercises.length === 0) {
+    if (exercises.length === 0 && !workoutActivity?.safetyFlags?.noSafeExercises && !pool) {
       exercises = getSuggestedExercises({
         body_part: String(body_part),
         userIssues: openIssues,

@@ -113,7 +113,7 @@ class ExerciseLibraryService {
         const level = params.level || 'beginner';
         const painAreas = params.painAreas || [];
         const recentlyDoneIds = params.recentlyDoneIds || [];
-        const limit = Math.max(1, Math.min(params.limit ?? 15, 200));
+        const limit = Math.max(1, Math.min(params.limit ?? 15, 1500));
         const offset = Math.max(0, params.offset ?? 0);
         const res = await pool.query(`SELECT * FROM public.recommend_exercises($1, $2::text[], $3, $4, $5, $6::text[], $7::text[], $8, $9)`, [
             location,
@@ -126,7 +126,9 @@ class ExerciseLibraryService {
             limit,
             offset,
         ]);
-        const thumbUrls = await signPathsBatch(res.rows.map((r) => r.thumb_path));
+        const thumbUrls = params.skipMediaSigning
+            ? new Map()
+            : await signPathsBatch(res.rows.map((r) => r.thumb_path));
         const first = res.rows[0];
         const totalCount = first ? Number(first.total_count || 0) : 0;
         // Even when 0 rows match, expose accurate safety/fallback flags

@@ -62,6 +62,7 @@ export interface WorkoutActivityExercise {
   name: string;
   bodyPart: string;
   targetMuscle: string;
+  secondaryMuscles?: string[];
   equipment: string;
   location: 'home' | 'gym' | 'both';
   position: string;
@@ -169,6 +170,7 @@ export interface ActivitySessionStep {
   postureTip?: string;
   sourceId?: string;
   targetMuscle?: string;
+  secondaryMuscles?: string[];
   equipment?: string;
   sets?: number;
   reps?: number | null;
