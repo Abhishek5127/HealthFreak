@@ -176,9 +176,22 @@ async function signPathsBatch(paths: string[], expiresSec = DEFAULT_SIGNED_URL_T
   if (unique.length === 0) return map;
 
   const sb = SupabaseDb.getClient();
+  const toSign: string[] = [];
+  for (const p of unique) {
+    if (p.startsWith('previews/')) {
+      const publicUrl = sb.storage.from('app-assets').getPublicUrl(`exercise-previews/${p.slice('previews/'.length)}`).data.publicUrl;
+      if (publicUrl) {
+        map.set(p, publicUrl);
+        continue;
+      }
+    }
+    toSign.push(p);
+  }
+  if (toSign.length === 0) return map;
+
   const { data, error } = await sb.storage
     .from(MEDIA_BUCKET)
-    .createSignedUrls(unique, expiresSec);
+    .createSignedUrls(toSign, expiresSec);
 
   if (error || !data) {
     console.warn('[ExerciseLibrary] Failed batch signing thumbnails:', error?.message);

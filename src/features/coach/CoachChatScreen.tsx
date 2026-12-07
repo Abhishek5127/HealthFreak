@@ -116,7 +116,12 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
                 {msg.workoutActivity.exercises.slice(0, 3).map((ex, exIdx) => (
                   <View key={`${ex.sourceId}_${exIdx}`} style={styles.workoutExerciseRow}>
                     <ExpoImage
-                      source={getCachedExerciseImageSource(ex.thumbUrl, ex.thumbPath)}
+                      source={getCachedExerciseImageSource(
+                        ex.thumbUrl,
+                        ex.thumbPath,
+                        ex.sourceId,
+                        ex.name
+                      )}
                       style={styles.workoutThumb}
                       contentFit="cover"
                       cachePolicy="memory-disk"
@@ -188,8 +193,8 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
       prev.msg.text === next.msg.text &&
       prev.msg.timestamp === next.msg.timestamp &&
       prev.msg.workoutActivity?.id === next.msg.workoutActivity?.id &&
-      prev.msg.workoutActivity?.exercises?.map((e) => e.sourceId).join(',') ===
-        next.msg.workoutActivity?.exercises?.map((e) => e.sourceId).join(',') &&
+      prev.msg.workoutActivity?.exercises?.map((e) => `${e.sourceId}:${e.thumbUrl || ''}`).join(',') ===
+        next.msg.workoutActivity?.exercises?.map((e) => `${e.sourceId}:${e.thumbUrl || ''}`).join(',') &&
       prev.msg.actionLink?.type === next.msg.actionLink?.type &&
       prev.msg.actionLink?.label === next.msg.actionLink?.label
     );

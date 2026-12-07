@@ -1,8 +1,28 @@
 import { Image as ExpoImage } from 'expo-image';
 import { getAuthHeaders } from './apiClient';
 import { getBackendBaseUrl } from './aiChatService';
+import {
+  getAllCuratedMotionSpecs,
+  resolveExerciseMotionSpec,
+} from '../features/activity/components/anatomy3d/exerciseMotionCatalog';
 
 const BACKEND_URL = getBackendBaseUrl();
+const SUPABASE_URL = (
+  process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://tzeojqnsumumdazvwveo.supabase.co'
+).replace(/\/+$/, '');
+
+const CURATED_SPECS = getAllCuratedMotionSpecs();
+const CURATED_PREVIEW_IDS = new Set(CURATED_SPECS.map((s) => s.sourceId));
+const PREVIEW_ID_BY_ARCHETYPE = new Map<string, string>();
+for (const spec of CURATED_SPECS) {
+  if (!PREVIEW_ID_BY_ARCHETYPE.has(spec.archetype)) {
+    PREVIEW_ID_BY_ARCHETYPE.set(spec.archetype, spec.sourceId);
+  }
+}
+
+function buildPublicExercisePreviewUrl(sourceId: string): string {
+  return `${SUPABASE_URL}/storage/v1/object/public/app-assets/exercise-previews/${sourceId}.jpg`;
+}
 
 export interface ExerciseListMediaItem {
   id: string;
@@ -34,14 +54,57 @@ async function buildHeaders(): Promise<Record<string, string>> {
 }
 
 /**
- * Returns an expo-image source object with a stable cacheKey tied to the storage path
- * so signed URL query token rotation does not invalidate device disk cache.
+ * Returns an expo-image source object with a stable cacheKey.
+ * Prefers non-expiring 3D key-moment previews hosted in Supabase `app-assets/exercise-previews/`,
+ * falling back cleanly to signed URLs or archetype matches for legacy cached chat cards.
  */
-export function getCachedExerciseImageSource(signedUrl: string | null, storagePath: string) {
+export function getCachedExerciseImageSource(
+  signedUrl: string | null | undefined,
+  storagePath?: string | null,
+  sourceId?: string | null,
+  exerciseName?: string | null
+) {
+  const cleanPath = String(storagePath || '').replace(/^\/+/, '');
+  if (signedUrl && signedUrl.includes('/exercise-previews/')) {
+    return {
+      uri: signedUrl,
+      cacheKey: `exercise-preview:${cleanPath || sourceId || signedUrl}`,
+    };
+  }
+
+  if (cleanPath.startsWith('previews/')) {
+    const file = cleanPath.slice('previews/'.length);
+    return {
+      uri: `${SUPABASE_URL}/storage/v1/object/public/app-assets/exercise-previews/${file}`,
+      cacheKey: `exercise-preview:${cleanPath}`,
+    };
+  }
+
+  const rawId = String(sourceId || '').trim();
+  if (rawId && CURATED_PREVIEW_IDS.has(rawId)) {
+    return {
+      uri: buildPublicExercisePreviewUrl(rawId),
+      cacheKey: `exercise-preview:${rawId}`,
+    };
+  }
+
+  if (exerciseName || rawId) {
+    const resolved = resolveExerciseMotionSpec(exerciseName || undefined, rawId || undefined);
+    const matchedId = CURATED_PREVIEW_IDS.has(resolved.sourceId)
+      ? resolved.sourceId
+      : PREVIEW_ID_BY_ARCHETYPE.get(resolved.archetype);
+    if (matchedId) {
+      return {
+        uri: buildPublicExercisePreviewUrl(matchedId),
+        cacheKey: `exercise-preview:${matchedId}`,
+      };
+    }
+  }
+
   if (!signedUrl) return undefined;
   return {
     uri: signedUrl,
-    cacheKey: `exercise-media:${storagePath}`,
+    cacheKey: `exercise-media:${cleanPath || signedUrl}`,
   };
 }
 

@@ -259,6 +259,10 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
 
       const startMs = Date.now();
 
+      const aspect = width / height;
+      const portraitZoomOut =
+        aspect < 1 ? Math.min(1.22, Math.max(1.0, 0.94 + (1 - aspect) * 0.45)) : 1.0;
+
       const animate = () => {
         if (unmountedRef.current) return;
         rafRef.current = requestAnimationFrame(animate);
@@ -269,16 +273,17 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
         currentDistanceRef.current += (targetDistanceRef.current - currentDistanceRef.current) * 0.12;
         currentFocusRef.current.lerp(targetFocusRef.current, 0.12);
 
+        const effectiveDist = currentDistanceRef.current * portraitZoomOut;
         const sinP = Math.sin(currentPolarRef.current);
         const camX =
           currentFocusRef.current.x +
-          currentDistanceRef.current * sinP * Math.sin(currentAzimuthRef.current);
+          effectiveDist * sinP * Math.sin(currentAzimuthRef.current);
         const camY =
           currentFocusRef.current.y +
-          currentDistanceRef.current * Math.cos(currentPolarRef.current);
+          effectiveDist * Math.cos(currentPolarRef.current);
         const camZ =
           currentFocusRef.current.z +
-          currentDistanceRef.current * sinP * Math.cos(currentAzimuthRef.current);
+          effectiveDist * sinP * Math.cos(currentAzimuthRef.current);
 
         camera.position.set(camX, camY, camZ);
         camera.lookAt(currentFocusRef.current);

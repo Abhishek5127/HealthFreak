@@ -82,9 +82,18 @@ async function signThumbnailsBatch(paths) {
     const unique = [...new Set(paths.map((p) => String(p || '').replace(/^\/+/, '')).filter(Boolean))];
     if (unique.length === 0)
         return map;
+    const sb = supabaseClient_js_1.SupabaseDb.getClient();
     const now = Date.now();
     const missing = [];
     for (const p of unique) {
+        // 3D rendered previews live in public `app-assets/exercise-previews/*` for non-expiring chat/list loading
+        if (p.startsWith('previews/')) {
+            const publicUrl = sb.storage.from('app-assets').getPublicUrl(`exercise-previews/${p.slice('previews/'.length)}`).data.publicUrl;
+            if (publicUrl) {
+                map.set(p, publicUrl);
+                continue;
+            }
+        }
         const cached = THUMB_URL_CACHE.get(p);
         if (cached && cached.expiresAt > now) {
             map.set(p, cached.url);
@@ -96,7 +105,6 @@ async function signThumbnailsBatch(paths) {
     if (missing.length === 0)
         return map;
     try {
-        const sb = supabaseClient_js_1.SupabaseDb.getClient();
         const { data, error } = await sb.storage.from(MEDIA_BUCKET).createSignedUrls(missing, SIGNED_THUMB_TTL);
         if (!error && data) {
             const expiresAt = now + 45 * 60 * 1000;
@@ -1483,12 +1491,20 @@ class WorkoutPlanService {
        WHERE user_id = $1 AND status <> 'archived'
        ORDER BY created_at DESC
        LIMIT $2`, [userId, limit]);
+        const resolveStepThumbPath = (ex) => {
+            const sid = String(ex?.sourceId || '').trim();
+            if (sid && curated3dIds_js_1.ALLOWED_3D_SOURCE_IDS.has(sid)) {
+                return `previews/${sid}.jpg`;
+            }
+            return String(ex?.thumbPath || '').replace(/^\/+/, '');
+        };
         const allThumbPaths = [];
         for (const r of res.rows) {
             if (Array.isArray(r.exercises)) {
                 for (const ex of r.exercises) {
-                    if (ex?.thumbPath)
-                        allThumbPaths.push(ex.thumbPath);
+                    const tp = resolveStepThumbPath(ex);
+                    if (tp)
+                        allThumbPaths.push(tp);
                 }
             }
         }
@@ -1505,10 +1521,14 @@ class WorkoutPlanService {
             safetySummary: r.safety_summary,
             safetyFlags: r.safety_flags || {},
             excludedConditions: r.excluded_conditions || [],
-            exercises: (Array.isArray(r.exercises) ? r.exercises : []).map((ex) => ({
-                ...ex,
-                thumbUrl: thumbMap.get(String(ex.thumbPath || '').replace(/^\/+/, '')) || ex.thumbUrl || null,
-            })),
+            exercises: (Array.isArray(r.exercises) ? r.exercises : []).map((ex) => {
+                const tp = resolveStepThumbPath(ex);
+                return {
+                    ...ex,
+                    thumbPath: tp || ex.thumbPath,
+                    thumbUrl: thumbMap.get(tp) || ex.thumbUrl || null,
+                };
+            }),
             source: r.source,
             status: r.status,
             createdAt: r.created_at,
@@ -1522,8 +1542,15 @@ class WorkoutPlanService {
         const r = res.rows[0];
         if (!r)
             return null;
+        const resolveStepThumbPath = (ex) => {
+            const sid = String(ex?.sourceId || '').trim();
+            if (sid && curated3dIds_js_1.ALLOWED_3D_SOURCE_IDS.has(sid)) {
+                return `previews/${sid}.jpg`;
+            }
+            return String(ex?.thumbPath || '').replace(/^\/+/, '');
+        };
         const thumbPaths = (Array.isArray(r.exercises) ? r.exercises : [])
-            .map((e) => e.thumbPath)
+            .map(resolveStepThumbPath)
             .filter(Boolean);
         const thumbMap = await signThumbnailsBatch(thumbPaths);
         return {
@@ -1538,10 +1565,14 @@ class WorkoutPlanService {
             safetySummary: r.safety_summary,
             safetyFlags: r.safety_flags || {},
             excludedConditions: r.excluded_conditions || [],
-            exercises: (Array.isArray(r.exercises) ? r.exercises : []).map((ex) => ({
-                ...ex,
-                thumbUrl: thumbMap.get(String(ex.thumbPath || '').replace(/^\/+/, '')) || null,
-            })),
+            exercises: (Array.isArray(r.exercises) ? r.exercises : []).map((ex) => {
+                const tp = resolveStepThumbPath(ex);
+                return {
+                    ...ex,
+                    thumbPath: tp || ex.thumbPath,
+                    thumbUrl: thumbMap.get(tp) || null,
+                };
+            }),
             source: r.source,
             status: r.status,
             createdAt: r.created_at,
