@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ExerciseLibraryService = void 0;
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
+const curated3dIds_js_1 = require("./curated3dIds.js");
 const MEDIA_BUCKET = 'exercise-media';
 const DEFAULT_SIGNED_URL_TTL_SEC = 3600; // 1 hour
 /**
@@ -56,9 +57,10 @@ class ExerciseLibraryService {
         const limit = Math.max(1, Math.min(params.limit ?? 25, 200));
         const offset = Math.max(0, params.offset ?? 0);
         const res = await pool.query(`SELECT * FROM public.search_exercises($1, $2::jsonb, $3, $4)`, [queryText, JSON.stringify(filters), limit, offset]);
-        const thumbUrls = await signPathsBatch(res.rows.map((r) => r.thumb_path));
-        const totalCount = res.rows.length > 0 ? Number(res.rows[0].total_count || 0) : 0;
-        const items = res.rows.map((r) => ({
+        const allowedRows = res.rows.filter((r) => curated3dIds_js_1.ALLOWED_3D_SOURCE_IDS.has(String(r.source_id)));
+        const thumbUrls = await signPathsBatch(allowedRows.map((r) => r.thumb_path));
+        const totalCount = allowedRows.length;
+        const items = allowedRows.map((r) => ({
             id: r.id,
             source_id: r.source_id,
             name: r.name,
@@ -227,7 +229,7 @@ class ExerciseLibraryService {
             ? `SELECT * FROM public.exercises WHERE id = $1::uuid AND is_active = TRUE LIMIT 1`
             : `SELECT * FROM public.exercises WHERE source_id = $1 AND is_active = TRUE LIMIT 1`, [idOrSourceId]);
         const row = res.rows[0];
-        if (!row)
+        if (!row || !curated3dIds_js_1.ALLOWED_3D_SOURCE_IDS.has(String(row.source_id)))
             return null;
         const signed = await signPathsBatch([row.thumb_path, row.gif_path], DEFAULT_SIGNED_URL_TTL_SEC);
         return {

@@ -4,6 +4,7 @@ exports.buildCoachSystemPrompt = buildCoachSystemPrompt;
 const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
 const thirtyDayAnalysisService_js_1 = require("../nutrition/thirtyDayAnalysisService.js");
 const promptFragments_js_1 = require("../coach/promptFragments.js");
+const curated3dIds_js_1 = require("../exercises/curated3dIds.js");
 function buildCoachSystemPrompt(user, memoryFacts) {
     const profile = healthMemoryStore_js_1.healthMemoryStore.profiles.get(user.id);
     const activeFacts = healthMemoryStore_js_1.healthMemoryStore.getActiveProfileFacts(user.id);
@@ -66,7 +67,8 @@ function buildCoachSystemPrompt(user, memoryFacts) {
         lang: lang,
         openerAllowed: true,
     });
+    const strict3dRule = `\n\n### STRICT 3D EXERCISE WHITELIST (NEVER RECOMMEND OUTSIDE THIS LIST)\nOnly recommend or suggest exercises that exist in this verified 3D catalog: ${(0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)()}`;
     return factsList
-        ? `${shared}\n\n### PERSISTENT USER MEMORY (FROM PREVIOUS SESSIONS)\n${factsList}`
-        : shared;
+        ? `${shared}${strict3dRule}\n\n### PERSISTENT USER MEMORY (FROM PREVIOUS SESSIONS)\n${factsList}`
+        : `${shared}${strict3dRule}`;
 }

@@ -25,6 +25,8 @@ import {
   Hourglass,
   Check,
 } from 'lucide-react-native';
+import { Image as ExpoImage } from 'expo-image';
+import { getCachedExerciseImageSource } from '../../services/exerciseMediaService';
 import { useApp } from '../../state/AppContext';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
@@ -802,11 +804,6 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
           <Text style={styles.sectionLabel}>ROUTINE ({steps.length})</Text>
           <View style={styles.overviewList}>
             {steps.map((step, idx) => {
-              const rowPrimary = step.targetMuscle ? [step.targetMuscle] : [];
-              const rowSecondary = step.secondaryMuscles || [];
-              const isBackFocus = /\b(lat|lats|back|trap|traps|glute|glutes|hamstring|hamstrings|tricep|triceps|calf|calves|spine)\b/i.test(
-                step.targetMuscle || ''
-              );
               const canSwapRow = Boolean(
                 activeWorkout.workoutActivityId &&
                   idx >= showcaseOffset &&
@@ -821,11 +818,16 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                   contentStyle={styles.overviewExerciseCardContent}
                 >
                   <View style={styles.overviewThumbGlass}>
-                    <MuscleAnatomy3D
-                      primaryMuscles={rowPrimary}
-                      secondaryMuscles={rowSecondary}
-                      height={48}
-                      mode={isBackFocus ? 'back' : 'front'}
+                    <ExpoImage
+                      source={getCachedExerciseImageSource(
+                        step.thumbUrl,
+                        step.thumbPath,
+                        step.sourceId,
+                        step.title
+                      )}
+                      style={styles.overviewThumbImage}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
                     />
                   </View>
 
@@ -1116,14 +1118,18 @@ const styles = StyleSheet.create({
   },
   overviewThumbGlass: {
     width: 54,
-    height: 58,
+    height: 54,
     borderRadius: 13,
-    backgroundColor: 'rgba(17, 22, 19, 0.72)',
+    backgroundColor: '#111714',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+  },
+  overviewThumbImage: {
+    width: '100%',
+    height: '100%',
   },
   overviewExTitle: {
     color: Colors.textPrimary,

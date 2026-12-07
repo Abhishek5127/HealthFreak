@@ -28,6 +28,7 @@ const chatPersistenceService_js_1 = require("../services/chatPersistenceService.
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
 const workoutPlanService_js_1 = require("../exercises/workoutPlanService.js");
+const curated3dIds_js_1 = require("../exercises/curated3dIds.js");
 let geminiClient = null;
 function getGeminiClient() {
     if (!geminiClient) {
@@ -566,9 +567,16 @@ exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupaba
     }
 });
 // Helper shared by /chat/stream and /chat so workout card state & directives stay uniform
-function buildWorkoutPromptMeta(generatedWorkout) {
+function buildWorkoutPromptMeta(generatedWorkout, userMessage = '') {
     if (!generatedWorkout) {
-        return { workoutForCard: undefined, workoutDirective: '', customStyleRule: null };
+        const topics = promptFragments_js_1.TopicRouter.routeTopics(userMessage);
+        const mentionsFitness = topics.includes('exercise') ||
+            topics.includes('pain') ||
+            /\b(bench|dumbbell|barbell|machine|cardio|stretch|mobility|yoga|workout|exercise|exercises|routine|abs|chest|back|shoulder|bicep|tricep|leg|squat|pushup|plank|dip|pullup)\b/i.test(userMessage);
+        const catalogConstraint = mentionsFitness
+            ? `\n[STRICT 3D EXERCISE WHITELIST]: You may ONLY recommend or name exercises from HealthFreak's verified 3D animated catalog below (NEVER invent, guess, or suggest any exercise or equipment move outside this list; if asked about something outside it like abdominal bench, balance board, or wall angels, state cleanly it is not in the guided 3D library and offer safe alternatives ONLY from this list): ${(0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(userMessage)}`
+            : '';
+        return { workoutForCard: undefined, workoutDirective: catalogConstraint, customStyleRule: null };
     }
     if (generatedWorkout.safetyFlags?.noSafeExercises || generatedWorkout.exercises.length === 0) {
         return {
@@ -582,8 +590,8 @@ function buildWorkoutPromptMeta(generatedWorkout) {
         .join('; ');
     return {
         workoutForCard: generatedWorkout,
-        workoutDirective: `\n[WORKOUT ACTIVITY CREATED & SAVED TO USER PLAN]: "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises, ${generatedWorkout.totalDurationMin} min, ${generatedWorkout.location}, mood: ${generatedWorkout.mood || 'Balanced'}). Safety & personalization: ${generatedWorkout.safetySummary}. Validated DB exercises ONLY: ${exSummary}. Never invent extra exercises beyond this list.`,
-        customStyleRule: `2. Length & style: You ALREADY created and saved the interactive workout activity "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises) attached to this reply. Do NOT write a text bullet list of exercises, do NOT invent any exercises outside the validated list above, and do NOT say "aage bataun?". In 2 short motivating sentences explain the safety/goal adaptations applied and invite the user to tap "Open & Start Step-by-Step" (or ask to "swap" / try "something different") on the workout card below.`,
+        workoutDirective: `\n[WORKOUT ACTIVITY CREATED & SAVED TO USER PLAN]: "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises, ${generatedWorkout.totalDurationMin} min, ${generatedWorkout.location}, mood: ${generatedWorkout.mood || 'Balanced'}). Safety & personalization: ${generatedWorkout.safetySummary}. Validated 3D DB exercises ONLY: ${exSummary}. Never invent extra exercises beyond this list.`,
+        customStyleRule: `2. Length & style: You ALREADY created and saved the interactive workout activity "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises) attached to this reply. Do NOT write a text bullet list of exercises, do NOT invent any exercises outside the validated list above, and do NOT say "aage bataun?". In 2 short motivating sentences explain the safety/goal adaptations applied and invite the user to tap "Start Guided Workout" (or ask to "swap" / try "something different") on the workout card below.`,
     };
 }
 // 13. Health Coach Streaming Turn (SSE: Sarvam AI 105B + Bulbul Neural Voice)
@@ -824,10 +832,10 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const nameHint = openerAllowed && userName
         ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
         : '';
-    const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout);
+    const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
     const styleRule = customStyleRule
         ? customStyleRule
-        : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
+        : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, strictly recommend ONLY exercises from the verified 3D catalog listed above (deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'; never invent any exercise outside the catalog). When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
     // 4. Construct System Prompt with contextual memory snippet
     const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}${workoutDirective}
@@ -1159,7 +1167,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 console.warn('[VoiceRoutes/Chat] Workout generation warning:', wErr?.message);
             }
         }
-        const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout);
+        const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
         const activeFacts = user ? healthMemoryStore_js_1.healthMemoryStore.getActiveProfileFacts(user.id) : [];
         const memorySnippet = (healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')) + memoryDirective + workoutDirective;
         const activitySnippet = activityContext
@@ -1227,7 +1235,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         if (index_js_2.config.gemini.apiKey) {
             const chatStyleRule = customStyleRule
                 ? customStyleRule
-                : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
+                : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, strictly recommend ONLY exercises from the verified 3D catalog listed above (deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'; never invent any exercise outside the catalog). When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
             const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}${workoutDirective}
 

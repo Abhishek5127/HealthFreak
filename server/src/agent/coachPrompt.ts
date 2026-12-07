@@ -2,6 +2,7 @@ import { User } from '../db/index.js';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { ThirtyDayAnalysisService } from '../nutrition/thirtyDayAnalysisService.js';
 import { PromptFragmentsBuilder, CanonicalContextPack } from '../coach/promptFragments.js';
+import { getAllowed3DExerciseCatalogPromptSnippet } from '../exercises/curated3dIds.js';
 
 export function buildCoachSystemPrompt(user: User, memoryFacts: Record<string, any>): string {
   const profile = healthMemoryStore.profiles.get(user.id);
@@ -72,7 +73,9 @@ export function buildCoachSystemPrompt(user: User, memoryFacts: Record<string, a
     openerAllowed: true,
   });
 
+  const strict3dRule = `\n\n### STRICT 3D EXERCISE WHITELIST (NEVER RECOMMEND OUTSIDE THIS LIST)\nOnly recommend or suggest exercises that exist in this verified 3D catalog: ${getAllowed3DExerciseCatalogPromptSnippet()}`;
+
   return factsList
-    ? `${shared}\n\n### PERSISTENT USER MEMORY (FROM PREVIOUS SESSIONS)\n${factsList}`
-    : shared;
+    ? `${shared}${strict3dRule}\n\n### PERSISTENT USER MEMORY (FROM PREVIOUS SESSIONS)\n${factsList}`
+    : `${shared}${strict3dRule}`;
 }

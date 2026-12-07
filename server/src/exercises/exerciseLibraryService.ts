@@ -1,4 +1,5 @@
 import { SupabaseDb } from '../db/supabaseClient.js';
+import { ALLOWED_3D_SOURCE_IDS } from './curated3dIds.js';
 
 const MEDIA_BUCKET = 'exercise-media';
 const DEFAULT_SIGNED_URL_TTL_SEC = 3600; // 1 hour
@@ -232,10 +233,11 @@ export class ExerciseLibraryService {
       [queryText, JSON.stringify(filters), limit, offset]
     );
 
-    const thumbUrls = await signPathsBatch(res.rows.map((r) => r.thumb_path));
-    const totalCount = res.rows.length > 0 ? Number(res.rows[0].total_count || 0) : 0;
+    const allowedRows = res.rows.filter((r) => ALLOWED_3D_SOURCE_IDS.has(String(r.source_id)));
+    const thumbUrls = await signPathsBatch(allowedRows.map((r) => r.thumb_path));
+    const totalCount = allowedRows.length;
 
-    const items: ExerciseSummaryItem[] = res.rows.map((r) => ({
+    const items: ExerciseSummaryItem[] = allowedRows.map((r) => ({
       id: r.id,
       source_id: r.source_id,
       name: r.name,
@@ -425,7 +427,7 @@ export class ExerciseLibraryService {
     );
 
     const row = res.rows[0];
-    if (!row) return null;
+    if (!row || !ALLOWED_3D_SOURCE_IDS.has(String(row.source_id))) return null;
 
     const signed = await signPathsBatch([row.thumb_path, row.gif_path], DEFAULT_SIGNED_URL_TTL_SEC);
 

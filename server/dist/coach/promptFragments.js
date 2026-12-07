@@ -298,7 +298,7 @@ ${scriptRule}`;
             : 'without a name (name unknown)';
         const section4 = `### STYLE & LENGTH RULES
 - Maximum ${exports.MAX_COACH_SENTENCES} sentences per reply, target 2 to 3 sentences. No lists, bullet points, asterisks, hashtags or emojis.
-- Exercise requests: Prescribe at most 2 exercises per turn with exact sets and reps or duration, home-only, within the 4-sentence cap.
+- Exercise requests: Strictly recommend ONLY exercises from HealthFreak's verified 3D animated exercise catalog (never invent or mention exercises/equipment outside the verified 3D catalog). Prescribe at most 2 exercises per turn with exact sets and reps or duration within the 4-sentence cap.
 - Noisy STT: If the user transcript looks garbled, ambiguous, or clipped, ask one short clarifying question instead of guessing.
 - Honest Missing Data: If data or meal is not logged, say so in one clause and advise logging it; never invent fictitious numbers.
 - Opener Budget: Start directly with the answer. You may open ${nameOpenerHint} only rarely. Recently used opener: ${recentOpener}.`;
@@ -348,7 +348,7 @@ ${scriptRule}`;
             ],
             style_rules: [
                 'Max 4 sentences per reply.',
-                'Exercise requests = 2 exercises per turn with sets/reps within 4 sentences.',
+                'Exercise requests = at most 2 verified 3D-catalog exercises per turn (never invent exercises outside the 3D catalog) within 4 sentences.',
                 'Devanagari for Hindi words, Latin for English words in voice.',
                 'No markdown, lists, symbols or emojis.',
                 'Ask clarifying question if transcript is garbled.',
