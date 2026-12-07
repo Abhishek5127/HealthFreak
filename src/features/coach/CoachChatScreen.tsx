@@ -32,6 +32,7 @@ import { Spacing } from '../../theme/spacing';
 import { getCachedExerciseImageSource } from '../../services/exerciseMediaService';
 import { GlassCard } from '../../components/common/GlassCard';
 import { GlassButton } from '../../components/common/GlassButton';
+import { IOSControlCenterGlassButton } from '../../components/common/IOSControlCenterGlassButton';
 import { GRAIN_TEXTURE } from '../../utils/glassTheme';
 
 interface ChatBubbleItemProps {
@@ -52,12 +53,15 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
         ]}
       >
         {!isUser && (
-          <View style={styles.bubbleMiniAvatar}>
-            <Image
-              source={COACH_ALEX_AVATAR}
-              style={styles.bubbleMiniAvatarImage}
-              resizeMode="contain"
-            />
+          <View style={styles.coachInlineHeader}>
+            <View style={styles.bubbleMiniAvatar}>
+              <Image
+                source={COACH_ALEX_AVATAR}
+                style={styles.bubbleMiniAvatarImage}
+                resizeMode="contain"
+              />
+            </View>
+            <Text style={styles.coachInlineLabel}>Coach Mack</Text>
           </View>
         )}
 
@@ -78,8 +82,8 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
 
           {msg.workoutActivity && msg.workoutActivity.exercises?.length > 0 && (
             <GlassCard
-              accentColor="#7AE69E"
-              borderRadius={20}
+              accentColor="#FFFFFF"
+              borderRadius={22}
               style={styles.workoutCard}
               contentStyle={styles.workoutCardInner}
             >
@@ -107,7 +111,7 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
                 {msg.workoutActivity.location === 'gym' ? 'Gym' : 'Home'}
               </Text>
 
-              {/* Clean Minimal Exercise Preview (Top 3) */}
+              {/* Clean Darker Exercise Preview Rows (Top 3) */}
               <View style={styles.workoutExercisePreviewList}>
                 {msg.workoutActivity.exercises.slice(0, 3).map((ex, exIdx) => (
                   <View key={`${ex.sourceId}_${exIdx}`} style={styles.workoutExerciseRow}>
@@ -139,14 +143,15 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
                 )}
               </View>
 
-              <GlassButton
+              <IOSControlCenterGlassButton
                 title="Start Guided Workout"
-                titleColor="#7AE69E"
-                size="sm"
-                borderRadius={14}
-                icon={<Play size={13} color="#7AE69E" fill="#7AE69E" />}
+                variant="frostedDark"
+                height={48}
+                hideRightIndicator
+                icon={<Play size={14} color="#7AE69E" fill="#7AE69E" />}
                 onPress={() => onOpenWorkout(msg.workoutActivity!)}
                 style={styles.workoutStartGlassBtn}
+                textStyle={styles.workoutStartGlassBtnText}
               />
             </GlassCard>
           )}
@@ -259,12 +264,15 @@ export const CoachChatScreen: React.FC = () => {
       {/* Animated Typing Indicator */}
       {isCoachTyping && (
         <View style={[styles.messageRow, styles.messageRowCoach]}>
-          <View style={styles.bubbleMiniAvatar}>
-            <Image
-              source={COACH_ALEX_AVATAR}
-              style={styles.bubbleMiniAvatarImage}
-              resizeMode="contain"
-            />
+          <View style={styles.coachInlineHeader}>
+            <View style={styles.bubbleMiniAvatar}>
+              <Image
+                source={COACH_ALEX_AVATAR}
+                style={styles.bubbleMiniAvatarImage}
+                resizeMode="contain"
+              />
+            </View>
+            <Text style={styles.coachInlineLabel}>Coach Mack</Text>
           </View>
           <View style={[styles.bubbleContainer, styles.bubbleCoach, styles.typingBubble]}>
             <View style={styles.typingDot} />
@@ -444,7 +452,7 @@ export const CoachChatScreen: React.FC = () => {
 
         <TextInput
           style={styles.textInput}
-          placeholder="Ask Coach Mack about nutrition, labs, routines..."
+          placeholder="Spill it, Mack's listening!"
           placeholderTextColor={Colors.textMuted}
           value={inputText}
           onChangeText={setInputText}
@@ -556,7 +564,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   messagesContent: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 14,
     paddingTop: 16,
   },
   messagesContentEmpty: {
@@ -621,49 +629,64 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   messageRow: {
-    flexDirection: 'row',
+    flexDirection: 'column',
     marginBottom: 16,
   },
   messageRowUser: {
-    justifyContent: 'flex-end',
+    alignItems: 'flex-end',
   },
   messageRowCoach: {
-    justifyContent: 'flex-start',
+    alignItems: 'flex-start',
+  },
+  coachInlineHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginBottom: 6,
+    paddingLeft: 2,
+  },
+  coachInlineLabel: {
+    color: '#9CB3A3',
+    fontSize: 12,
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+    letterSpacing: 0.2,
   },
   bubbleMiniAvatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 8,
-    marginTop: 4,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.30)',
   },
   bubbleMiniAvatarImage: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
   },
   bubbleContainer: {
-    maxWidth: '84%',
     borderRadius: 20,
     paddingHorizontal: 15,
-    paddingVertical: 12,
+    paddingVertical: 13,
   },
   bubbleUser: {
-    backgroundColor: 'rgba(34, 54, 40, 0.82)',
+    maxWidth: '84%',
+    backgroundColor: 'rgba(34, 54, 40, 0.86)',
     borderBottomRightRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(122, 230, 158, 0.22)',
+    borderColor: 'rgba(122, 230, 158, 0.24)',
     borderTopColor: 'rgba(167, 245, 195, 0.42)',
   },
   bubbleCoach: {
-    backgroundColor: 'rgba(24, 30, 26, 0.78)',
-    borderBottomLeftRadius: 6,
+    width: '100%',
+    maxWidth: '100%',
+    backgroundColor: 'rgba(20, 26, 22, 0.88)',
+    borderTopLeftRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.09)',
-    borderTopColor: 'rgba(255, 255, 255, 0.20)',
+    borderColor: 'rgba(255, 255, 255, 0.10)',
+    borderTopColor: 'rgba(255, 255, 255, 0.22)',
   },
   messageText: {
     fontSize: Typography.fontSizes.sm + 0.5,
@@ -813,6 +836,7 @@ const styles = StyleSheet.create({
   },
   workoutCardInner: {
     padding: 14,
+    backgroundColor: 'rgba(10, 14, 12, 0.45)',
   },
   workoutCardHeader: {
     flexDirection: 'row',
@@ -824,9 +848,9 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 11,
-    backgroundColor: 'rgba(122, 230, 158, 0.18)',
+    backgroundColor: 'rgba(12, 24, 17, 0.90)',
     borderWidth: 1,
-    borderColor: 'rgba(122, 230, 158, 0.32)',
+    borderColor: 'rgba(122, 230, 158, 0.34)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -837,26 +861,26 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
   },
   workoutCardTitle: {
-    color: Colors.textPrimary,
+    color: '#FFFFFF',
     fontSize: Typography.fontSizes.sm + 1,
     fontFamily: Typography.fontFamilies.sansBold,
     marginTop: 1,
   },
   workoutDurationChip: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    paddingHorizontal: 9,
+    backgroundColor: 'rgba(8, 11, 9, 0.85)',
+    paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.16)',
   },
   workoutDurationChipText: {
-    color: Colors.lightSage,
+    color: '#E2ECE5',
     fontSize: 11,
     fontFamily: Typography.fontFamilies.sansBold,
   },
   workoutCardMeta: {
-    color: Colors.textSecondary,
+    color: '#9DB0A2',
     fontSize: 11.5,
     lineHeight: 16,
     fontFamily: Typography.fontFamilies.sansRegular,
@@ -870,40 +894,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    backgroundColor: 'rgba(8, 11, 9, 0.78)',
     borderRadius: 13,
-    paddingVertical: 7,
-    paddingHorizontal: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 9,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
     borderTopColor: 'rgba(255, 255, 255, 0.16)',
   },
   workoutThumb: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
     borderRadius: 9,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: '#121814',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   workoutExName: {
-    color: Colors.textPrimary,
+    color: '#F4F8F5',
     fontSize: Typography.fontSizes.xs + 1,
     fontFamily: Typography.fontFamilies.sansSemiBold,
     textTransform: 'capitalize',
   },
   workoutExMeta: {
-    color: Colors.textMuted,
+    color: '#8EA294',
     fontSize: 11,
     fontFamily: Typography.fontFamilies.sansRegular,
     marginTop: 1,
     textTransform: 'capitalize',
   },
   workoutSetsPill: {
-    backgroundColor: 'rgba(122, 230, 158, 0.16)',
-    paddingHorizontal: 8,
+    backgroundColor: 'rgba(10, 22, 15, 0.90)',
+    paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: 'rgba(122, 230, 158, 0.30)',
+    borderColor: 'rgba(122, 230, 158, 0.34)',
   },
   workoutSetsPillText: {
     color: '#7AE69E',
@@ -911,7 +937,7 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansBold,
   },
   workoutMoreText: {
-    color: Colors.textMuted,
+    color: '#93A89A',
     fontSize: 11,
     fontFamily: Typography.fontFamilies.sansMedium,
     textAlign: 'center',
@@ -919,5 +945,8 @@ const styles = StyleSheet.create({
   },
   workoutStartGlassBtn: {
     width: '100%',
+  },
+  workoutStartGlassBtnText: {
+    fontSize: 13.5,
   },
 });
