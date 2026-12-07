@@ -99,7 +99,11 @@ async function loadGlbArrayBuffer(): Promise<ArrayBuffer> {
 
   let buffer: ArrayBuffer;
   if (Platform.OS !== 'web' && uri.startsWith('file://')) {
-    buffer = await new File(uri).arrayBuffer();
+    const bytes = await new File(uri).bytes();
+    buffer =
+      bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes.buffer as ArrayBuffer)
+        : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
   } else {
     const resp = await fetch(uri);
     if (!resp.ok) {

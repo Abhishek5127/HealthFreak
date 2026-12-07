@@ -58,6 +58,7 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
   const primarySetRef = useRef(primarySet);
   const secondarySetRef = useRef(secondarySet);
   const rigRef = useRef<AnatomicalRig | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const rafRef = useRef<number | null>(null);
   const unmountedRef = useRef<boolean>(false);
 
@@ -139,6 +140,10 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
         rigRef.current.dispose();
         rigRef.current = null;
       }
+      if (rendererRef.current) {
+        rendererRef.current.dispose();
+        rendererRef.current = null;
+      }
     };
   }, []);
 
@@ -170,12 +175,16 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
         } as unknown as HTMLCanvasElement;
 
         const originalPixelStorei = gl.pixelStorei.bind(gl);
+        const boundMethodCache = new Map<string | symbol, unknown>();
         const glProxy = new Proxy(gl, {
           get(target, prop) {
             if (prop === 'canvas') return canvasShim;
             if (prop === 'pixelStorei') {
               return (pname: number, param: number | boolean) => {
-                if (pname === target.UNPACK_FLIP_Y_WEBGL) {
+                if (
+                  pname === target.UNPACK_FLIP_Y_WEBGL ||
+                  pname === target.UNPACK_ALIGNMENT
+                ) {
                   originalPixelStorei(pname, param);
                 }
               };
@@ -204,8 +213,16 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
                 return { rangeMin: 127, rangeMax: 127, precision: 23 };
               };
             }
+            if (boundMethodCache.has(prop)) {
+              return boundMethodCache.get(prop);
+            }
             const value = Reflect.get(target, prop);
-            return typeof value === 'function' ? value.bind(target) : value;
+            if (typeof value === 'function') {
+              const bound = value.bind(target);
+              boundMethodCache.set(prop, bound);
+              return bound;
+            }
+            return value;
           },
         });
 
@@ -217,6 +234,7 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
         });
       }
 
+      rendererRef.current = renderer;
       renderer.setPixelRatio(1);
       renderer.setSize(width, height, false);
       renderer.setClearColor(0x111714, 1);
@@ -265,34 +283,46 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
 
       const animate = () => {
         if (unmountedRef.current) return;
-        rafRef.current = requestAnimationFrame(animate);
-        const elapsedSec = (Date.now() - startMs) / 1000;
+        try {
+          rafRef.current = requestAnimationFrame(animate);
+          const elapsedSec = (Date.now() - startMs) / 1000;
 
-        currentAzimuthRef.current += (targetAzimuthRef.current - currentAzimuthRef.current) * 0.14;
-        currentPolarRef.current += (targetPolarRef.current - currentPolarRef.current) * 0.14;
-        currentDistanceRef.current += (targetDistanceRef.current - currentDistanceRef.current) * 0.12;
-        currentFocusRef.current.lerp(targetFocusRef.current, 0.12);
+          currentAzimuthRef.current += (targetAzimuthRef.current - currentAzimuthRef.current) * 0.14;
+          currentPolarRef.current += (targetPolarRef.current - currentPolarRef.current) * 0.14;
+          currentDistanceRef.current += (targetDistanceRef.current - currentDistanceRef.current) * 0.12;
+          currentFocusRef.current.lerp(targetFocusRef.current, 0.12);
 
-        const effectiveDist = currentDistanceRef.current * portraitZoomOut;
-        const sinP = Math.sin(currentPolarRef.current);
-        const camX =
-          currentFocusRef.current.x +
-          effectiveDist * sinP * Math.sin(currentAzimuthRef.current);
-        const camY =
-          currentFocusRef.current.y +
-          effectiveDist * Math.cos(currentPolarRef.current);
-        const camZ =
-          currentFocusRef.current.z +
-          effectiveDist * sinP * Math.cos(currentAzimuthRef.current);
+          const effectiveDist = currentDistanceRef.current * portraitZoomOut;
+          const sinP = Math.sin(currentPolarRef.current);
+          const camX =
+            currentFocusRef.current.x +
+            effectiveDist * sinP * Math.sin(currentAzimuthRef.current);
+          const camY =
+            currentFocusRef.current.y +
+            effectiveDist * Math.cos(currentPolarRef.current);
+          const camZ =
+            currentFocusRef.current.z +
+            effectiveDist * sinP * Math.cos(currentAzimuthRef.current);
 
-        camera.position.set(camX, camY, camZ);
-        camera.lookAt(currentFocusRef.current);
+          camera.position.set(camX, camY, camZ);
+          camera.lookAt(currentFocusRef.current);
 
-        evaluateExerciseAnimation(rig, exerciseKeyRef.current, elapsedSec, isPlayingRef.current);
+          evaluateExerciseAnimation(rig, exerciseKeyRef.current, elapsedSec, isPlayingRef.current);
 
-        renderer.render(scene, camera);
-        if (typeof gl.endFrameEXP === 'function') {
-          gl.endFrameEXP();
+          renderer.render(scene, camera);
+          if (typeof gl.endFrameEXP === 'function') {
+            gl.endFrameEXP();
+          }
+        } catch (frameErr) {
+          if (rafRef.current !== null) {
+            cancelAnimationFrame(rafRef.current);
+            rafRef.current = null;
+          }
+          const msg = frameErr instanceof Error ? frameErr.message : String(frameErr);
+          console.warn('[MuscleAnatomy3DStage] WebGL frame error:', msg);
+          if (!unmountedRef.current) {
+            setGlError(msg || 'WebGL render failed');
+          }
         }
       };
 

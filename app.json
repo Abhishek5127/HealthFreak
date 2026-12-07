@@ -108,7 +108,15 @@
       ],
       "expo-secure-store",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "-keep class expo.modules.gl.** { *; }\n-dontwarn expo.modules.gl.**"
+          }
+        }
+      ]
     ],
     "owner": "decade5127",
     "extra": {
