@@ -121,6 +121,7 @@ export class SarvamService {
     antiRepeatWords?: string;
     sessionId?: string;
     history?: Array<{ role: string; content?: string; text?: string }>;
+    hasWorkoutCard?: boolean;
   }): Promise<SarvamChatResult | null> {
     const apiKey = this.getApiKey();
     if (!apiKey) return null;
@@ -134,6 +135,7 @@ export class SarvamService {
       synthesizeVoice = true,
       sessionId,
       history,
+      hasWorkoutCard = false,
     } = params;
 
     const sessionKey = sessionId || 'default';
@@ -144,7 +146,7 @@ export class SarvamService {
       ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
       : '';
 
-    const systemPrompt = PromptFragmentsBuilder.buildSharedPrompt(
+    const basePrompt = PromptFragmentsBuilder.buildSharedPrompt(
       {
         profile: {
           first_name: userName && userName.toLowerCase() !== 'friend' ? userName : 'Friend',
@@ -165,13 +167,17 @@ export class SarvamService {
         last_user_turn: history && history.length > 0 ? (history[history.length - 1].content || (history[history.length - 1] as any).text) : undefined,
       },
       {
-        channel: 'voice',
+        channel: 'chat',
         lang: 'hinglish',
         userMessage: message,
         openerAllowed,
         recentOpener: recentOpeners,
+        hasWorkoutCard,
       }
     );
+
+    const extraContext = [memorySnippet?.trim(), activitySnippet?.trim()].filter(Boolean).join('\n');
+    const systemPrompt = extraContext ? `${basePrompt}\n\n${extraContext}` : basePrompt;
 
     const cleanHistory = history && history.length > 0
       ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)

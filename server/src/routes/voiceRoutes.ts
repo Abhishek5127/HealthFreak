@@ -643,14 +643,10 @@ function buildWorkoutPromptMeta(
     };
   }
 
-  const exSummary = generatedWorkout.exercises
-    .map((e) => `${e.name} (${e.sets}x${e.reps ?? `${e.durationSeconds}s`}, rest ${e.restSeconds}s)`)
-    .join('; ');
-
   return {
     workoutForCard: generatedWorkout,
-    workoutDirective: `\n[WORKOUT ACTIVITY CREATED & SAVED TO USER PLAN]: "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises, ${generatedWorkout.totalDurationMin} min, ${generatedWorkout.location}, mood: ${generatedWorkout.mood || 'Balanced'}). Safety & personalization: ${generatedWorkout.safetySummary}. Validated 3D DB exercises ONLY: ${exSummary}. Never invent extra exercises beyond this list.`,
-    customStyleRule: `2. Length & style: You ALREADY created and saved the interactive workout activity "${generatedWorkout.title}" (${generatedWorkout.exercises.length} exercises) attached to this reply. Do NOT write a text bullet list of exercises, do NOT invent any exercises outside the validated list above, and do NOT say "aage bataun?". In 2 short motivating sentences explain the safety/goal adaptations applied and invite the user to tap "Start Guided Workout" (or ask to "swap" / try "something different") on the workout card below.`,
+    workoutDirective: `\n[WORKOUT ACTIVITY CREATED & ATTACHED AS UI CARD]: "${generatedWorkout.title}" (${generatedWorkout.location}, safety: ${generatedWorkout.safetySummary}). All exercises, sequence, sets, reps, rest times, and instructions are ALREADY displayed in the interactive workout UI card below.`,
+    customStyleRule: `2. Length & style: Give a warm, brief, friendly 1 to 2 sentence reply (under 25 words total), such as "Here is your workout plan, make sure you drink enough water!" or a brief safety note if relevant. Strictly DO NOT mention exercise sequence, sets, reps, rest times, or how-to instructions because the workout UI card already shows all of that. Never write long paragraphs or bullet lists.`,
   };
 }
 
@@ -919,7 +915,7 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
 
   const styleRule = customStyleRule
     ? customStyleRule
-    : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, strictly recommend ONLY exercises from the verified 3D catalog listed above (deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'; never invent any exercise outside the catalog). When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
+    : `2. Length & style: Keep replies warm, friendly, and concise (1 to 2 short sentences, maximum 3 sentences). Do NOT write long paragraphs or dump exercise sequences, sets, or reps in chat text (if an exercise is mentioned, strictly keep it inside the verified 3D catalog listed above). For medical or lab report questions (blood count, test values, normal range, precautions), explain their stored values clearly with precautions and when to consult a doctor.`;
 
   // 4. Construct System Prompt with contextual memory snippet
   const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
@@ -1040,9 +1036,7 @@ ${styleRule}
   }
 
   // 8. Finalize text, persist coach reply to DB immediately, and flush sentence audio buffer
-  const suggestions = workoutForCard
-    ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
-    : SarvamService.generateSuggestions(message);
+  const suggestions: string[] = [];
 
   const finalCoachText = fullGeneratedText.trim();
   if (effectiveUserId && finalCoachText) {
@@ -1299,12 +1293,11 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
         synthesizeVoice: true,
         sessionId: sessionKey,
         history: cleanHistory,
+        hasWorkoutCard: Boolean(workoutForCard),
       });
 
       if (sarvamResult) {
-        const finalSuggestions = workoutForCard
-          ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
-          : sarvamResult.suggestions;
+        const finalSuggestions: string[] = [];
         if (canonicalUserId && sarvamResult.text) {
           await ChatPersistenceService.saveMessage({
             userId: canonicalUserId,
@@ -1347,7 +1340,7 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
     if (config.gemini.apiKey) {
       const chatStyleRule = customStyleRule
         ? customStyleRule
-        : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, strictly recommend ONLY exercises from the verified 3D catalog listed above (deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'; never invent any exercise outside the catalog). When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
+        : `2. Length & style: Keep replies warm, friendly, and concise (1 to 2 short sentences, maximum 3 sentences). Do NOT write long paragraphs or dump exercise sequences, sets, or reps in chat text (if an exercise is mentioned, strictly keep it inside the verified 3D catalog listed above). For medical or lab report questions (blood count, test values, normal range, precautions), explain their stored values clearly with precautions and when to consult a doctor.`;
       const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
 ${healthContext.promptSnippet}${workoutDirective}
 
@@ -1430,9 +1423,7 @@ ${chatStyleRule}
     }
 
     const finalReply = replyText.trim();
-    const finalSuggestions = workoutForCard
-      ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
-      : suggestions;
+    const finalSuggestions: string[] = [];
     if (canonicalUserId && finalReply) {
       await ChatPersistenceService.saveMessage({
         userId: canonicalUserId,

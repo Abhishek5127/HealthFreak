@@ -1361,11 +1361,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         },
         onComplete: (res) => {
           const finalReplyText = (res.fullText || accumulatedCoachText).trim();
-          const finalSuggestions = res.suggestions || [
-            'Help me plan my day',
-            'Explain my nutrition target',
-            'Suggest a balanced dinner',
-          ];
+          const finalSuggestions: string[] = [];
           const finalActionLink = res.workoutActivity
             ? {
                 type: 'open_workout' as const,
@@ -1414,7 +1410,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.error('[sendChatMessage error]', err);
       const firstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
       let fallbackText = accumulatedCoachText;
-      let fallbackSuggestions = ['Help me plan my day', 'Check workout routine', 'Suggest a balanced dinner'];
+      let fallbackSuggestions: string[] = [];
       let fallbackWorkout: WorkoutActivityData | undefined;
 
       if (!fallbackText) {
@@ -1436,9 +1432,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (directRes.workoutActivity) {
               openWorkoutActivity(directRes.workoutActivity, false);
               syncChatWorkoutMessages(directRes.workoutActivity);
-            }
-            if (directRes.suggestions?.length) {
-              fallbackSuggestions = directRes.suggestions;
             }
           }
         } catch {}

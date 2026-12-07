@@ -1,4 +1,4 @@
-import React, { useState, useMemo, memo } from 'react';
+import React, { useState, useMemo, useEffect, memo } from 'react';
 import {
   View,
   Text,
@@ -7,7 +7,9 @@ import {
   Pressable,
   ScrollView,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
+  LayoutChangeEvent,
   Platform,
   Image,
 } from 'react-native';
@@ -218,6 +220,48 @@ export const CoachChatScreen: React.FC = () => {
   } = useApp();
 
   const [inputText, setInputText] = useState<string>('');
+  const [keyboardHeight, setKeyboardHeight] = useState<number>(0);
+  const [rootHeight, setRootHeight] = useState<number>(0);
+  const [maxRootHeight, setMaxRootHeight] = useState<number>(0);
+
+  useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvt, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height || 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvt, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const handleRootLayout = (e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height;
+    if (h <= 0) return;
+    setRootHeight(h);
+    if (keyboardHeight === 0) {
+      setMaxRootHeight((prev) => (h > prev ? h : prev));
+    }
+  };
+
+  // On Android edge-to-edge, the OS may not shrink the window when the keyboard opens.
+  // Subtract any OS window shrink so the input lifts cleanly above the keyboard without double-padding.
+  const androidOsShrink =
+    keyboardHeight > 0 && maxRootHeight > 0 && rootHeight > 0
+      ? Math.max(0, maxRootHeight - rootHeight)
+      : 0;
+  const androidExtraLift =
+    Platform.OS === 'android' && keyboardHeight > 0
+      ? Math.max(0, keyboardHeight - androidOsShrink)
+      : 0;
+  const toolbarBottomGap =
+    keyboardHeight > 0
+      ? androidExtraLift + 8
+      : Math.max(insets.bottom, 12) + Spacing.layout.tabBarHeight + 8;
 
   const invertedMessages = useMemo(() => {
     return [...chatMessages].reverse();
@@ -227,19 +271,6 @@ export const CoachChatScreen: React.FC = () => {
     if (!inputText.trim()) return;
     sendChatMessage(inputText);
     setInputText('');
-  };
-
-  const handleSuggestionPress = (prompt: string) => {
-    if (prompt.toLowerCase() === 'start guided workout') {
-      const latestWithWorkout = [...chatMessages].reverse().find((m) => Boolean(m.workoutActivity?.exercises?.length));
-      if (latestWithWorkout?.workoutActivity) {
-        openWorkoutActivity(latestWithWorkout.workoutActivity, true);
-        return;
-      }
-      setActiveModal('activity_session');
-      return;
-    }
-    sendChatMessage(prompt);
   };
 
   const handleActionLink = (type: string, workout?: WorkoutActivityData) => {
@@ -264,54 +295,32 @@ export const CoachChatScreen: React.FC = () => {
     />
   );
 
-  const renderListHeader = () => (
-    <View>
-      {/* Animated Typing Indicator */}
-      {isCoachTyping && (
-        <View style={[styles.messageRow, styles.messageRowCoach]}>
-          <View style={styles.coachInlineHeader}>
-            <View style={styles.bubbleMiniAvatar}>
-              <Image
-                source={COACH_ALEX_AVATAR}
-                style={styles.bubbleMiniAvatarImage}
-                resizeMode="contain"
-              />
-            </View>
-            <Text style={styles.coachInlineLabel}>Coach Mack</Text>
+  const renderListHeader = () =>
+    isCoachTyping ? (
+      <View style={[styles.messageRow, styles.messageRowCoach]}>
+        <View style={styles.coachInlineHeader}>
+          <View style={styles.bubbleMiniAvatar}>
+            <Image
+              source={COACH_ALEX_AVATAR}
+              style={styles.bubbleMiniAvatarImage}
+              resizeMode="contain"
+            />
           </View>
-          <View style={[styles.bubbleContainer, styles.bubbleCoach, styles.typingBubble]}>
-            <View style={styles.typingDot} />
-            <View style={[styles.typingDot, styles.typingDotDelay1]} />
-            <View style={[styles.typingDot, styles.typingDotDelay2]} />
-          </View>
+          <Text style={styles.coachInlineLabel}>Coach Mack</Text>
         </View>
-      )}
-
-      {/* Suggested Quick Reply Chips (Rendered as header in inverted list, so visually at bottom) */}
-      {chatMessages.length > 0 &&
-        chatMessages[chatMessages.length - 1].suggestions && (
-          <View style={styles.suggestionsContainer}>
-            <Text style={styles.suggestionsTitle}>Suggested Prompts</Text>
-            <View style={styles.chipsRow}>
-              {chatMessages[chatMessages.length - 1].suggestions!.map((prompt, idx) => (
-                <Pressable
-                  key={idx}
-                  style={styles.suggestionChip}
-                  onPress={() => handleSuggestionPress(prompt)}
-                >
-                  <Text style={styles.chipText}>{prompt}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        )}
-    </View>
-  );
+        <View style={[styles.bubbleContainer, styles.bubbleCoach, styles.typingBubble]}>
+          <View style={styles.typingDot} />
+          <View style={[styles.typingDot, styles.typingDotDelay1]} />
+          <View style={[styles.typingDot, styles.typingDotDelay2]} />
+        </View>
+      </View>
+    ) : null;
 
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: Colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      onLayout={handleRootLayout}
     >
       <LinearGradient
         colors={['#0B100D', '#101813', '#0B0E0C']}
@@ -381,11 +390,8 @@ export const CoachChatScreen: React.FC = () => {
       {chatMessages.length === 0 ? (
         <ScrollView
           style={styles.messagesScrollView}
-          contentContainerStyle={[
-            styles.messagesContent,
-            styles.messagesContentEmpty,
-            { paddingBottom: Spacing.layout.tabBarHeight + 70 },
-          ]}
+          contentContainerStyle={[styles.messagesContent, styles.messagesContentEmpty]}
+          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.emptyContainer}>
@@ -400,21 +406,6 @@ export const CoachChatScreen: React.FC = () => {
             <Text style={styles.emptySubtitle}>
               Ask anything about your nutrition, workouts, macro targets, and recovery tips.
             </Text>
-            <View style={styles.startersWrapper}>
-              {[
-                'How should I plan my nutrition today?',
-                'Suggest a 20-minute movement routine',
-                'What are healthy snacks for afternoon energy?',
-              ].map((starter, idx) => (
-                <Pressable
-                  key={idx}
-                  style={styles.starterChip}
-                  onPress={() => sendChatMessage(starter)}
-                >
-                  <Text style={styles.starterChipText}>{starter}</Text>
-                </Pressable>
-              ))}
-            </View>
           </View>
         </ScrollView>
       ) : (
@@ -428,23 +419,24 @@ export const CoachChatScreen: React.FC = () => {
           maxToRenderPerBatch={10}
           windowSize={11}
           removeClippedSubviews={Platform.OS === 'android'}
+          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           style={styles.messagesScrollView}
           contentContainerStyle={[
             styles.messagesContent,
             {
-              paddingTop: Spacing.layout.tabBarHeight + 70,
-              paddingBottom: 16,
+              paddingTop: 14,
+              paddingBottom: 14,
             },
           ]}
         />
       )}
 
-      {/* 3. Standard Input Toolbar anchored above bottom tab bar */}
+      {/* 3. Input Toolbar kept directly above keyboard or bottom tab bar */}
       <View
         style={[
           styles.inputToolbar,
-          { bottom: Math.max(insets.bottom, 12) + Spacing.layout.tabBarHeight + 6 },
+          { marginBottom: toolbarBottomGap },
         ]}
       >
         <Pressable
@@ -611,27 +603,8 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansRegular,
     textAlign: 'center',
     lineHeight: 19,
-    marginBottom: 24,
+    marginBottom: 8,
     maxWidth: 290,
-  },
-  startersWrapper: {
-    width: '100%',
-    gap: 10,
-  },
-  starterChip: {
-    backgroundColor: 'rgba(255, 255, 255, 0.055)',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    borderTopColor: 'rgba(255, 255, 255, 0.28)',
-  },
-  starterChipText: {
-    color: '#DCE8DE',
-    fontSize: 13,
-    fontFamily: Typography.fontFamilies.sansMedium,
-    textAlign: 'center',
   },
   messageRow: {
     flexDirection: 'column',
@@ -760,41 +733,9 @@ const styles = StyleSheet.create({
   typingDotDelay2: {
     opacity: 1,
   },
-  suggestionsContainer: {
-    marginTop: 8,
-    marginBottom: 12,
-  },
-  suggestionsTitle: {
-    color: Colors.textMuted,
-    fontSize: Typography.fontSizes.xs - 1,
-    fontFamily: Typography.fontFamilies.sansBold,
-    textTransform: 'uppercase',
-    letterSpacing: Typography.letterSpacing.wider,
-    marginBottom: 8,
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  suggestionChip: {
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderRadius: Spacing.borderRadius.round,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    borderTopColor: 'rgba(255, 255, 255, 0.28)',
-  },
-  chipText: {
-    color: Colors.lightSage,
-    fontSize: Typography.fontSizes.xs,
-    fontFamily: Typography.fontFamilies.sansMedium,
-  },
   inputToolbar: {
-    position: 'absolute',
-    left: 20,
-    right: 20,
+    marginHorizontal: 20,
+    marginTop: 6,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#1E2320',
@@ -808,7 +749,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 10,
     elevation: 6,
-    zIndex: 9998,
   },
   attachButton: {
     width: 36,

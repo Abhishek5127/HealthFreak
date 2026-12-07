@@ -101,7 +101,7 @@ class SarvamService {
         const apiKey = this.getApiKey();
         if (!apiKey)
             return null;
-        const { message, userName = 'friend', conditions = [], memorySnippet = '', activitySnippet = '', synthesizeVoice = true, sessionId, history, } = params;
+        const { message, userName = 'friend', conditions = [], memorySnippet = '', activitySnippet = '', synthesizeVoice = true, sessionId, history, hasWorkoutCard = false, } = params;
         const sessionKey = sessionId || 'default';
         const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
         const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
@@ -109,7 +109,7 @@ class SarvamService {
         const nameHint = openerAllowed && userName && userName.toLowerCase() !== 'friend'
             ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
             : '';
-        const systemPrompt = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt({
+        const basePrompt = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt({
             profile: {
                 first_name: userName && userName.toLowerCase() !== 'friend' ? userName : 'Friend',
                 primary_goal: 'weight_loss_fat_reduction',
@@ -128,12 +128,15 @@ class SarvamService {
             },
             last_user_turn: history && history.length > 0 ? (history[history.length - 1].content || history[history.length - 1].text) : undefined,
         }, {
-            channel: 'voice',
+            channel: 'chat',
             lang: 'hinglish',
             userMessage: message,
             openerAllowed,
             recentOpener: recentOpeners,
+            hasWorkoutCard,
         });
+        const extraContext = [memorySnippet?.trim(), activitySnippet?.trim()].filter(Boolean).join('\n');
+        const systemPrompt = extraContext ? `${basePrompt}\n\n${extraContext}` : basePrompt;
         const cleanHistory = history && history.length > 0
             ? openerBudget_js_1.OpenerBudget.sanitizeHistory(history.slice(-10), userName)
                 .map((h) => ({

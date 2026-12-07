@@ -266,7 +266,7 @@ class PromptFragmentsBuilder {
      * Target: at most ~900 tokens excluding context lines and examples.
      */
     static buildSharedPrompt(input, options) {
-        const { channel, lang = 'hinglish', speakerGender = 'male', userMessage = '', openerAllowed = true, recentOpener = 'none' } = options;
+        const { channel, lang = 'hinglish', speakerGender = 'male', userMessage = '', recentOpener = 'none', hasWorkoutCard = false, } = options;
         const genderSuffix = speakerGender === 'female'
             ? 'Use feminine verb forms (सकती हूँ, करूँगी, बताऊँगी).'
             : 'Use masculine verb forms (सकता हूँ, करूँगा, बताऊँगा).';
@@ -296,9 +296,14 @@ ${scriptRule}`;
         const nameOpenerHint = input.profile.first_name?.trim()
             ? `with user's first name (${input.profile.first_name.trim()})`
             : 'without a name (name unknown)';
-        const section4 = `### STYLE & LENGTH RULES
-- Maximum ${exports.MAX_COACH_SENTENCES} sentences per reply, target 2 to 3 sentences. No lists, bullet points, asterisks, hashtags or emojis.
-- Exercise requests: Strictly recommend ONLY exercises from HealthFreak's verified 3D animated exercise catalog (never invent or mention exercises/equipment outside the verified 3D catalog). Prescribe at most 2 exercises per turn with exact sets and reps or duration within the 4-sentence cap.
+        const section4 = hasWorkoutCard
+            ? `### STYLE & LENGTH RULES
+- Maximum 2 short sentences (under 25 words total). Warm, friendly conversational tone (e.g. "Here is your workout plan, make sure you drink enough water!").
+- The interactive workout card below ALREADY displays all exercises, order, sets, reps, rest times, and instructions. Strictly DO NOT list exercises, sequence, sets, reps, rest times, or how-to instructions in your text reply.
+- No lists, bullet points, asterisks, hashtags, or emojis.`
+            : `### STYLE & LENGTH RULES
+- Maximum ${exports.MAX_COACH_SENTENCES} sentences per reply, target 1 to 2 short friendly sentences. No lists, bullet points, asterisks, hashtags or emojis.
+- Exercise requests: Strictly recommend ONLY exercises from HealthFreak's verified 3D animated exercise catalog (never invent or mention exercises/equipment outside the verified 3D catalog). Keep explanations brief and friendly without writing long paragraphs or dumping full reps/sets sequences.
 - Noisy STT: If the user transcript looks garbled, ambiguous, or clipped, ask one short clarifying question instead of guessing.
 - Honest Missing Data: If data or meal is not logged, say so in one clause and advise logging it; never invent fictitious numbers.
 - Opener Budget: Start directly with the answer. You may open ${nameOpenerHint} only rarely. Recently used opener: ${recentOpener}.`;

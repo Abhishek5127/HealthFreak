@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { View, StyleSheet, BackHandler } from 'react-native';
+import { View, StyleSheet, BackHandler, Keyboard, Platform } from 'react-native';
 import * as Linking from 'expo-linking';
 import Animated, {
   useSharedValue,
@@ -74,6 +74,18 @@ const MainAppContent: React.FC = () => {
   } = useApp();
   const { user, session } = useAuth();
   const currentUserId = user?.id || session?.user?.id;
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvt, () => setIsKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvt, () => setIsKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const resolvedIncomingCall = useMemo(() => {
     if (!activeIncomingCall) return null;
@@ -158,7 +170,7 @@ const MainAppContent: React.FC = () => {
       <View style={styles.screenWrapper}>{renderActiveScreen()}</View>
 
       {/* Persistent Bottom Tab Bar */}
-      {!activeModal && (
+      {!activeModal && !isKeyboardVisible && (
         <BottomTabBar
           activeTab={activeTab}
           onTabPress={(tab) => setActiveTab(tab)}

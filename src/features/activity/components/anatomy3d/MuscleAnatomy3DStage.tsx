@@ -399,12 +399,6 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
         </View>
       ) : null}
 
-      <View style={styles.hintPillWrap} pointerEvents="none">
-        <View style={styles.hintPill}>
-          <Text style={styles.hintText}>360° 3D</Text>
-        </View>
-      </View>
-
       {userRotated ? (
         <View style={styles.resetCornerWrap}>
           <GlassButton
@@ -457,25 +451,6 @@ const styles = StyleSheet.create({
     color: '#F2A39E',
     fontSize: 10,
     textAlign: 'center',
-  },
-  hintPillWrap: {
-    position: 'absolute',
-    top: 10,
-    left: 12,
-  },
-  hintPill: {
-    backgroundColor: 'rgba(17, 22, 19, 0.72)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  hintText: {
-    color: 'rgba(244, 242, 236, 0.75)',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.5,
   },
   resetCornerWrap: {
     position: 'absolute',
