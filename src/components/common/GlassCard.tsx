@@ -35,6 +35,7 @@ export const GlassCard: React.FC<GlassCardProps> = ({
   contentStyle,
 }) => {
   const theme = getGlassTheme(accentColor);
+  const innerRadius = Math.max(0, borderRadius - 1);
   const flatStyle = StyleSheet.flatten(style) || {};
   const fillsOuter =
     flatStyle.flex !== undefined ||
@@ -48,7 +49,7 @@ export const GlassCard: React.FC<GlassCardProps> = ({
         fillsOuter && styles.fillFlex,
         {
           borderRadius,
-          backgroundColor: theme.substrateColor,
+          backgroundColor: Platform.OS === 'android' ? 'transparent' : theme.substrateColor,
           borderColor: theme.borderColor,
           borderTopColor: theme.borderTopColor,
           borderBottomColor: theme.borderBottomColor,
@@ -57,24 +58,33 @@ export const GlassCard: React.FC<GlassCardProps> = ({
     >
       <View
         pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { borderRadius, overflow: 'hidden' }]}
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderRadius: innerRadius,
+            overflow: 'hidden',
+            backgroundColor: Platform.OS === 'android' ? theme.substrateColor : 'transparent',
+          },
+        ]}
       >
-        <BlurView
-          intensity={Platform.OS === 'ios' ? 60 : 42}
-          tint="dark"
-          style={StyleSheet.absoluteFill}
-        />
+        {Platform.OS === 'ios' ? (
+          <BlurView
+            intensity={60}
+            tint="dark"
+            style={[StyleSheet.absoluteFill, { borderRadius: innerRadius }]}
+          />
+        ) : null}
         <View
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: theme.tintOverlayColor },
+            { borderRadius: innerRadius, backgroundColor: theme.tintOverlayColor },
           ]}
         />
       </View>
 
       <Image
         source={GRAIN_TEXTURE}
-        style={[StyleSheet.absoluteFill, styles.grain, { borderRadius }]}
+        style={[StyleSheet.absoluteFill, styles.grain, { borderRadius: innerRadius }]}
         contentFit="cover"
         pointerEvents="none"
       />
@@ -85,8 +95,8 @@ export const GlassCard: React.FC<GlassCardProps> = ({
           styles.topSheen,
           {
             backgroundColor: theme.topSheenColor,
-            left: Math.max(12, borderRadius * 0.45),
-            right: Math.max(12, borderRadius * 0.45),
+            left: Math.max(10, Math.round(borderRadius * 0.7)),
+            right: Math.max(10, Math.round(borderRadius * 0.7)),
           },
         ]}
       />
@@ -121,9 +131,9 @@ const styles = StyleSheet.create({
   shadow: {
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.3,
+    shadowOpacity: Platform.OS === 'ios' ? 0.3 : 0,
     shadowRadius: 14,
-    elevation: 6,
+    elevation: 0,
   },
   container: {
     borderWidth: 1,

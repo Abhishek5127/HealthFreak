@@ -145,7 +145,7 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
 
               <IOSControlCenterGlassButton
                 title="Start Guided Workout"
-                variant="frostedDark"
+                variant="frostedEmerald"
                 height={48}
                 hideRightIndicator
                 icon={<Play size={14} color="#7AE69E" fill="#7AE69E" />}

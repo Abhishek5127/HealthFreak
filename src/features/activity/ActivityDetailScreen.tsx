@@ -842,9 +842,10 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                     {canSwapRow ? (
                       <GlassCard
                         accentColor="#FFFFFF"
-                        borderRadius={16}
+                        borderRadius={17}
                         onPress={() => handleSwapExerciseAtIndex(idx)}
                         disabled={swappingIndex !== null}
+                        style={styles.overviewIconBtnWrap}
                         contentStyle={styles.overviewIconBtnGlass}
                       >
                         {swappingIndex === idx ? (
@@ -856,7 +857,8 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                     ) : null}
                     <GlassCard
                       accentColor={THEME_GREEN}
-                      borderRadius={16}
+                      borderRadius={17}
+                      style={styles.overviewIconBtnWrap}
                       contentStyle={styles.overviewIconBtnGlass}
                     >
                       <Play size={13} color={THEME_GREEN} fill={THEME_GREEN} />
@@ -1193,9 +1195,12 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 10,
   },
+  overviewIconBtnWrap: {
+    width: 34,
+    height: 34,
+  },
   overviewIconBtnGlass: {
-    width: 32,
-    height: 32,
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

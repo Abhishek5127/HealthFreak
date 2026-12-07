@@ -84,6 +84,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     size === 'xs' ? 32 : size === 'sm' ? 42 : size === 'lg' ? 60 : 52;
   const height = customHeight ?? defaultHeight;
   const borderRadius = customRadius ?? height / 2;
+  const innerRadius = Math.max(0, borderRadius - 1);
 
   const handlePressIn = () => {
     if (disabled || loading) return;
@@ -118,7 +119,6 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         animatedStyle,
         style,
       ]}
-      renderToHardwareTextureAndroid={true}
     >
       <Pressable
         testID={testID}
@@ -134,7 +134,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
             height,
             borderRadius,
             paddingHorizontal: size === 'xs' ? 8 : 14,
-            backgroundColor: theme.substrateColor,
+            backgroundColor: Platform.OS === 'android' ? 'transparent' : theme.substrateColor,
             borderColor: theme.borderColor,
             borderTopColor: theme.borderTopColor,
             borderBottomColor: theme.borderBottomColor,
@@ -142,18 +142,30 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
           containerStyle,
         ]}
       >
-        {/* 1. Underlying Native Frosted Blur */}
-        <View style={[StyleSheet.absoluteFill, { borderRadius, overflow: 'hidden' }]}>
-          <BlurView
-            intensity={Platform.OS === 'ios' ? 65 : 45}
-            tint="dark"
-            style={StyleSheet.absoluteFill}
-          />
+        {/* 1. Underlying Native Frosted Blur (iOS) + Clipped Glass Fill (Android) */}
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              borderRadius: innerRadius,
+              overflow: 'hidden',
+              backgroundColor: Platform.OS === 'android' ? theme.substrateColor : 'transparent',
+            },
+          ]}
+        >
+          {Platform.OS === 'ios' ? (
+            <BlurView
+              intensity={65}
+              tint="dark"
+              style={[StyleSheet.absoluteFill, { borderRadius: innerRadius }]}
+            />
+          ) : null}
           {/* Tint overlay layer for contrast */}
           <View
             style={[
               StyleSheet.absoluteFill,
-              { backgroundColor: theme.tintOverlayColor },
+              { borderRadius: innerRadius, backgroundColor: theme.tintOverlayColor },
             ]}
           />
         </View>
@@ -161,7 +173,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         {/* 2. Micro-etched Sandblasted Glass Grain Noise */}
         <Image
           source={GRAIN_TEXTURE}
-          style={[StyleSheet.absoluteFill, styles.grainTexture, { borderRadius }]}
+          style={[StyleSheet.absoluteFill, styles.grainTexture, { borderRadius: innerRadius }]}
           contentFit="cover"
           pointerEvents="none"
         />
@@ -173,8 +185,8 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
             styles.topSheenLine,
             {
               backgroundColor: theme.topSheenColor,
-              left: Math.max(14, borderRadius * 0.5),
-              right: Math.max(14, borderRadius * 0.5),
+              left: Math.max(10, Math.round(borderRadius * 0.72)),
+              right: Math.max(10, Math.round(borderRadius * 0.72)),
             },
           ]}
         />
@@ -189,7 +201,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         ) : (
           <View style={[styles.contentRow, contentStyle]}>
             {icon && iconPosition === 'left' ? (
-              <View style={styles.leftIconWrapper}>{icon}</View>
+              <View style={[styles.leftIconWrapper, !title && styles.iconOnlyWrapper]}>{icon}</View>
             ) : null}
 
             {title ? (
@@ -213,7 +225,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
             ) : null}
 
             {icon && iconPosition === 'right' ? (
-              <View style={styles.rightIconWrapper}>{icon}</View>
+              <View style={[styles.rightIconWrapper, !title && styles.iconOnlyWrapper]}>{icon}</View>
             ) : null}
 
             {rightIndicator ? (
@@ -230,9 +242,9 @@ const styles = StyleSheet.create({
   shadowContainer: {
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
+    shadowOpacity: Platform.OS === 'ios' ? 0.35 : 0,
     shadowRadius: 14,
-    elevation: 6,
+    elevation: 0,
   },
   glassContainer: {
     alignItems: 'center',
@@ -274,6 +286,10 @@ const styles = StyleSheet.create({
     marginLeft: 8,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iconOnlyWrapper: {
+    marginLeft: 0,
+    marginRight: 0,
   },
   rightIndicatorWrapper: {
     marginLeft: 8,
