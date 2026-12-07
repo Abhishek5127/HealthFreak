@@ -134,7 +134,28 @@ export interface ExerciseMotionSpec {
     | 'sphinx'
     | 'updog'
     | 'march'
-    | 'farmers';
+    | 'farmers'
+    | 'forearm'
+    | 'curtsey'
+    | 'jump'
+    | 'single_leg'
+    | 'ghr'
+    | 'extension'
+    | 'adduction'
+    | 'abduction'
+    | 'single'
+    | 'grip'
+    | 'preacher'
+    | 'spider'
+    | 'concentration'
+    | 'oblique'
+    | 'tuck'
+    | 'arms_chest'
+    | 'situp'
+    | 'star'
+    | 'scissor'
+    | 'high_knee'
+    | 'side_push';
   tempoSec: number;
 }
 
@@ -212,7 +233,10 @@ function classifyExercise(
 
   // 1. NECK
   if (/neck|levator/i.test(name)) {
-    return mk('neck_stretch', 'none', { tempoSec: 3.6 });
+    return mk('neck_stretch', 'none', {
+      variant: /side push/i.test(name) ? 'side_push' : 'default',
+      tempoSec: 3.6,
+    });
   }
 
   // 2. CARDIO & LOCOMOTION
@@ -226,10 +250,16 @@ function classifyExercise(
     return mk('bear_crawl', 'none', { tempoSec: 1.8 });
   }
   if (/(jack jump|star jump|scissor jump|astride jump|jumping jack)/i.test(name)) {
-    return mk('jumping_jack', 'none', { tempoSec: 1.4 });
+    return mk('jumping_jack', 'none', {
+      variant: /star/i.test(name) ? 'star' : /scissor/i.test(name) ? 'scissor' : 'default',
+      tempoSec: 2.4,
+    });
   }
   if (/(skater|walking high knees)/i.test(name)) {
-    return mk('skater_hop', 'none', { tempoSec: 1.6 });
+    return mk('skater_hop', 'none', {
+      variant: /high knee/i.test(name) ? 'high_knee' : 'default',
+      tempoSec: 1.6,
+    });
   }
   if (/treadmill/i.test(name)) {
     return mk('treadmill_walk', 'none', { tempoSec: 1.4 });
@@ -276,6 +306,8 @@ function classifyExercise(
       ? 'scapula'
       : /hindu/i.test(name)
       ? 'hindu'
+      : /lower arms|forearm/i.test(name)
+      ? 'forearm'
       : 'default';
     return mk('pushup', 'none', {
       variant,
@@ -309,7 +341,11 @@ function classifyExercise(
         ? 'bench_dumbbells'
         : 'dumbbells'
       : 'none';
-    return mk('wrist_curl', p, { benchTiltRad: 0, tempoSec: 2.2 });
+    return mk('wrist_curl', p, {
+      benchTiltRad: 1.48,
+      variant: /gripper/i.test(name) ? 'grip' : reverseGrip ? 'reverse' : 'default',
+      tempoSec: 2.2,
+    });
   }
 
   // 6. BICEPS & TRICEPS ISOLATIONS
@@ -325,15 +361,24 @@ function classifyExercise(
         ? 'dumbbells'
         : 'bench_dumbbells'
       : 'bench';
-    return mk(isStanding ? 'bicep_curl' : 'preacher_curl', p, { benchTiltRad: 1.12, tempoSec: 2.7 });
+    return mk(isStanding ? 'bicep_curl' : 'preacher_curl', p, {
+      seated: !isStanding,
+      benchTiltRad: 1.32,
+      variant: /spider/i.test(name)
+        ? 'spider'
+        : /concentration/i.test(name)
+        ? 'concentration'
+        : 'preacher',
+      tempoSec: 2.7,
+    });
   }
   if (/\bcurl\b/i.test(name) && !/leg curl|wrist curl|back curl/i.test(name)) {
-    if (isCable) return mk('bicep_curl', 'cable_low', { tempoSec: 2.7 });
-    if (isEz) return mk('bicep_curl', hasBench ? 'bench_ez_bar' : 'ez_bar', { tempoSec: 2.8 });
-    if (isMachine) return mk('preacher_curl', 'bench', { benchTiltRad: 1.12, tempoSec: 2.8 });
-    if (isBar) return mk('bicep_curl', hasBench ? 'bench_barbell' : 'barbell', { tempoSec: 2.8 });
+    if (isCable) return mk('bicep_curl', 'cable_low', { benchTiltRad: isSeated ? 1.35 : 0, tempoSec: 2.7 });
+    if (isEz) return mk('bicep_curl', hasBench ? 'bench_ez_bar' : 'ez_bar', { benchTiltRad: isIncline ? 0.65 : 1.18, tempoSec: 2.8 });
+    if (isMachine) return mk('preacher_curl', 'bench', { seated: true, benchTiltRad: 1.35, variant: 'preacher', tempoSec: 2.8 });
+    if (isBar) return mk('bicep_curl', hasBench ? 'bench_barbell' : 'barbell', { benchTiltRad: isIncline ? 0.65 : 1.18, tempoSec: 2.8 });
     return mk('bicep_curl', hasBench ? 'bench_dumbbells' : 'dumbbells', {
-      benchTiltRad: isIncline ? 0.65 : 1.15,
+      benchTiltRad: isIncline ? 0.65 : 1.25,
       tempoSec: 2.7,
     });
   }
@@ -354,6 +399,8 @@ function classifyExercise(
       'tricep_overhead',
       isCable
         ? 'cable_high'
+        : isMachine
+        ? 'bench'
         : isEz
         ? hasBench
           ? 'bench_ez_bar'
@@ -367,7 +414,11 @@ function classifyExercise(
           ? 'bench_dumbbells'
           : 'dumbbells'
         : 'none',
-      { benchTiltRad: 1.18, tempoSec: 2.8 }
+      {
+        seated: isSeated || isMachine,
+        benchTiltRad: isMachine ? 1.32 : 1.22,
+        tempoSec: 2.8,
+      }
     );
   }
 
@@ -401,18 +452,27 @@ function classifyExercise(
     return mk('cable_fly', isDecline || /low/i.test(name) ? 'cable_low' : 'cable_mid', { tempoSec: 2.9 });
   }
   if (/\bfly\b/i.test(name) && !/rear|reverse|revers/i.test(name)) {
-    return mk('bench_fly', isDb ? 'bench_dumbbells' : 'bench_dumbbells', {
-      benchTiltRad: isSeated ? 1.15 : isIncline ? 0.56 : 0,
+    return mk('bench_fly', 'bench_dumbbells', {
+      alternating: /one arm|single arm|alternate/i.test(name),
+      seated: isSeated,
+      benchTiltRad: isSeated ? 1.18 : isIncline ? 0.56 : 0,
       tempoSec: 3.0,
     });
   }
   if (/(bench press|chest press|close[-\s]?grip press|wide bench press|floor fly|(?:incline|decline|flat).*\bpress\b)/i.test(name)) {
     if (isCable) return mk('cable_fly', 'cable_mid', { variant: 'close', tempoSec: 2.8 });
+    if (isMachine) {
+      return mk('bench_press_db', 'bench', {
+        seated: isSeated || !isIncline,
+        benchTiltRad: isIncline ? 0.58 : 1.15,
+        tempoSec: 3.0,
+      });
+    }
     if (isDb) {
-      return mk('bench_press_db', 'bench_dumbbells', { tempoSec: 3.0 });
+      return mk('bench_press_db', 'bench_dumbbells', { benchTiltRad: isDecline ? -0.24 : isIncline ? 0.58 : 0, tempoSec: 3.0 });
     }
     return mk('bench_press_bar', isEz ? 'bench_ez_bar' : 'bench_barbell', {
-      benchTiltRad: isMachine && isSeated ? 1.15 : isDecline ? -0.26 : isIncline ? 0.58 : 0,
+      benchTiltRad: isDecline ? -0.26 : isIncline ? 0.58 : 0,
       tempoSec: 3.1,
     });
   }
@@ -421,6 +481,7 @@ function classifyExercise(
   if (/pulldown/i.test(name)) {
     return mk('lat_pulldown', 'cable_high', {
       variant: /straight arm/i.test(name) ? 'front' : isWide ? 'wide' : 'default',
+      standing: isStanding || /straight arm/i.test(name),
       benchTiltRad: 0,
       tempoSec: 2.9,
     });
@@ -433,8 +494,8 @@ function classifyExercise(
   }
   if (/\brow\b/i.test(name) && !/upright|rear delt/i.test(name)) {
     if (isCable) return mk('seated_row', 'cable_mid', { benchTiltRad: 0, tempoSec: 2.8 });
-    if (isBar) return mk('bent_row_bar', hasBench && isIncline ? 'bench_barbell' : 'barbell', { tempoSec: 2.8 });
-    if (isDb) return mk('bent_row_db', hasBench ? 'bench_dumbbells' : 'dumbbells', { tempoSec: 2.7 });
+    if (isBar) return mk('bent_row_bar', hasBench && isIncline ? 'bench_barbell' : 'barbell', { benchTiltRad: isIncline ? 0.58 : 0, tempoSec: 2.8 });
+    if (isDb) return mk('bent_row_db', hasBench ? 'bench_dumbbells' : 'dumbbells', { benchTiltRad: isIncline ? 0.58 : 0, tempoSec: 2.7 });
     return mk('bent_row_db', 'none', { tempoSec: 2.7 });
   }
 
@@ -475,28 +536,51 @@ function classifyExercise(
   }
 
   // 10. LEGS: SQUAT, LUNGE, DEADLIFT, BRIDGE, LEG PRESS/EXT/CURL, HIP, CALVES
+  if (/side plank|side bridge/i.test(name)) {
+    return mk('side_plank', 'none', {
+      variant: /hip abduction|hip adduction/i.test(name) ? 'abduction' : 'default',
+      tempoSec: 3.0,
+    });
+  }
   if (/leg press/i.test(name)) {
-    return mk('leg_press', isBar ? 'bench_barbell' : 'bench', { benchTiltRad: 0.95, tempoSec: 3.1 });
+    return mk('leg_press', 'bench', { benchTiltRad: 0.85, tempoSec: 3.1 });
   }
   if (/leg extension/i.test(name)) {
-    return mk('leg_extension', 'bench', { benchTiltRad: 1.15, tempoSec: 2.7 });
+    return mk('leg_extension', 'bench', { benchTiltRad: 1.48, tempoSec: 2.7 });
   }
   if (/leg curl|glute-ham/i.test(name)) {
-    return mk('leg_curl', isSeated ? 'bench' : 'none', { benchTiltRad: 1.15, tempoSec: 2.8 });
+    const isGhr = /glute-ham|inverse leg curl/i.test(name);
+    return mk('leg_curl', isSeated ? 'bench' : 'none', {
+      benchTiltRad: 1.48,
+      variant: isGhr ? 'ghr' : 'default',
+      tempoSec: 2.8,
+    });
   }
   if (/calf|calves/i.test(name)) {
     if (isSeated) {
-      return mk('calf_raise_seated', isDb ? 'bench_dumbbells' : 'bench', { benchTiltRad: 1.1, tempoSec: 2.2 });
+      return mk('calf_raise_seated', isDb ? 'bench_dumbbells' : 'bench', { benchTiltRad: 1.48, tempoSec: 2.2 });
     }
     return mk(
       'calf_raise_standing',
       isBar ? 'barbell' : isDb ? 'dumbbells' : isCable ? 'cable_low' : 'none',
-      { variant: /donkey/i.test(name) ? 'donkey' : 'default', tempoSec: 2.2 }
+      {
+        variant: /donkey/i.test(name)
+          ? 'donkey'
+          : /single leg|one leg|standing leg calf/i.test(name)
+          ? 'single'
+          : 'default',
+        tempoSec: 2.2,
+      }
     );
   }
   if (/hip abduction|hip adduction|hip extension/i.test(name)) {
     return mk('hip_abduction', isCable ? 'cable_low' : isSeated ? 'bench' : 'none', {
-      benchTiltRad: 1.15,
+      benchTiltRad: 1.48,
+      variant: /extension/i.test(name)
+        ? 'extension'
+        : /adduction/i.test(name)
+        ? 'adduction'
+        : 'abduction',
       tempoSec: 2.5,
     });
   }
@@ -511,18 +595,23 @@ function classifyExercise(
   }
   if (/deadlift|good morning|rack pull/i.test(name)) {
     return mk('deadlift', isBar ? 'barbell' : isDb ? 'dumbbells' : 'none', {
-      variant: /sumo/i.test(name) ? 'sumo' : 'default',
+      variant: /sumo/i.test(name) ? 'sumo' : /single leg|one leg/i.test(name) ? 'single_leg' : 'default',
       tempoSec: 3.3,
     });
   }
   if (/split squat|one leg squat|pistol|single leg squat/i.test(name)) {
+    const isPistol = /pistol|one leg squat|single leg squat/i.test(name);
     return mk('split_squat', isBar ? 'barbell' : isDb ? 'dumbbells' : 'none', {
-      variant: /pistol|one leg squat|single leg squat/i.test(name) ? 'pistol' : 'default',
+      variant: isPistol ? 'pistol' : 'default',
+      alternating: isPistol ? false : alternating,
       tempoSec: 3.0,
     });
   }
   if (/lunge|curtsey/i.test(name)) {
-    return mk('lunge', isBar ? 'barbell' : isDb ? 'dumbbells' : 'none', { tempoSec: 2.9 });
+    return mk('lunge', isBar ? 'barbell' : isDb ? 'dumbbells' : 'none', {
+      variant: /curtsey/i.test(name) ? 'curtsey' : /jump/i.test(name) ? 'jump' : 'default',
+      tempoSec: 2.9,
+    });
   }
   if (/farmers walk/i.test(name)) {
     return mk('squat', 'dumbbells', { variant: 'farmers', tempoSec: 2.0 });
@@ -583,9 +672,20 @@ function classifyExercise(
       ? 'jackknife'
       : /heel toucher/i.test(name)
       ? 'heel_touch'
+      : /hands overhead/i.test(name)
+      ? 'overhead'
+      : /cross body|oblique/i.test(name)
+      ? 'oblique'
+      : /tuck/i.test(name)
+      ? 'tuck'
+      : /arms on chest/i.test(name)
+      ? 'arms_chest'
+      : /sit[-\s]?up/i.test(name)
+      ? 'situp'
       : 'default';
     return mk('crunch', isDecline ? 'bench' : 'none', {
       benchTiltRad: isDecline ? -0.28 : 0,
+      seated: variant === 'lsit' || variant === 'vsit' ? false : isSeated,
       variant,
       tempoSec: 2.6,
     });
