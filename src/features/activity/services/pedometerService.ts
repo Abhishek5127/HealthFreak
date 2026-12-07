@@ -481,6 +481,52 @@ export class PedometerService {
   }
 
   /**
+   * Merges cloud-persisted today's steps and step goal into the local pedometer session
+   * (restores steps after app reinstall, new APK build, or switching/re-logging in devices).
+   */
+  public async mergeCloudTodaySteps(
+    cloudSteps: number,
+    cloudStepGoal?: number,
+    dateStr?: string
+  ): Promise<PedometerState> {
+    const today = getLocalDateString();
+    if (dateStr && dateStr !== today) {
+      return this.getState();
+    }
+
+    if (cloudStepGoal && cloudStepGoal >= 1000) {
+      await StepPersistenceService.setStepGoal(cloudStepGoal);
+    }
+
+    if (!this.currentSession || this.currentSession.date !== today) {
+      this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
+    }
+
+    const safeCloud = Math.max(0, Math.round(cloudSteps || 0));
+    const currentTotal = Math.max(
+      this.maxStepsSeenToday,
+      (this.currentSession.accumulatedSteps || 0) + (this.currentSession.sessionSteps || 0)
+    );
+
+    if (safeCloud > currentTotal) {
+      this.maxStepsSeenToday = safeCloud;
+      this.currentSession.accumulatedSteps = safeCloud;
+      this.currentSession.sessionSteps = 0;
+      this.currentSession.lastUpdated = new Date().toISOString();
+      await StepPersistenceService.saveCurrentSession(this.currentSession);
+
+      const summary = await this.getCurrentTodaySummary();
+      await StepPersistenceService.saveDailySummary({ ...summary, source: 'cloud' });
+      this.notifyListeners(summary);
+    } else if (cloudStepGoal && cloudStepGoal >= 1000) {
+      const summary = await this.getCurrentTodaySummary();
+      this.notifyListeners(summary);
+    }
+
+    return this.getState();
+  }
+
+  /**
    * Adds simulated steps for manual testing, emulator testing, or quick verification.
    */
   public async addSimulatedSteps(count: number): Promise<PedometerState> {

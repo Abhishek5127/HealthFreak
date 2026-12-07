@@ -3,6 +3,7 @@ import multer from 'multer';
 import { GeminiMealVisionProvider } from '../services/geminiVisionService.js';
 import { MealStore } from '../db/mealStore.js';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
+import { SupabaseDb } from '../db/supabaseClient.js';
 import { MealNutritionService } from '../services/nutritionDatabase.js';
 import { MealFollowupService } from '../nutrition/mealFollowupService.js';
 import { FoodItem, MealAnalysisResult } from '../types/meal.js';
@@ -222,7 +223,7 @@ mealRouter.post(
  * Save a confirmed meal to the 30-day diary and update user's daily totals
  * STRICT ZERO-IMAGE RETENTION: Strip any image parameters before persisting!
  */
-mealRouter.post('/', (req: Request, res: Response): void => {
+mealRouter.post('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as AuthenticatedRequest).userId!;
     const mealData = req.body;
@@ -244,8 +245,22 @@ mealRouter.post('/', (req: Request, res: Response): void => {
 
     const savedMeal = mealStore.saveMeal(mealData);
 
-    // Sync into HealthMemoryStore 50-entity model
-    const localDate = (savedMeal.timestamp || new Date().toISOString()).split('T')[0];
+    // Derive local calendar date reliably (client explicit localDate/consumptionDate preferred)
+    const explicitLocalDate =
+      typeof mealData.consumptionDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(mealData.consumptionDate)
+        ? mealData.consumptionDate
+        : typeof mealData.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(mealData.localDate)
+        ? mealData.localDate
+        : null;
+    const localDate =
+      explicitLocalDate ||
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(savedMeal.timestamp || Date.now()));
+
     const memoryMealItems: MealItemEntity[] = (savedMeal.foods || []).map((f: any, idx: number) => ({
       id: f.id || `item_${savedMeal.id}_${idx + 1}`,
       mealId: savedMeal.id,
@@ -256,24 +271,28 @@ mealRouter.post('/', (req: Request, res: Response): void => {
       estimatedQuantity: 1,
       servingUnit: f.servingDescription || 'portion',
       servingCount: 1,
-      estimatedWeightGrams: f.estimatedWeightGrams,
-      minEstimatedWeightGrams: Math.round(f.estimatedWeightGrams * 0.8),
-      mostLikelyEstimatedWeightGrams: f.estimatedWeightGrams,
-      maxEstimatedWeightGrams: Math.round(f.estimatedWeightGrams * 1.2),
+      estimatedWeightGrams: f.estimatedWeightGrams || 100,
+      minEstimatedWeightGrams: Math.round((f.estimatedWeightGrams || 100) * 0.8),
+      mostLikelyEstimatedWeightGrams: f.estimatedWeightGrams || 100,
+      maxEstimatedWeightGrams: Math.round((f.estimatedWeightGrams || 100) * 1.2),
       portionSource: 'user_confirmed',
       portionConfidence: 0.95,
       recognitionConfidence: f.confidence || 0.95,
-      ingredients: (f.visibleIngredients || []).map((vi: string) => ({ name: vi, isInferred: false })),
+      ingredients: [
+        ...(f.visibleIngredients || []).map((vi: string) => ({ name: vi, isInferred: false })),
+        ...(f.inferredIngredients || []).map((ii: string) => ({ name: ii, isInferred: true })),
+      ],
       cookingMethod: f.cookingMethod,
       nutrients: {
-        calories: f.nutrition.calories,
-        protein: f.nutrition.protein,
-        carbohydrates: f.nutrition.carbs,
-        dietaryFiber: f.nutrition.fiber,
-        totalFat: f.nutrition.fat,
-        sodiumMg: f.nutrition.sodium,
-        potassiumMg: f.nutrition.potassium,
-      },
+        calories: f.nutrition?.calories || 0,
+        protein: f.nutrition?.protein || 0,
+        carbohydrates: f.nutrition?.carbs || 0,
+        dietaryFiber: f.nutrition?.fiber || 0,
+        totalFat: f.nutrition?.fat || 0,
+        sugar: f.nutrition?.sugar || 0,
+        sodiumMg: f.nutrition?.sodium || 0,
+        potassiumMg: f.nutrition?.potassium || 0,
+      } as any,
       nutrientSource: 'IFCT_2017',
       nutrientReferenceVersion: '1.0',
       source: 'camera_scan',
@@ -286,31 +305,48 @@ mealRouter.post('/', (req: Request, res: Response): void => {
       consumptionDate: localDate,
       consumptionTimestamp: savedMeal.timestamp || new Date().toISOString(),
       localTimezone: 'Asia/Kolkata',
-      mealCategory: savedMeal.mealType,
+      mealCategory: savedMeal.mealType || 'lunch',
       mealSource: 'camera_scan',
       mealStatus: 'confirmed',
-      mealDescription: savedMeal.mealName,
+      mealDescription: savedMeal.mealName || 'Logged Meal',
       overallAnalysisConfidence: savedMeal.recognitionConfidence || 0.95,
       userConfirmationStatus: 'user_confirmed',
       items: memoryMealItems,
       totalNutrients: {
-        calories: savedMeal.totalNutrition.calories,
-        protein: savedMeal.totalNutrition.proteinGrams,
-        carbohydrates: savedMeal.totalNutrition.carbsGrams,
-        dietaryFiber: savedMeal.totalNutrition.fiberGrams,
-        totalFat: savedMeal.totalNutrition.fatGrams,
-        sodiumMg: savedMeal.totalNutrition.sodiumMg,
-        potassiumMg: savedMeal.totalNutrition.potassiumMg,
-      },
+        calories: savedMeal.totalNutrition?.calories || 0,
+        protein: savedMeal.totalNutrition?.proteinGrams || 0,
+        carbohydrates: savedMeal.totalNutrition?.carbsGrams || 0,
+        dietaryFiber: savedMeal.totalNutrition?.fiberGrams || 0,
+        totalFat: savedMeal.totalNutrition?.fatGrams || 0,
+        sugar: savedMeal.totalNutrition?.sugarGrams || 0,
+        sodiumMg: savedMeal.totalNutrition?.sodiumMg || 0,
+        potassiumMg: savedMeal.totalNutrition?.potassiumMg || 0,
+        proteinPercent: savedMeal.totalNutrition?.proteinPercent,
+        carbsPercent: savedMeal.totalNutrition?.carbsPercent,
+        fatPercent: savedMeal.totalNutrition?.fatPercent,
+      } as any,
       coachInsight: savedMeal.coachInsight,
       createdAt: savedMeal.timestamp || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
-    healthMemoryStore.saveMeal(memoryMeal);
-    const dailySummary = mealStore.getDailySummary(savedMeal.userId);
+    const skipMemoryRemoteSync = Boolean(SupabaseDb.getPool());
+    healthMemoryStore.saveMeal(memoryMeal, skipMemoryRemoteSync);
 
-    console.log(`[Meal API] Meal "${savedMeal.mealName}" saved. Today total: ${dailySummary.caloriesTotal} kcal`);
+    // Persist directly to Supabase PostgreSQL and recompute daily macro snapshot before replying
+    if (SupabaseDb.getPool()) {
+      await SupabaseDb.syncMeal({
+        ...memoryMeal,
+        micronutrients: savedMeal.micronutrients || [],
+        healthBenefits: savedMeal.healthBenefits || [],
+        considerations: savedMeal.considerations || [],
+      });
+      await SupabaseDb.syncDailyMacroRollup(userId, localDate);
+    }
+
+    const dailySummary = mealStore.getDailySummary(savedMeal.userId, localDate);
+
+    console.log(`[Meal API] Meal "${savedMeal.mealName}" persisted for ${localDate}. Today total: ${dailySummary.caloriesTotal} kcal`);
 
     res.json({
       success: true,
@@ -328,14 +364,30 @@ mealRouter.post('/', (req: Request, res: Response): void => {
 
 /**
  * GET /api/meals
- * List meals for user and optional date
+ * List meals for user and optional date (backed by PostgreSQL with in-memory fallback)
  */
-mealRouter.get('/', (req: Request, res: Response): void => {
+mealRouter.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as AuthenticatedRequest).userId!;
-    const date = req.query.date as string | undefined;
+    const date = (req.query.date as string | undefined) ||
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
 
-    const meals = mealStore.getMealsByUser(userId, date);
+    let meals: MealAnalysisResult[] = [];
+    if (SupabaseDb.getPool()) {
+      const dbMeals = await SupabaseDb.getMealsByUser(userId, date);
+      for (const m of dbMeals) {
+        mealStore.saveMeal(m);
+      }
+      meals = dbMeals;
+    } else {
+      meals = mealStore.getMealsByUser(userId, date);
+    }
+
     res.json({
       success: true,
       meals,
@@ -351,12 +403,25 @@ mealRouter.get('/', (req: Request, res: Response): void => {
 
 /**
  * GET /api/meals/daily-summary
- * Get today's nutritional summary vs target
+ * Get today's nutritional summary vs target (backed by PostgreSQL)
  */
-mealRouter.get('/daily-summary', (req: Request, res: Response): void => {
+mealRouter.get('/daily-summary', async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as AuthenticatedRequest).userId!;
-    const date = req.query.date as string | undefined;
+    const date = (req.query.date as string | undefined) ||
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+
+    if (SupabaseDb.getPool()) {
+      const dbMeals = await SupabaseDb.getMealsByUser(userId, date);
+      for (const m of dbMeals) {
+        mealStore.saveMeal(m);
+      }
+    }
 
     const summary = mealStore.getDailySummary(userId, date);
     res.json({
@@ -374,15 +439,21 @@ mealRouter.get('/daily-summary', (req: Request, res: Response): void => {
 
 /**
  * PATCH /api/meals/:mealId
- * Update portion weights or food items in a meal
+ * Update portion weights or food items in a meal (persisted to PostgreSQL)
  */
-mealRouter.patch('/:mealId', (req: Request, res: Response): void => {
+mealRouter.patch('/:mealId', async (req: Request, res: Response): Promise<void> => {
   try {
+    const userId = (req as AuthenticatedRequest).userId!;
     const { mealId } = req.params;
     const updates = req.body;
 
+    if (!mealStore.getMealById(mealId) && SupabaseDb.getPool()) {
+      const dbMeals = await SupabaseDb.getMealsByUser(userId, undefined, 30);
+      for (const m of dbMeals) mealStore.saveMeal(m);
+    }
+
     const updated = mealStore.updateMeal(mealId, updates);
-    if (!updated) {
+    if (!updated || updated.userId !== userId) {
       res.status(404).json({
         success: false,
         error: `Meal ${mealId} not found`,
@@ -390,7 +461,48 @@ mealRouter.patch('/:mealId', (req: Request, res: Response): void => {
       return;
     }
 
-    const dailySummary = mealStore.getDailySummary(updated.userId);
+    const localDate =
+      (updated as any).consumptionDate ||
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(updated.timestamp || Date.now()));
+
+    if (SupabaseDb.getPool()) {
+      await SupabaseDb.syncMeal({
+        id: updated.id,
+        userId: updated.userId,
+        consumptionDate: localDate,
+        consumptionTimestamp: updated.timestamp || new Date().toISOString(),
+        mealCategory: updated.mealType,
+        mealSource: 'camera_scan',
+        mealStatus: 'confirmed',
+        mealDescription: updated.mealName,
+        totalNutrients: {
+          calories: updated.totalNutrition.calories,
+          protein: updated.totalNutrition.proteinGrams,
+          carbohydrates: updated.totalNutrition.carbsGrams,
+          totalFat: updated.totalNutrition.fatGrams,
+          dietaryFiber: updated.totalNutrition.fiberGrams,
+          sugar: updated.totalNutrition.sugarGrams,
+          sodiumMg: updated.totalNutrition.sodiumMg,
+          potassiumMg: updated.totalNutrition.potassiumMg,
+          proteinPercent: updated.totalNutrition.proteinPercent,
+          carbsPercent: updated.totalNutrition.carbsPercent,
+          fatPercent: updated.totalNutrition.fatPercent,
+        },
+        micronutrients: updated.micronutrients || [],
+        healthBenefits: updated.healthBenefits || [],
+        considerations: updated.considerations || [],
+        coachInsight: updated.coachInsight,
+        items: updated.foods || [],
+      });
+      await SupabaseDb.syncDailyMacroRollup(userId, localDate);
+    }
+
+    const dailySummary = mealStore.getDailySummary(updated.userId, localDate);
 
     res.json({
       success: true,
@@ -408,19 +520,37 @@ mealRouter.patch('/:mealId', (req: Request, res: Response): void => {
 
 /**
  * DELETE /api/meals/:mealId
- * Remove a meal and update daily summary
+ * Remove a meal from memory and PostgreSQL and recompute daily macro snapshot
  */
-mealRouter.delete('/:mealId', (req: Request, res: Response): void => {
+mealRouter.delete('/:mealId', async (req: Request, res: Response): Promise<void> => {
   try {
     const { mealId } = req.params;
     const userId = (req as AuthenticatedRequest).userId!;
 
-    const deleted = mealStore.deleteMeal(mealId);
+    const existingMem = mealStore.getMealById(mealId);
+    const deletedMem = mealStore.deleteMeal(mealId);
     healthMemoryStore.deleteMeal(userId, mealId);
-    const dailySummary = mealStore.getDailySummary(userId);
+
+    let dbDeleted = false;
+    let consumptionDate =
+      (existingMem as any)?.consumptionDate ||
+      (existingMem?.timestamp ? existingMem.timestamp.split('T')[0] : undefined);
+
+    if (SupabaseDb.getPool()) {
+      const dbRes = await SupabaseDb.deleteMeal(userId, mealId);
+      dbDeleted = dbRes.deleted;
+      if (dbRes.consumptionDate) {
+        consumptionDate = dbRes.consumptionDate;
+      }
+      if (consumptionDate) {
+        await SupabaseDb.syncDailyMacroRollup(userId, consumptionDate);
+      }
+    }
+
+    const dailySummary = mealStore.getDailySummary(userId, consumptionDate);
 
     res.json({
-      success: deleted,
+      success: deletedMem || dbDeleted,
       dailySummary,
     });
   } catch (err: any) {

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, memo } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback, memo } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,10 @@ import {
   LayoutChangeEvent,
   Platform,
   Image,
+  Animated,
+  Easing,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -206,9 +209,28 @@ ChatBubbleItem.displayName = 'ChatBubbleItem';
 
 const COACH_ALEX_AVATAR = require('../../../assets/coach_alex.png');
 
+const CHAT_INPUT_PROMPT_STORAGE_KEY = '@healthfreak_coach_input_prompt_idx_v1';
+
+// Exact 10 sequential prompts selected by user: [2, 3, 7, 8, 16, 19, 21, 23, 24, 4]
+const SEQUENTIAL_INPUT_PROMPTS: readonly string[] = [
+  'Home sweat or gym today?',
+  'Pick a muscle, let’s go!',
+  'Sore somewhere? Tell me!',
+  'Leg day or chill day?',
+  'Check your macros today?',
+  'Neck or back feeling tight?',
+  'Low energy? Let’s fix it!',
+  'Spill it, Mack’s listening!',
+  'What’s the plan, champ?',
+  'Need a quick stretch?',
+];
+
+const MAX_WAVE_WORDS = 8;
+
 export const CoachChatScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const {
+    activeTab,
     chatMessages,
     isCoachTyping,
     sendChatMessage,
@@ -223,6 +245,79 @@ export const CoachChatScreen: React.FC = () => {
   const [keyboardHeight, setKeyboardHeight] = useState<number>(0);
   const [rootHeight, setRootHeight] = useState<number>(0);
   const [maxRootHeight, setMaxRootHeight] = useState<number>(0);
+  const [promptIndex, setPromptIndex] = useState<number | null>(null);
+
+  const wasChatOpenRef = useRef<boolean>(false);
+  const [wordWaves] = useState<Animated.Value[]>(() =>
+    Array.from({ length: MAX_WAVE_WORDS }, () => new Animated.Value(0))
+  );
+
+  const runSubtleUpwardWave = useCallback(
+    (wordCount: number) => {
+      const count = Math.min(MAX_WAVE_WORDS, Math.max(1, wordCount));
+      for (let i = 0; i < MAX_WAVE_WORDS; i++) {
+        wordWaves[i].stopAnimation();
+        wordWaves[i].setValue(0);
+      }
+
+      const anims = Array.from({ length: count }, (_, idx) =>
+        Animated.timing(wordWaves[idx], {
+          toValue: 1,
+          duration: 460,
+          delay: idx * 45,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        })
+      );
+      Animated.parallel(anims).start();
+    },
+    [wordWaves]
+  );
+
+  // Advance strictly sequentially 1 -> 10 -> 1 each time the user opens the Coach chat
+  useEffect(() => {
+    const isChatOpen = activeTab === 'coach';
+    if (isChatOpen && !wasChatOpenRef.current) {
+      wasChatOpenRef.current = true;
+      let cancelled = false;
+
+      (async () => {
+        let nextIdx = 0;
+        try {
+          const raw = await AsyncStorage.getItem(CHAT_INPUT_PROMPT_STORAGE_KEY);
+          if (raw !== null) {
+            const prevIdx = parseInt(raw, 10);
+            if (!isNaN(prevIdx) && prevIdx >= 0) {
+              nextIdx = (prevIdx + 1) % SEQUENTIAL_INPUT_PROMPTS.length;
+            }
+          }
+          await AsyncStorage.setItem(CHAT_INPUT_PROMPT_STORAGE_KEY, String(nextIdx));
+        } catch {
+          nextIdx = 0;
+        }
+
+        if (!cancelled) {
+          setPromptIndex(nextIdx);
+          const words = SEQUENTIAL_INPUT_PROMPTS[nextIdx].split(' ');
+          runSubtleUpwardWave(words.length);
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!isChatOpen) {
+      wasChatOpenRef.current = false;
+    }
+  }, [activeTab, runSubtleUpwardWave]);
+
+  const activePromptWords = useMemo(() => {
+    if (promptIndex === null) return [];
+    const prompt = SEQUENTIAL_INPUT_PROMPTS[promptIndex % SEQUENTIAL_INPUT_PROMPTS.length];
+    return prompt.split(' ');
+  }, [promptIndex]);
 
   useEffect(() => {
     const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -447,16 +542,47 @@ export const CoachChatScreen: React.FC = () => {
           <Paperclip size={18} color={Colors.textSecondary} />
         </Pressable>
 
-        <TextInput
-          style={styles.textInput}
-          placeholder="Spill it, Mack's listening!"
-          placeholderTextColor={Colors.textMuted}
-          value={inputText}
-          onChangeText={setInputText}
-          multiline={false}
-          returnKeyType="send"
-          onSubmitEditing={handleSend}
-        />
+        <View style={styles.textInputContainer}>
+          {inputText.length === 0 && activePromptWords.length > 0 && (
+            <View pointerEvents="none" style={styles.wavePlaceholderRow}>
+              {activePromptWords.map((word, idx) => {
+                const waveAnim = wordWaves[Math.min(idx, MAX_WAVE_WORDS - 1)];
+                const translateY = waveAnim.interpolate({
+                  inputRange: [0, 0.58, 1],
+                  outputRange: [6, -2.2, 0],
+                });
+                const opacity = waveAnim.interpolate({
+                  inputRange: [0, 0.35, 1],
+                  outputRange: [0, 0.88, 1],
+                });
+                return (
+                  <Animated.Text
+                    key={`${promptIndex}_${idx}_${word}`}
+                    style={[
+                      styles.wavePlaceholderWord,
+                      {
+                        opacity,
+                        transform: [{ translateY }],
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {idx < activePromptWords.length - 1 ? `${word} ` : word}
+                  </Animated.Text>
+                );
+              })}
+            </View>
+          )}
+          <TextInput
+            style={styles.textInput}
+            placeholder=""
+            value={inputText}
+            onChangeText={setInputText}
+            multiline={false}
+            returnKeyType="send"
+            onSubmitEditing={handleSend}
+          />
+        </View>
 
         <Pressable
           style={[
@@ -757,8 +883,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  textInput: {
+  textInputContainer: {
     flex: 1,
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  wavePlaceholderRow: {
+    position: 'absolute',
+    left: 10,
+    right: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'nowrap',
+    overflow: 'hidden',
+  },
+  wavePlaceholderWord: {
+    color: Colors.textMuted,
+    fontSize: Typography.fontSizes.sm,
+    fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  textInput: {
     color: Colors.textPrimary,
     fontSize: Typography.fontSizes.sm,
     fontFamily: Typography.fontFamilies.sansMedium,

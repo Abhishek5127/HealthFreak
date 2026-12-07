@@ -761,7 +761,7 @@ export class HealthMemoryStore {
   // FOOD DIARY OPERATIONS (Transactional & Idempotent)
   // ==========================================
 
-  public saveMeal(meal: MealEntity): MealEntity {
+  public saveMeal(meal: MealEntity, skipRemoteSync: boolean = false): MealEntity {
     // 1. Strict Zero-Image Persistence Check
     const sanitizedMeal = this.sanitizeMealForZeroImagePersistence(meal);
 
@@ -789,9 +789,11 @@ export class HealthMemoryStore {
     this.recalculateDailySummary(sanitizedMeal.userId, sanitizedMeal.consumptionDate);
 
     // 5. Asynchronous dual-write to remote Supabase DB (if configured)
-    SupabaseDb.syncMeal(sanitizedMeal).catch((err) => {
-      console.warn('[HealthMemoryStore] Supabase syncMeal error:', err.message);
-    });
+    if (!skipRemoteSync) {
+      SupabaseDb.syncMeal(sanitizedMeal).catch((err) => {
+        console.warn('[HealthMemoryStore] Supabase syncMeal error:', err.message);
+      });
+    }
 
     return sanitizedMeal;
   }

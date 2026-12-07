@@ -712,6 +712,81 @@ export class SleepService {
   }
 
   /**
+   * Hydrates sleep session and 7-day history from PostgreSQL `sleep_logs` rows on login/rebuild.
+   */
+  public async hydrateFromRemote(remoteLogs: any[]): Promise<void> {
+    if (!Array.isArray(remoteLogs) || remoteLogs.length === 0) return;
+
+    const todayStr = getLocalDateStr(new Date());
+    let changed = false;
+
+    for (const row of remoteLogs) {
+      const dateStr =
+        typeof row.local_date === 'string'
+          ? row.local_date.slice(0, 10)
+          : row.wake_time
+          ? getLocalDateStr(new Date(row.wake_time))
+          : null;
+      if (!dateStr) continue;
+
+      const durationMin = Math.max(
+        1,
+        Math.round(Number(row.duration_hours || 0) * 60)
+      );
+      const bedtimeIso = row.bed_time ? new Date(row.bed_time).toISOString() : '';
+      const wakeTimeIso = row.wake_time ? new Date(row.wake_time).toISOString() : '';
+      const wakeDateObj = row.wake_time ? new Date(row.wake_time) : new Date(`${dateStr}T07:00:00`);
+      const { recoveryScore, qualityLabel } = this.calculateRecoveryScore(durationMin);
+      const deepSleepMinutes = durationMin >= 30 ? Math.round(durationMin * 0.25) : 0;
+      const remSleepMinutes = durationMin >= 30 ? Math.round(durationMin * 0.22) : 0;
+      const lightSleepMinutes = Math.max(0, durationMin - deepSleepMinutes - remSleepMinutes);
+
+      const exists = this.state.history.some((h) => h.date === dateStr);
+      if (!exists) {
+        this.addOrUpdateTodayHistory({
+          id: String(row.id || `sleep_cloud_${dateStr}`),
+          date: dateStr,
+          dayLabel: DAY_NAMES[isNaN(wakeDateObj.getDay()) ? 0 : wakeDateObj.getDay()],
+          bedtimeIso,
+          wakeTimeIso,
+          durationMinutes: durationMin,
+          recoveryScore,
+          qualityLabel,
+          deepSleepMinutes,
+          remSleepMinutes,
+          lightSleepMinutes,
+          source: 'manual',
+        });
+        changed = true;
+      }
+
+      if (
+        dateStr === todayStr &&
+        !this.state.currentSession.isSleeping &&
+        this.state.currentSession.durationMinutes === 0
+      ) {
+        this.state.currentSession = {
+          isSleeping: false,
+          bedtimeIso: bedtimeIso || null,
+          wakeTimeIso: wakeTimeIso || null,
+          durationMinutes: durationMin,
+          recoveryScore,
+          qualityLabel,
+          deepSleepMinutes,
+          remSleepMinutes,
+          lightSleepMinutes,
+        };
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      await this.persist();
+      this.notify();
+    }
+  }
+
+  /**
    * Returns a rolling 7-day window ending today (FIFO):
    * Day 1 (today - 6 days) to Day 7 (today).
    * When day 8 arrives, it becomes Day 7, Day 7 becomes Day 6, Day 2 becomes Day 1, and Day 1 is removed.

@@ -222,6 +222,35 @@ export class SyncService {
   }
 
   /**
+   * Records a daily activity / habit completion toggle and queues for sync.
+   */
+  public async recordHabitToggle(habitKey: string, completed: boolean, localDate?: string): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    await SyncQueue.enqueue('habit_toggle', date, {
+      habit_key: habitKey,
+      completed,
+    });
+    this.triggerDebouncedFlush(1500);
+  }
+
+  /**
+   * Records updated daily streak state and queues for sync.
+   */
+  public async recordStreakUpdate(
+    streakDays: number,
+    lastCompletedDate: string | null,
+    lastActiveDate: string
+  ): Promise<void> {
+    const date = lastActiveDate || getTodayLocalDate();
+    await SyncQueue.enqueue('streak_update', date, {
+      streak_days: streakDays,
+      last_completed_date: lastCompletedDate,
+      last_active_date: lastActiveDate,
+    });
+    this.triggerDebouncedFlush(1500);
+  }
+
+  /**
    * Core flush routine: pulls up to 50 items from queue and posts to /api/health/sync.
    */
   public async flush(): Promise<boolean> {

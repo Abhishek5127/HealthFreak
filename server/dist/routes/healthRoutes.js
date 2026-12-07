@@ -122,6 +122,73 @@ exports.healthRouter.get('/sync-status', authMiddleware_js_1.authenticateSupabas
     }
 });
 /**
+ * GET /api/health/hydrate
+ * Single-call state hydration for fresh app installs / rebuilds / re-logins:
+ * returns profile, today's + 7-day snapshots, today's meals, sleep logs, streak, and completed habits.
+ */
+exports.healthRouter.get('/hydrate', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const localDate = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+            ? req.query.date
+            : bulkSyncService_js_1.BulkSyncService.getTodayInTimezone('Asia/Kolkata');
+        const bundle = await supabaseClient_js_1.SupabaseDb.getHydrationBundle(userId, localDate);
+        res.json({
+            success: true,
+            local_date: localDate,
+            bundle: bundle || {
+                profile: null,
+                todaySnapshot: null,
+                weeklySnapshots: [],
+                todayMeals: [],
+                sleepLogs: [],
+                streakState: null,
+                habitLogs: [],
+            },
+        });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err.message || 'Error hydrating health state' });
+    }
+});
+/**
+ * POST /api/health/streak
+ * Direct persistence for streak counter across rebuilds/logins.
+ */
+exports.healthRouter.post('/streak', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const { streakDays, lastCompletedDate, lastActiveDate } = req.body || {};
+        await supabaseClient_js_1.SupabaseDb.upsertStreakState(userId, Math.max(0, parseInt(String(streakDays || 0), 10) || 0), lastCompletedDate || null, lastActiveDate || bulkSyncService_js_1.BulkSyncService.getTodayInTimezone('Asia/Kolkata'));
+        res.json({ success: true });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err.message || 'Error persisting streak' });
+    }
+});
+/**
+ * POST /api/health/habit
+ * Direct persistence for daily activity / habit completion.
+ */
+exports.healthRouter.post('/habit', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const { localDate, habitKey, completed } = req.body || {};
+        if (!habitKey) {
+            res.status(400).json({ success: false, error: 'habitKey is required' });
+            return;
+        }
+        const effectiveDate = typeof localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(localDate)
+            ? localDate
+            : bulkSyncService_js_1.BulkSyncService.getTodayInTimezone('Asia/Kolkata');
+        await supabaseClient_js_1.SupabaseDb.upsertHabitCompletion(userId, effectiveDate, String(habitKey), Boolean(completed));
+        res.json({ success: true });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err.message || 'Error persisting habit' });
+    }
+});
+/**
  * GET /api/health/daily-snapshots
  * Fetch recent snapshots for a user.
  */

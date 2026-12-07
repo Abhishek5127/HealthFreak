@@ -242,6 +242,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeModal, setActiveModalState] = useState<ModalType>(null);
 
   const navManagerRef = React.useRef<NavigationManager>(new NavigationManager());
+  const completedHabitKeysRef = React.useRef<Set<string>>(new Set());
   const [userProfileState, setUserProfileState] = useState<UserProfile>(initialUserProfile);
   const [waterLoggedMl, setWaterLoggedMl] = useState<number>(0);
   const [waterTargetMl, setWaterTargetMl] = useState<number>(3200);
@@ -803,9 +804,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (latestWorkouts && latestWorkouts.length > 0 && latestWorkouts[0]?.exercises?.length > 0) {
         const { session, item } = workoutToSessionAndItem(latestWorkouts[0]);
+        const hydratedItem =
+          completedHabitKeysRef.current.has(item.id) ? { ...item, completed: true } : item;
         setFeaturedWorkout(session);
-        setActivities([item]);
-        setMetrics(computeProgressMetrics(pedometerService.getState().steps, [item]));
+        setActivities([hydratedItem]);
+        setMetrics(computeProgressMetrics(pedometerService.getState().steps, [hydratedItem]));
         setActivitiesStatus('ready');
         setFeaturedWorkoutStatus('ready');
         setMetricsStatus('ready');
@@ -844,7 +847,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               iconName: 'dumbbell',
               duration: `${todayWorkout.duration_minutes || 30} min`,
               calories: todayWorkout.estimated_calories || 250,
-              completed: false,
+              completed: completedHabitKeysRef.current.has(`activity_plan_${plan.id}`),
               time: '08:00 AM',
               tags: todayWorkout.tags || ['Strength'],
             };
@@ -1172,7 +1175,177 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         } catch {}
 
-        // Push current today's steps & flush outbox now that auth session is active
+        // Flush any queued meals/steps/events FIRST so remote DB reflects latest device actions before hydration
+        await Promise.all([
+          MealScannerService.flushPendingMeals().catch(() => {}),
+          syncService.flush().catch(() => {}),
+          ActivitySyncService.syncActivities(activeUserId).catch(() => {}),
+        ]);
+
+        // Hydrate ALL persisted state from PostgreSQL (/api/health/hydrate)
+        // Restores meals, macros, steps, 7-day history, water, mood, sleep, streak, habits, & biometrics after rebuild/re-login!
+        try {
+          const today = getLocalDateString();
+          const backendUrl = getBackendBaseUrl();
+          const hydrateRes = await fetchWithAuth(
+            `${backendUrl}/api/health/hydrate?date=${encodeURIComponent(today)}`,
+            { headers: { Accept: 'application/json' } }
+          );
+
+          if (hydrateRes.ok && !isCancelled) {
+            const hydrateData = await hydrateRes.json();
+            const bundle = hydrateData?.bundle;
+
+            if (bundle) {
+              // 1. Hydrate Meals & Macros
+              if (Array.isArray(bundle.todayMeals)) {
+                const remoteMeals: MealAnalysisResult[] = bundle.todayMeals;
+                const localMeals = await AppStorage.getTodaysMeals<MealAnalysisResult>([]).catch(() => []);
+                const todayLocalMeals = localMeals.filter((m) => {
+                  const mDate = m.timestamp ? getLocalDateString(new Date(m.timestamp)) : today;
+                  return mDate === today;
+                });
+
+                const byId = new Map<string, MealAnalysisResult>();
+                for (const rm of remoteMeals) byId.set(rm.id, { ...rm, status: 'saved' });
+                for (const lm of todayLocalMeals) {
+                  if (!byId.has(lm.id)) byId.set(lm.id, { ...lm, status: 'saved' });
+                }
+
+                const mergedMeals = Array.from(byId.values()).sort(
+                  (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+                );
+
+                setRecentMeals(mergedMeals);
+                const totals = recalculateDailyNutrition(mergedMeals);
+                setTodaysNutrition((prev) => ({
+                  ...prev,
+                  ...totals,
+                }));
+                AppStorage.setTodaysMeals(mergedMeals).catch(() => {});
+              }
+
+              // 2. Hydrate Today's Steps, 7-day Step History & Biometrics
+              if (bundle.profile) {
+                const p = bundle.profile;
+                pedometerService.setUserBiometrics(
+                  p.height_cm ? Number(p.height_cm) : undefined,
+                  p.weight_kg ? Number(p.weight_kg) : undefined,
+                  p.biological_sex || undefined
+                );
+                if (p.water_goal_ml && Number(p.water_goal_ml) > 0) {
+                  const targetMl = Number(p.water_goal_ml);
+                  setWaterTargetMl(targetMl);
+                  expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_TARGET_ML', String(targetMl)).catch(() => {});
+                }
+                if (p.goal || p.onboarding_completed) {
+                  setUserProfileState((prev) => ({
+                    ...prev,
+                    selectedGoal: p.goal || prev.selectedGoal,
+                    onboardingCompleted: Boolean(p.onboarding_completed) || prev.onboardingCompleted,
+                  }));
+                }
+              }
+
+              if (Array.isArray(bundle.weeklySnapshots)) {
+                const { StepPersistenceService } = await import('../features/activity/services/stepPersistenceService');
+                for (const snap of bundle.weeklySnapshots) {
+                  if (!snap?.local_date) continue;
+                  const sSteps = Number(snap.steps || 0);
+                  await StepPersistenceService.saveDailySummary({
+                    date: String(snap.local_date).slice(0, 10),
+                    steps: sSteps,
+                    stepGoal: Number(snap.step_goal || 10000),
+                    distanceMeters: Math.round(sSteps * 0.74),
+                    caloriesBurned: Math.round(sSteps * 70 * 0.0005),
+                    activeMinutes: Number(snap.active_minutes || 0),
+                    source: 'cloud',
+                    updatedAt: snap.updated_at || new Date().toISOString(),
+                  });
+                }
+              }
+
+              if (bundle.todaySnapshot) {
+                const tSnap = bundle.todaySnapshot;
+                const cloudSteps = Number(tSnap.steps || 0);
+                const cloudGoal = Number(tSnap.step_goal || bundle.profile?.step_goal || 10000);
+                await pedometerService.mergeCloudTodaySteps(cloudSteps, cloudGoal, today);
+
+                // Hydrate Water Logged (keep highest between local widget, storage, and cloud)
+                const rawLocalWater = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED').catch(() => null);
+                const savedWaterDate = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED_DATE').catch(() => null);
+                const localWater = savedWaterDate === today && rawLocalWater ? parseInt(rawLocalWater, 10) || 0 : 0;
+                const cloudWater = Number(tSnap.water_ml || 0);
+                const effectiveWater = Math.max(localWater, cloudWater);
+                if (effectiveWater > 0) {
+                  setWaterLoggedMl(effectiveWater);
+                  expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', String(effectiveWater)).catch(() => {});
+                  expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
+                  syncWidgetStateToHomeScreen(effectiveWater, Number(bundle.profile?.water_goal_ml || waterTargetMl)).catch(() => {});
+                  syncService.updateImmediateState({ water_ml: effectiveWater });
+                }
+
+                // Hydrate Mood Check-in
+                if (tSnap.mood) {
+                  setUserProfileState((prev) => ({
+                    ...prev,
+                    currentMood: tSnap.mood as CheckInMood,
+                  }));
+                }
+
+                // Also restore calorie_target if set in snapshot
+                if (tSnap.calorie_target && Number(tSnap.calorie_target) > 0) {
+                  setTodaysNutrition((prev) => ({
+                    ...prev,
+                    caloriesTarget: Math.round(Number(tSnap.calorie_target)),
+                  }));
+                }
+              }
+
+              // Refresh weekly steps graph from updated persistence
+              pedometerService.getWeeklyStepsData().then((wData) => {
+                if (!isCancelled) setWeeklySteps(wData);
+              }).catch(() => {});
+
+              // 3. Hydrate Sleep History & Today Sleep Session
+              if (Array.isArray(bundle.sleepLogs) && bundle.sleepLogs.length > 0) {
+                await sleepService.hydrateFromRemote(bundle.sleepLogs);
+                setSleepSession(sleepService.getSession());
+                setSleepHistory(sleepService.getHistory());
+              }
+
+              // 4. Hydrate Streak Days
+              if (bundle.streakState) {
+                const hydratedStreak = await streakService.hydrateFromRemote(bundle.streakState);
+                setUserProfileState((prev) => ({
+                  ...prev,
+                  streakDays: hydratedStreak,
+                }));
+              }
+
+              // 5. Hydrate Completed Activities / Habits for today
+              if (Array.isArray(bundle.habitLogs) && bundle.habitLogs.length > 0) {
+                const completedKeys = new Set<string>(
+                  bundle.habitLogs.filter((h: any) => h.completed).map((h: any) => String(h.habit_key))
+                );
+                completedHabitKeysRef.current = completedKeys;
+                if (completedKeys.size > 0) {
+                  setActivities((prev) => {
+                    const updated = prev.map((act) =>
+                      completedKeys.has(act.id) ? { ...act, completed: true } : act
+                    );
+                    setMetrics(computeProgressMetrics(pedometerService.getState().steps, updated));
+                    return updated;
+                  });
+                }
+              }
+            }
+          }
+        } catch (hydErr: any) {
+          console.warn('[AppContext] Cloud hydration fallback:', hydErr?.message);
+        }
+
+        // Push current today's steps & flush outbox now that auth session & hydration completed
         try {
           const summary = await pedometerService.getCurrentTodaySummary();
           if (summary && summary.steps > 0) {
@@ -1221,13 +1394,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 syncService.recordWaterDelta(deltaSum, effectiveWater, today).catch(() => {});
               }
             }
-            if (typeof effectiveWater === 'number') {
-              setWaterLoggedMl((prev) =>
-                prev !== effectiveWater ? effectiveWater : prev
-              );
-              if (effectiveWater > 0) {
-                syncService.updateImmediateState({ water_ml: effectiveWater });
-              }
+            if (typeof effectiveWater === 'number' && effectiveWater > 0) {
+              setWaterLoggedMl((prev) => {
+                const next = Math.max(prev, effectiveWater);
+                if (next !== prev) {
+                  syncService.updateImmediateState({ water_ml: next });
+                }
+                return next;
+              });
             }
             if (widgetState.waterTargetMl && widgetState.waterTargetMl > 0) {
               setWaterTargetMl((prev) =>
@@ -1270,10 +1444,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toggleActivityCompletion = (id: string) => {
     triggerHaptic('success');
+    const today = getLocalDateString();
     setActivities((prev) => {
-      const updated = prev.map((act) =>
-        act.id === id ? { ...act, completed: !act.completed } : act
-      );
+      let toggledCompleted: boolean | null = null;
+      const updated = prev.map((act) => {
+        if (act.id === id) {
+          toggledCompleted = !act.completed;
+          return { ...act, completed: toggledCompleted };
+        }
+        return act;
+      });
+
+      if (toggledCompleted !== null) {
+        if (toggledCompleted) {
+          completedHabitKeysRef.current.add(id);
+        } else {
+          completedHabitKeysRef.current.delete(id);
+        }
+        syncService.recordHabitToggle(id, toggledCompleted, today).catch(() => {});
+        const backendUrl = getBackendBaseUrl();
+        fetchWithAuth(`${backendUrl}/api/health/habit`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ localDate: today, habitKey: id, completed: toggledCompleted }),
+        }).catch(() => {});
+      }
 
       setMetrics(computeProgressMetrics(pedometerState.steps, updated));
 

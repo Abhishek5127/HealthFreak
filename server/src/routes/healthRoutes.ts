@@ -138,6 +138,81 @@ healthRouter.get('/sync-status', authenticateSupabaseToken as any, async (req: R
 });
 
 /**
+ * GET /api/health/hydrate
+ * Single-call state hydration for fresh app installs / rebuilds / re-logins:
+ * returns profile, today's + 7-day snapshots, today's meals, sleep logs, streak, and completed habits.
+ */
+healthRouter.get('/hydrate', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const localDate =
+      typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+        ? req.query.date
+        : BulkSyncService.getTodayInTimezone('Asia/Kolkata');
+
+    const bundle = await SupabaseDb.getHydrationBundle(userId, localDate);
+    res.json({
+      success: true,
+      local_date: localDate,
+      bundle: bundle || {
+        profile: null,
+        todaySnapshot: null,
+        weeklySnapshots: [],
+        todayMeals: [],
+        sleepLogs: [],
+        streakState: null,
+        habitLogs: [],
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || 'Error hydrating health state' });
+  }
+});
+
+/**
+ * POST /api/health/streak
+ * Direct persistence for streak counter across rebuilds/logins.
+ */
+healthRouter.post('/streak', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const { streakDays, lastCompletedDate, lastActiveDate } = req.body || {};
+    await SupabaseDb.upsertStreakState(
+      userId,
+      Math.max(0, parseInt(String(streakDays || 0), 10) || 0),
+      lastCompletedDate || null,
+      lastActiveDate || BulkSyncService.getTodayInTimezone('Asia/Kolkata')
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || 'Error persisting streak' });
+  }
+});
+
+/**
+ * POST /api/health/habit
+ * Direct persistence for daily activity / habit completion.
+ */
+healthRouter.post('/habit', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const { localDate, habitKey, completed } = req.body || {};
+    if (!habitKey) {
+      res.status(400).json({ success: false, error: 'habitKey is required' });
+      return;
+    }
+    const effectiveDate =
+      typeof localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(localDate)
+        ? localDate
+        : BulkSyncService.getTodayInTimezone('Asia/Kolkata');
+    await SupabaseDb.upsertHabitCompletion(userId, effectiveDate, String(habitKey), Boolean(completed));
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || 'Error persisting habit' });
+  }
+});
+
+/**
  * GET /api/health/daily-snapshots
  * Fetch recent snapshots for a user.
  */

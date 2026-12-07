@@ -8,7 +8,9 @@ export type SyncEventType =
   | 'exercise_completed'
   | 'mood_checkin'
   | 'sleep_session'
-  | 'weight_entry';
+  | 'weight_entry'
+  | 'habit_toggle'
+  | 'streak_update';
 
 export interface SyncEvent {
   id: string; // Unique client event UUID

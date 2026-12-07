@@ -131,8 +131,10 @@ export class StepPersistenceService {
 
       await expoSecureStoreAdapter.setItem(KEYS.HISTORY, JSON.stringify(history));
 
-      // Also queue for offline cloud sync
-      await this.queuePendingSync(summary);
+      // Also queue for offline cloud sync (only for local device records, never echo cloud history)
+      if (summary.source !== 'cloud') {
+        await this.queuePendingSync(summary);
+      }
     } catch (err) {
       console.warn('[StepPersistence] Error saving daily summary:', err);
     }

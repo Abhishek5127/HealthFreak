@@ -1,4 +1,5 @@
 import { expoSecureStoreAdapter } from './auth/secureStorageAdapter';
+import { syncService } from '../sync/syncService';
 
 export interface StreakState {
   streakDays: number;
@@ -140,6 +141,9 @@ export class StreakService {
         }
         this.state.lastCompletedDate = today;
         await this.persist();
+        syncService
+          .recordStreakUpdate(this.state.streakDays, this.state.lastCompletedDate, this.state.lastActiveDate)
+          .catch(() => {});
         this.notify();
       }
     } else {
@@ -148,8 +152,45 @@ export class StreakService {
         this.state.streakDays = Math.max(0, this.state.streakDays - 1);
         this.state.lastCompletedDate = null;
         await this.persist();
+        syncService
+          .recordStreakUpdate(this.state.streakDays, this.state.lastCompletedDate, this.state.lastActiveDate)
+          .catch(() => {});
         this.notify();
       }
+    }
+
+    return this.state.streakDays;
+  }
+
+  /**
+   * Hydrates streak state from PostgreSQL on login / APK rebuild.
+   */
+  public async hydrateFromRemote(remote: Partial<StreakState> | null | undefined): Promise<number> {
+    if (!remote || typeof remote.streakDays !== 'number') {
+      return this.state.streakDays;
+    }
+
+    const today = getTodayKey();
+    const yesterday = getYesterdayKey();
+    const isRemoteValid =
+      remote.lastCompletedDate === today || remote.lastCompletedDate === yesterday;
+
+    if (!isRemoteValid) {
+      return this.state.streakDays;
+    }
+
+    const remoteStreak = Math.max(0, remote.streakDays);
+    if (
+      remoteStreak > this.state.streakDays ||
+      (remote.lastCompletedDate === today && this.state.lastCompletedDate !== today)
+    ) {
+      this.state = {
+        streakDays: remoteStreak,
+        lastCompletedDate: remote.lastCompletedDate ?? null,
+        lastActiveDate: today,
+      };
+      await this.persist();
+      this.notify();
     }
 
     return this.state.streakDays;

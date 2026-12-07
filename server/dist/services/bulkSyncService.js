@@ -130,6 +130,22 @@ class BulkSyncService {
                         result.processed_events++;
                         break;
                     }
+                    case 'habit_toggle': {
+                        const habitKey = String(p.habit_key || p.habitKey || '').trim();
+                        if (habitKey) {
+                            await supabaseClient_js_1.SupabaseDb.upsertHabitCompletion(userId, date, habitKey, Boolean(p.completed));
+                            result.processed_events++;
+                        }
+                        break;
+                    }
+                    case 'streak_update': {
+                        const streakDays = Math.max(0, parseInt(String(p.streak_days ?? p.streakDays ?? 0), 10) || 0);
+                        const lastCompletedDate = p.last_completed_date ?? p.lastCompletedDate ?? null;
+                        const lastActiveDate = p.last_active_date ?? p.lastActiveDate ?? date;
+                        await supabaseClient_js_1.SupabaseDb.upsertStreakState(userId, streakDays, lastCompletedDate, lastActiveDate);
+                        result.processed_events++;
+                        break;
+                    }
                     default:
                         // Unknown event type, attempt generic snapshot fallback if metrics present
                         if (p.steps !== undefined || p.water_ml !== undefined) {

@@ -9,6 +9,11 @@ import {
 import { getAuthHeaders, fetchWithAuth, getAccessToken, APP_VERSION } from './apiClient';
 import { supabase } from './supabaseClient';
 import { getBackendBaseUrl } from './aiChatService';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getLocalDateString } from '../features/activity/utils/stepDateUtils';
+
+const PENDING_MEALS_KEY = '@healthfreak:pending_meals_sync:v1';
+const PENDING_MEAL_DELETES_KEY = '@healthfreak:pending_meal_deletes:v1';
 
 export { getAuthHeaders };
 export { getBackendBaseUrl };
@@ -383,28 +388,137 @@ export class MealScannerService {
     };
   }
 
+  private static async queuePendingMealSave(meal: MealAnalysisResult & { consumptionDate?: string }): Promise<void> {
+    try {
+      const raw = await AsyncStorage.getItem(PENDING_MEALS_KEY);
+      const list: any[] = raw ? JSON.parse(raw) : [];
+      const filtered = list.filter((m) => m?.id !== meal.id);
+      filtered.push(meal);
+      await AsyncStorage.setItem(PENDING_MEALS_KEY, JSON.stringify(filtered));
+    } catch {}
+  }
+
+  private static async removePendingMealSave(mealId: string): Promise<void> {
+    try {
+      const raw = await AsyncStorage.getItem(PENDING_MEALS_KEY);
+      if (!raw) return;
+      const list: any[] = JSON.parse(raw);
+      await AsyncStorage.setItem(
+        PENDING_MEALS_KEY,
+        JSON.stringify(list.filter((m) => m?.id !== mealId))
+      );
+    } catch {}
+  }
+
+  private static async queuePendingMealDelete(mealId: string): Promise<void> {
+    try {
+      await this.removePendingMealSave(mealId);
+      const raw = await AsyncStorage.getItem(PENDING_MEAL_DELETES_KEY);
+      const list: string[] = raw ? JSON.parse(raw) : [];
+      if (!list.includes(mealId)) {
+        list.push(mealId);
+        await AsyncStorage.setItem(PENDING_MEAL_DELETES_KEY, JSON.stringify(list));
+      }
+    } catch {}
+  }
+
   /**
-   * Save confirmed meal to diary
+   * Flushes any offline-queued meal saves/deletes to PostgreSQL on reconnect/login.
+   */
+  public static async flushPendingMeals(): Promise<void> {
+    const backendBase = getBackendBaseUrl();
+    try {
+      const rawDeletes = await AsyncStorage.getItem(PENDING_MEAL_DELETES_KEY);
+      if (rawDeletes) {
+        const delIds: string[] = JSON.parse(rawDeletes);
+        const remainingDeletes: string[] = [];
+        for (const id of delIds) {
+          try {
+            const res = await fetchWithAuth(`${backendBase}/api/meals/${id}`, { method: 'DELETE' });
+            if (!res.ok && res.status !== 404) {
+              remainingDeletes.push(id);
+            }
+          } catch {
+            remainingDeletes.push(id);
+          }
+        }
+        await AsyncStorage.setItem(PENDING_MEAL_DELETES_KEY, JSON.stringify(remainingDeletes));
+      }
+    } catch {}
+
+    try {
+      const rawSaves = await AsyncStorage.getItem(PENDING_MEALS_KEY);
+      if (rawSaves) {
+        const saves: any[] = JSON.parse(rawSaves);
+        const remainingSaves: any[] = [];
+        for (const m of saves) {
+          try {
+            const res = await fetchWithAuth(`${backendBase}/api/meals`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(m),
+            });
+            if (!res.ok) {
+              remainingSaves.push(m);
+            }
+          } catch {
+            remainingSaves.push(m);
+          }
+        }
+        await AsyncStorage.setItem(PENDING_MEALS_KEY, JSON.stringify(remainingSaves));
+      }
+    } catch {}
+  }
+
+  /**
+   * Fetches meals persisted in PostgreSQL for a date (returns null on network failure).
+   */
+  public static async fetchMeals(dateStr?: string): Promise<MealAnalysisResult[] | null> {
+    const backendBase = getBackendBaseUrl();
+    const targetDate = dateStr || getLocalDateString();
+    try {
+      const response = await fetchWithAuth(`${backendBase}/api/meals?date=${encodeURIComponent(targetDate)}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        return Array.isArray(data?.meals) ? data.meals : [];
+      }
+    } catch (err) {
+      console.log('[MealScannerService] fetchMeals offline fallback:', err);
+    }
+    return null;
+  }
+
+  /**
+   * Save confirmed meal to diary (with offline outbox fallback if server unreachable)
    */
   public static async saveMeal(meal: MealAnalysisResult): Promise<{ meal: MealAnalysisResult; dailySummary?: DailyNutritionSummary }> {
     const backendBase = getBackendBaseUrl();
+    const consumptionDate = meal.timestamp
+      ? getLocalDateString(new Date(meal.timestamp))
+      : getLocalDateString();
+    const payload = { ...meal, status: 'saved' as const, consumptionDate };
+
     try {
       const response = await fetchWithAuth(`${backendBase}/api/meals`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(meal),
+        body: JSON.stringify(payload),
       });
 
       if (response.ok) {
         const data = await response.json();
+        await this.removePendingMealSave(meal.id);
         return { meal: data.meal, dailySummary: data.dailySummary };
       }
     } catch (err) {
-      console.log('[MealScannerService] Saved meal locally:', err);
+      console.log('[MealScannerService] Queued meal for retry:', err);
     }
 
+    await this.queuePendingMealSave(payload);
     return { meal: { ...meal, status: 'saved' } };
   }
 
@@ -414,7 +528,7 @@ export class MealScannerService {
   public static async fetchDailySummary(_userId: string = ''): Promise<DailyNutritionSummary | null> {
     const backendBase = getBackendBaseUrl();
     try {
-      const response = await fetchWithAuth(`${backendBase}/api/meals/daily-summary`);
+      const response = await fetchWithAuth(`${backendBase}/api/meals/daily-summary?date=${encodeURIComponent(getLocalDateString())}`);
       if (response.ok) {
         const data = await response.json();
         return data.summary;
@@ -426,18 +540,23 @@ export class MealScannerService {
   }
 
   /**
-   * Delete meal
+   * Delete meal (with offline delete queue fallback)
    */
   public static async deleteMeal(mealId: string, _userId: string = ''): Promise<boolean> {
     const backendBase = getBackendBaseUrl();
+    await this.removePendingMealSave(mealId);
     try {
       const response = await fetchWithAuth(`${backendBase}/api/meals/${mealId}`, {
         method: 'DELETE',
       });
-      return response.ok;
+      if (response.ok || response.status === 404) {
+        return true;
+      }
     } catch {
-      return true;
+      // Queue delete so next sync removes it from Postgres
     }
+    await this.queuePendingMealDelete(mealId);
+    return true;
   }
 
   /**

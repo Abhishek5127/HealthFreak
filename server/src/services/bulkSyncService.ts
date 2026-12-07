@@ -3,7 +3,15 @@ import { randomUUID } from 'crypto';
 
 export interface SyncEvent {
   event_id?: string;
-  event_type: 'daily_snapshot' | 'water_delta' | 'exercise_completed' | 'mood_checkin' | 'sleep_session' | 'weight_entry';
+  event_type:
+    | 'daily_snapshot'
+    | 'water_delta'
+    | 'exercise_completed'
+    | 'mood_checkin'
+    | 'sleep_session'
+    | 'weight_entry'
+    | 'habit_toggle'
+    | 'streak_update';
   local_date: string; // YYYY-MM-DD
   payload?: any;
   [key: string]: any;
@@ -174,6 +182,22 @@ export class BulkSyncService {
           }
           case 'weight_entry': {
             await this.upsertWeightEvent(pool, userId, date, eventId, p);
+            result.processed_events++;
+            break;
+          }
+          case 'habit_toggle': {
+            const habitKey = String(p.habit_key || p.habitKey || '').trim();
+            if (habitKey) {
+              await SupabaseDb.upsertHabitCompletion(userId, date, habitKey, Boolean(p.completed));
+              result.processed_events++;
+            }
+            break;
+          }
+          case 'streak_update': {
+            const streakDays = Math.max(0, parseInt(String(p.streak_days ?? p.streakDays ?? 0), 10) || 0);
+            const lastCompletedDate = p.last_completed_date ?? p.lastCompletedDate ?? null;
+            const lastActiveDate = p.last_active_date ?? p.lastActiveDate ?? date;
+            await SupabaseDb.upsertStreakState(userId, streakDays, lastCompletedDate, lastActiveDate);
             result.processed_events++;
             break;
           }
