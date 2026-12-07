@@ -237,7 +237,7 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { profile: authProfile, updateProfileState } = useAuth();
+  const { profile: authProfile, authState, updateProfileState } = useAuth();
   const [activeTab, setActiveTabState] = useState<TabType>('home');
   const [activeModal, setActiveModalState] = useState<ModalType>(null);
 
@@ -740,7 +740,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const next = prev.map((m) => {
         if (m.workoutActivity?.id === updatedWorkout.id) {
           changed = true;
-          return { ...m, workoutActivity: updatedWorkout };
+          const updatedMsg: ChatMessage = {
+            ...m,
+            workoutActivity: updatedWorkout,
+            actionLink: m.actionLink || {
+              type: 'open_workout',
+              label: 'Start Guided Workout',
+              workoutId: updatedWorkout.id,
+            },
+          };
+          saveChatMessageToBackend({
+            id: updatedMsg.id,
+            sender: updatedMsg.sender,
+            text: updatedMsg.text,
+            timestampIso: updatedMsg.tsIso,
+            workoutActivity: updatedWorkout,
+            actionLink: updatedMsg.actionLink,
+            suggestions: updatedMsg.suggestions,
+          }).catch(() => {});
+          return updatedMsg;
         }
         return m;
       });
@@ -900,45 +918,141 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async function loadUserAssessmentAndSync() {
       const activeUserId = authProfile?.id;
       if (!activeUserId) {
-        setChatMessages([]);
+        if (authState === 'logged_out') {
+          setChatMessages([]);
+        }
         return;
       }
 
       // Load active plan from backend with valid auth session
       fetchActivePlan().catch(() => {});
 
-      // Fetch persisted chat history from PostgreSQL (survives logout & app reinstall)
-      fetchChatHistoryFromBackend(100)
-        .then(async (remoteMessages) => {
+      // Fetch persisted chat history + recent coach workouts so workout cards never vanish
+      Promise.all([
+        fetchChatHistoryFromBackend(100),
+        fetchLatestWorkoutActivitiesApi(15).catch(() => []),
+        AppStorage.getChatMessages<ChatMessage>([]).catch(() => [] as ChatMessage[]),
+        AsyncStorage.getItem('@healthfreak_chat_user_id').catch(() => null),
+      ])
+        .then(async ([remoteMessages, recentWorkouts, storedLocalChats, prevChatUserId]) => {
           if (isCancelled) return;
+          const isSameUserCache = !prevChatUserId || prevChatUserId === activeUserId;
+          await AsyncStorage.setItem('@healthfreak_chat_user_id', activeUserId).catch(() => {});
+
+          const usableLocalChats = isSameUserCache && Array.isArray(storedLocalChats) ? storedLocalChats : [];
+          const localById = new Map<string, ChatMessage>();
+          for (const lm of usableLocalChats) {
+            if (lm?.id) localById.set(lm.id, lm);
+          }
+
+          const usedWorkoutIds = new Set<string>();
+          for (const m of remoteMessages) {
+            const linked = m.workoutActivity?.id || m.actionLink?.workoutId;
+            if (linked) usedWorkoutIds.add(String(linked));
+          }
+
           const formattedRemote: ChatMessage[] = remoteMessages.map((m) => {
             const parsedDate = new Date(m.timestamp);
             const displayTime = isNaN(parsedDate.getTime())
               ? ''
               : parsedDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const localMatch = localById.get(m.id);
+
+            let workoutActivity = m.workoutActivity || localMatch?.workoutActivity;
+            let actionLink = m.actionLink || localMatch?.actionLink;
+            const suggestions =
+              Array.isArray(m.suggestions) && m.suggestions.length > 0
+                ? m.suggestions
+                : localMatch?.suggestions;
+
+            // Backfill unlinked coach replies with matching workout generated within [-60s, +15s]
+            if (m.sender === 'coach' && !workoutActivity && recentWorkouts.length > 0 && !isNaN(parsedDate.getTime())) {
+              const msgMs = parsedDate.getTime();
+              let matched: WorkoutActivityData | undefined;
+              let bestDiff = Infinity;
+              for (const w of recentWorkouts) {
+                if (!w?.id || usedWorkoutIds.has(w.id) || w.source !== 'ai_coach' || !w.createdAt) continue;
+                const wMs = new Date(w.createdAt).getTime();
+                if (isNaN(wMs)) continue;
+                const diff = msgMs - wMs;
+                if (diff >= -15000 && diff <= 60000 && Math.abs(diff) < bestDiff) {
+                  bestDiff = Math.abs(diff);
+                  matched = w;
+                }
+              }
+              if (matched) {
+                usedWorkoutIds.add(matched.id);
+                workoutActivity = matched;
+              }
+            }
+
+            if (workoutActivity && !actionLink) {
+              actionLink = {
+                type: 'open_workout',
+                label: 'Start Guided Workout',
+                workoutId: workoutActivity.id,
+              };
+            }
+
             return {
               id: m.id,
               sender: m.sender,
               text: m.text,
               timestamp: displayTime,
+              tsIso: !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined,
+              ...(workoutActivity ? { workoutActivity } : {}),
+              ...(actionLink ? { actionLink } : {}),
+              ...(suggestions ? { suggestions } : {}),
             };
           });
 
-          const prevChatUserId = await AsyncStorage.getItem('@healthfreak_chat_user_id').catch(() => null);
-          const isSameUserCache = prevChatUserId === activeUserId;
-          await AsyncStorage.setItem('@healthfreak_chat_user_id', activeUserId).catch(() => {});
-
           setChatMessages((prev) => {
+            // Preserve any cached/state messages if remote returned empty due to transient offline error
+            if (formattedRemote.length === 0 && isSameUserCache) {
+              const fallbackList = prev.length > 0 ? prev : usableLocalChats;
+              if (fallbackList.length > 0) {
+                AppStorage.setChatMessages(fallbackList).catch(() => {});
+                return fallbackList;
+              }
+            }
+
             const remoteIds = new Set(formattedRemote.map((m) => m.id));
+            const liveMap = new Map<string, ChatMessage>();
+            for (const m of usableLocalChats) liveMap.set(m.id, m);
+            if (isSameUserCache) {
+              for (const m of prev) liveMap.set(m.id, m);
+            }
+
+            const enrichedRemote = formattedRemote.map((rm) => {
+              const live = liveMap.get(rm.id);
+              const workoutActivity = rm.workoutActivity || live?.workoutActivity;
+              const actionLink = rm.actionLink || live?.actionLink;
+              const suggestions = rm.suggestions?.length ? rm.suggestions : live?.suggestions;
+              return {
+                ...rm,
+                ...(workoutActivity ? { workoutActivity } : {}),
+                ...(actionLink ? { actionLink } : {}),
+                ...(suggestions ? { suggestions } : {}),
+              };
+            });
+
             const localOnly = isSameUserCache
-              ? prev.filter(
+              ? Array.from(liveMap.values()).filter(
                   (m) =>
                     !remoteIds.has(m.id) &&
                     m.text.trim().length > 0 &&
                     !m.text.startsWith('Error: Could not retrieve AI response')
                 )
               : [];
-            const merged = [...formattedRemote, ...localOnly].slice(-100);
+
+            const merged = [...enrichedRemote, ...localOnly]
+              .sort((a, b) => {
+                const ta = a.tsIso ? new Date(a.tsIso).getTime() : 0;
+                const tb = b.tsIso ? new Date(b.tsIso).getTime() : 0;
+                if (ta && tb && ta !== tb) return ta - tb;
+                return 0;
+              })
+              .slice(-100);
             AppStorage.setChatMessages(merged).catch(() => {});
             return merged;
           });
@@ -1076,7 +1190,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       isCancelled = true;
     };
-  }, [authProfile?.id, authProfile?.onboardingCompleted]);
+  }, [authProfile?.id, authProfile?.onboardingCompleted, authState]);
 
   // Sync hydration, steps & snapshot when app comes to foreground
   useEffect(() => {
@@ -1179,11 +1293,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     triggerHaptic('selection');
     const randSuffix = Math.random().toString(36).slice(2, 7);
+    const userNow = new Date();
     const userMsg: ChatMessage = {
       id: `msg_user_${Date.now()}_${randSuffix}`,
       sender: 'user',
       text: trimmed,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: userNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      tsIso: userNow.toISOString(),
     };
 
     const historyForRequest = chatMessages
@@ -1205,7 +1321,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: coachMsgId,
       sender: 'coach',
       text: '',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: userNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      tsIso: new Date(userNow.getTime() + 1).toISOString(),
     };
 
     setChatMessages((prev) => [...prev, initialCoachMsg]);
@@ -1243,6 +1360,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
         },
         onComplete: (res) => {
+          const finalReplyText = (res.fullText || accumulatedCoachText).trim();
+          const finalSuggestions = res.suggestions || [
+            'Help me plan my day',
+            'Explain my nutrition target',
+            'Suggest a balanced dinner',
+          ];
+          const finalActionLink = res.workoutActivity
+            ? {
+                type: 'open_workout' as const,
+                label: 'Start Guided Workout',
+                workoutId: res.workoutActivity.id,
+              }
+            : undefined;
+          const completedAtIso = new Date().toISOString();
+
           if (res.workoutActivity) {
             openWorkoutActivity(res.workoutActivity, false);
             syncChatWorkoutMessages(res.workoutActivity);
@@ -1252,26 +1384,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               m.id === coachMsgId
                 ? {
                     ...m,
-                    text: res.fullText || accumulatedCoachText,
+                    text: finalReplyText,
+                    tsIso: completedAtIso,
                     workoutActivity: res.workoutActivity,
-                    actionLink: res.workoutActivity
-                      ? {
-                          type: 'open_workout' as const,
-                          label: 'Start Guided Workout',
-                          workoutId: res.workoutActivity.id,
-                        }
-                      : m.actionLink,
-                    suggestions: res.suggestions || [
-                      'Help me plan my day',
-                      'Explain my nutrition target',
-                      'Suggest a balanced dinner',
-                    ],
+                    actionLink: finalActionLink || m.actionLink,
+                    suggestions: finalSuggestions,
                   }
                 : m
             );
             AppStorage.setChatMessages(next).catch(() => {});
             return next;
           });
+          if (effectiveUserId && finalReplyText) {
+            saveChatMessageToBackend({
+              id: coachMsgId,
+              sender: 'coach',
+              text: finalReplyText,
+              timestampIso: completedAtIso,
+              workoutActivity: res.workoutActivity,
+              actionLink: finalActionLink,
+              suggestions: finalSuggestions,
+            }).catch(() => {});
+          }
           setIsCoachTyping(false);
           triggerHaptic('selection');
         },
@@ -1310,6 +1444,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch {}
       }
 
+      const fallbackIso = new Date().toISOString();
+      const fallbackActionLink = fallbackWorkout
+        ? {
+            type: 'open_workout' as const,
+            label: 'Start Guided Workout',
+            workoutId: fallbackWorkout.id,
+          }
+        : undefined;
+
       setChatMessages((prev) => {
         const next = prev.map((m) =>
           m.id === coachMsgId
@@ -1318,14 +1461,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 text:
                   fallbackText ||
                   'Error: Could not retrieve AI response. Please check your network and try again.',
+                tsIso: fallbackIso,
                 workoutActivity: fallbackWorkout,
-                actionLink: fallbackWorkout
-                  ? {
-                      type: 'open_workout' as const,
-                      label: 'Start Guided Workout',
-                      workoutId: fallbackWorkout.id,
-                    }
-                  : m.actionLink,
+                actionLink: fallbackActionLink || m.actionLink,
                 suggestions: fallbackSuggestions,
               }
             : m
@@ -1333,6 +1471,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         AppStorage.setChatMessages(next).catch(() => {});
         return next;
       });
+      if (fallbackText && userProfile.id) {
+        saveChatMessageToBackend({
+          id: coachMsgId,
+          sender: 'coach',
+          text: fallbackText,
+          timestampIso: fallbackIso,
+          workoutActivity: fallbackWorkout,
+          actionLink: fallbackActionLink,
+          suggestions: fallbackSuggestions,
+        }).catch(() => {});
+      }
       setIsCoachTyping(false);
       triggerHaptic('selection');
     }

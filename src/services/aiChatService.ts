@@ -3,7 +3,7 @@ import Constants from 'expo-constants';
 import { fetchWithAuth } from './apiClient';
 import { PROMPT_VERSION } from '../constants/version';
 import { LabReportService } from './labReportService';
-import { WorkoutActivityData } from '../types';
+import { ChatMessage, WorkoutActivityData } from '../types';
 
 export interface AudioChunkPayload {
   sequence: number;
@@ -366,7 +366,13 @@ export async function streamHealthCoachAI(params: {
       }
       const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId, callId);
       if (signal?.aborted) return { text: '', suggestions: [] };
-      onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions, end: fallback.end, signupIncomplete: fallback.signupIncomplete });
+      onComplete?.({
+        fullText: fallback.text,
+        suggestions: fallback.suggestions,
+        end: fallback.end,
+        signupIncomplete: fallback.signupIncomplete,
+        workoutActivity: fallback.workoutActivity,
+      });
       return fallback;
     }
   } catch (err: any) {
@@ -377,7 +383,11 @@ export async function streamHealthCoachAI(params: {
     try {
       const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId);
       if (signal?.aborted) return { text: '', suggestions: [] };
-      onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions });
+      onComplete?.({
+        fullText: fallback.text,
+        suggestions: fallback.suggestions,
+        workoutActivity: fallback.workoutActivity,
+      });
       return fallback;
     } catch {
       const errorMsg = 'Coach Mack is temporarily unreachable. Please check your network and try again.';
@@ -544,6 +554,9 @@ export interface RemoteChatMessageDTO {
   sender: 'user' | 'coach';
   text: string;
   timestamp: string;
+  workoutActivity?: WorkoutActivityData;
+  actionLink?: ChatMessage['actionLink'];
+  suggestions?: string[];
 }
 
 /**
@@ -568,7 +581,7 @@ export async function fetchChatHistoryFromBackend(limit: number = 100): Promise<
 }
 
 /**
- * Persists a single chat message to PostgreSQL immediately (used for system/sleep notices or offline retry).
+ * Persists a single chat message (including optional workout card metadata) to PostgreSQL immediately.
  */
 export async function saveChatMessageToBackend(params: {
   id: string;
@@ -576,6 +589,9 @@ export async function saveChatMessageToBackend(params: {
   text: string;
   timestampIso?: string;
   sessionId?: string;
+  workoutActivity?: WorkoutActivityData;
+  actionLink?: ChatMessage['actionLink'];
+  suggestions?: string[];
 }): Promise<boolean> {
   const backendUrl = getBackendBaseUrl();
   try {
@@ -589,6 +605,9 @@ export async function saveChatMessageToBackend(params: {
         text: params.text,
         timestamp: params.timestampIso,
         sessionId: params.sessionId,
+        ...(params.workoutActivity ? { workoutActivity: params.workoutActivity } : {}),
+        ...(params.actionLink ? { actionLink: params.actionLink } : {}),
+        ...(params.suggestions?.length ? { suggestions: params.suggestions } : {}),
       }),
     });
     return res.ok;

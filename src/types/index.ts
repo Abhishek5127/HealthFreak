@@ -205,6 +205,7 @@ export interface ChatMessage {
   sender: 'user' | 'coach';
   text: string;
   timestamp: string;
+  tsIso?: string;
   isQuickReply?: boolean;
   suggestions?: string[];
   workoutActivity?: WorkoutActivityData;

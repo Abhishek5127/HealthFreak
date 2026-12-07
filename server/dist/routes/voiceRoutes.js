@@ -538,7 +538,7 @@ exports.voiceRouter.get('/chat/history', authMiddleware_js_1.authenticateSupabas
 exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
     try {
         const userId = req.userId;
-        const { id, speaker, sender, text, sessionId, timestamp } = req.body || {};
+        const { id, speaker, sender, text, sessionId, timestamp, workoutActivity, actionLink, suggestions } = req.body || {};
         const resolvedSpeaker = (speaker === 'user' || sender === 'user') ? 'user' : 'coach';
         if (!text || typeof text !== 'string' || !text.trim()) {
             res.status(400).json({ success: false, error: 'text is required' });
@@ -551,6 +551,13 @@ exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupaba
             messageId: id,
             sessionId,
             timestamp,
+            metadata: workoutActivity || actionLink || suggestions
+                ? {
+                    ...(workoutActivity ? { workoutActivity } : {}),
+                    ...(actionLink ? { actionLink } : {}),
+                    ...(Array.isArray(suggestions) && suggestions.length > 0 ? { suggestions } : {}),
+                }
+                : undefined,
         });
         res.json({ success: true, message: saved });
     }
@@ -933,6 +940,9 @@ ${styleRule}
         return;
     }
     // 8. Finalize text, persist coach reply to DB immediately, and flush sentence audio buffer
+    const suggestions = workoutForCard
+        ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
+        : sarvamService_js_1.SarvamService.generateSuggestions(message);
     const finalCoachText = fullGeneratedText.trim();
     if (effectiveUserId && finalCoachText) {
         await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
@@ -941,12 +951,22 @@ ${styleRule}
             text: finalCoachText,
             messageId: coachMessageId,
             sessionId,
-            provider: 'sarvam',
+            provider: sarvamSuccess ? 'sarvam' : 'gemini',
+            metadata: {
+                ...(workoutForCard
+                    ? {
+                        workoutActivity: workoutForCard,
+                        actionLink: {
+                            type: 'open_workout',
+                            label: 'Start Guided Workout',
+                            workoutId: workoutForCard.id,
+                        },
+                    }
+                    : {}),
+                suggestions,
+            },
         });
     }
-    const suggestions = workoutForCard
-        ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
-        : sarvamService_js_1.SarvamService.generateSuggestions(message);
     sendEvent('text_complete', {
         fullText: finalCoachText,
         suggestions,
@@ -1164,6 +1184,9 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 history: cleanHistory,
             });
             if (sarvamResult) {
+                const finalSuggestions = workoutForCard
+                    ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
+                    : sarvamResult.suggestions;
                 if (canonicalUserId && sarvamResult.text) {
                     await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
                         userId: canonicalUserId,
@@ -1172,13 +1195,24 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                         messageId: coachMessageId,
                         sessionId,
                         provider: 'sarvam',
+                        metadata: {
+                            ...(workoutForCard
+                                ? {
+                                    workoutActivity: workoutForCard,
+                                    actionLink: {
+                                        type: 'open_workout',
+                                        label: 'Start Guided Workout',
+                                        workoutId: workoutForCard.id,
+                                    },
+                                }
+                                : {}),
+                            suggestions: finalSuggestions,
+                        },
                     });
                 }
                 res.json({
                     text: sarvamResult.text,
-                    suggestions: workoutForCard
-                        ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
-                        : sarvamResult.suggestions,
+                    suggestions: finalSuggestions,
                     audioBase64: sarvamResult.audioBase64,
                     audioMime: 'audio/wav',
                     provider: 'sarvam',
@@ -1270,6 +1304,9 @@ ${chatStyleRule}
             audioBase64 = await sarvamService_js_1.SarvamService.synthesizeSpeech(replyText);
         }
         const finalReply = replyText.trim();
+        const finalSuggestions = workoutForCard
+            ? ['Start Guided Workout', 'Give me something different', 'Swap an exercise']
+            : suggestions;
         if (canonicalUserId && finalReply) {
             await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
                 userId: canonicalUserId,
@@ -1278,12 +1315,25 @@ ${chatStyleRule}
                 messageId: coachMessageId,
                 sessionId,
                 provider: 'gemini',
+                metadata: {
+                    ...(workoutForCard
+                        ? {
+                            workoutActivity: workoutForCard,
+                            actionLink: {
+                                type: 'open_workout',
+                                label: 'Start Guided Workout',
+                                workoutId: workoutForCard.id,
+                            },
+                        }
+                        : {}),
+                    suggestions: finalSuggestions,
+                },
             });
         }
         res.json({
             text: finalReply,
             provider: 'gemini',
-            suggestions,
+            suggestions: finalSuggestions,
             audioBase64,
             audioMime: 'audio/wav',
             workoutActivity: workoutForCard,

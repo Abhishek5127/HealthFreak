@@ -19,6 +19,7 @@ import { DailyActivityItem } from '../../types';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
+import { GlassCard } from '../common/GlassCard';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -63,104 +64,104 @@ export const PlanActivityCard: React.FC<PlanActivityCardProps> = ({
     }
   };
 
+  const accentColor = activity.completed
+    ? '#7AE69E'
+    : activity.category === 'movement'
+    ? '#7AE69E'
+    : '#FFFFFF';
+
   return (
     <AnimatedPressable
       onPress={onPressDetails || onToggleComplete}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      style={[
-        styles.card,
-        activity.completed && styles.cardCompleted,
-        animatedStyle,
-      ]}
+      style={[styles.cardWrap, activity.completed && styles.cardCompleted, animatedStyle]}
     >
-      <View style={styles.topRow}>
-        {/* Category Icon Badge */}
-        <View
-          style={[
-            styles.iconBadge,
-            activity.completed && styles.iconBadgeCompleted,
-          ]}
-        >
-          {renderCategoryIcon()}
+      <GlassCard accentColor={accentColor} borderRadius={20} contentStyle={styles.cardInner}>
+        <View style={styles.topRow}>
+          {/* Category Icon Badge */}
+          <View
+            style={[
+              styles.iconBadge,
+              activity.completed && styles.iconBadgeCompleted,
+            ]}
+          >
+            {renderCategoryIcon()}
+          </View>
+
+          {/* Title and Time info */}
+          <View style={styles.contentColumn}>
+            <Text
+              style={[
+                styles.title,
+                activity.completed && styles.titleCompleted,
+              ]}
+              numberOfLines={1}
+            >
+              {activity.title}
+            </Text>
+
+            <View style={styles.metaRow}>
+              <View style={styles.metaItem}>
+                <Clock size={12} color={Colors.textMuted} />
+                <Text style={styles.metaText}>{activity.time}</Text>
+              </View>
+
+              {activity.duration && (
+                <Text style={styles.metaBullet}>• {activity.duration}</Text>
+              )}
+
+              {activity.calories && (
+                <View style={styles.metaItem}>
+                  <Flame size={12} color={Colors.coralCTA} />
+                  <Text style={styles.metaText}>{activity.calories} kcal</Text>
+                </View>
+              )}
+            </View>
+          </View>
+
+          {/* Completion Check Circle button */}
+          <Pressable
+            onPress={onToggleComplete}
+            hitSlop={10}
+            style={[
+              styles.checkCircle,
+              activity.completed && styles.checkCircleCompleted,
+            ]}
+          >
+            {activity.completed && <Check size={14} color="#FFFFFF" strokeWidth={3} />}
+          </Pressable>
         </View>
 
-        {/* Title and Time info */}
-        <View style={styles.contentColumn}>
-          <Text
-            style={[
-              styles.title,
-              activity.completed && styles.titleCompleted,
-            ]}
-            numberOfLines={1}
-          >
-            {activity.title}
-          </Text>
-
-          <View style={styles.metaRow}>
-            <View style={styles.metaItem}>
-              <Clock size={12} color={Colors.textMuted} />
-              <Text style={styles.metaText}>{activity.time}</Text>
-            </View>
-
-            {activity.duration && (
-              <Text style={styles.metaBullet}>• {activity.duration}</Text>
-            )}
-
-            {activity.calories && (
-              <View style={styles.metaItem}>
-                <Flame size={12} color={Colors.coralCTA} />
-                <Text style={styles.metaText}>{activity.calories} kcal</Text>
+        {/* Pill tags */}
+        {activity.tags && activity.tags.length > 0 && (
+          <View style={styles.tagsRow}>
+            {activity.tags.map((tag, idx) => (
+              <View key={idx} style={styles.tagPill}>
+                <Text style={styles.tagText}>{tag}</Text>
+              </View>
+            ))}
+            {onPressDetails && (
+              <View style={styles.detailsPrompt}>
+                <Text style={styles.detailsText}>View details</Text>
+                <ChevronRight size={12} color={Colors.textSecondary} />
               </View>
             )}
           </View>
-        </View>
-
-        {/* Completion Check Circle button */}
-        <Pressable
-          onPress={onToggleComplete}
-          hitSlop={10}
-          style={[
-            styles.checkCircle,
-            activity.completed && styles.checkCircleCompleted,
-          ]}
-        >
-          {activity.completed && <Check size={14} color="#FFFFFF" strokeWidth={3} />}
-        </Pressable>
-      </View>
-
-      {/* Pill tags */}
-      {activity.tags && activity.tags.length > 0 && (
-        <View style={styles.tagsRow}>
-          {activity.tags.map((tag, idx) => (
-            <View key={idx} style={styles.tagPill}>
-              <Text style={styles.tagText}>{tag}</Text>
-            </View>
-          ))}
-          {onPressDetails && (
-            <View style={styles.detailsPrompt}>
-              <Text style={styles.detailsText}>View details</Text>
-              <ChevronRight size={12} color={Colors.textSecondary} />
-            </View>
-          )}
-        </View>
-      )}
+        )}
+      </GlassCard>
     </AnimatedPressable>
   );
 };
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: '#1E2320',
-    borderRadius: Spacing.borderRadius.lg,
-    padding: 16,
+  cardWrap: {
     marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#262D28',
+  },
+  cardInner: {
+    padding: 16,
   },
   cardCompleted: {
-    backgroundColor: '#1E2320',
-    borderColor: '#27382B',
     opacity: 0.88,
   },
   topRow: {
@@ -171,13 +172,16 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: '#262D27',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.10)',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
   },
   iconBadgeCompleted: {
-    backgroundColor: 'rgba(78, 154, 111, 0.15)',
+    backgroundColor: 'rgba(122, 230, 158, 0.16)',
+    borderColor: 'rgba(122, 230, 158, 0.30)',
   },
   contentColumn: {
     flex: 1,
@@ -233,10 +237,12 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#242B25',
+    borderTopColor: 'rgba(255, 255, 255, 0.08)',
   },
   tagPill: {
-    backgroundColor: '#232924',
+    backgroundColor: 'rgba(255, 255, 255, 0.055)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.09)',
     paddingHorizontal: 10,
     paddingVertical: 3.5,
     borderRadius: Spacing.borderRadius.round,

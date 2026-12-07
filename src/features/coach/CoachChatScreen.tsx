@@ -12,6 +12,8 @@ import {
   Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Image as ExpoImage } from 'expo-image';
 import {
   Send,
@@ -28,6 +30,9 @@ import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
 import { getCachedExerciseImageSource } from '../../services/exerciseMediaService';
+import { GlassCard } from '../../components/common/GlassCard';
+import { GlassButton } from '../../components/common/GlassButton';
+import { GRAIN_TEXTURE } from '../../utils/glassTheme';
 
 interface ChatBubbleItemProps {
   msg: ChatMessage;
@@ -72,7 +77,12 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
           </Text>
 
           {msg.workoutActivity && msg.workoutActivity.exercises?.length > 0 && (
-            <View style={styles.workoutCard}>
+            <GlassCard
+              accentColor="#7AE69E"
+              borderRadius={20}
+              style={styles.workoutCard}
+              contentStyle={styles.workoutCardInner}
+            >
               {/* Personalized Header */}
               <View style={styles.workoutCardHeader}>
                 <View style={styles.workoutIconBadge}>
@@ -100,7 +110,7 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
               {/* Clean Minimal Exercise Preview (Top 3) */}
               <View style={styles.workoutExercisePreviewList}>
                 {msg.workoutActivity.exercises.slice(0, 3).map((ex, exIdx) => (
-                  <View key={ex.sourceId} style={styles.workoutExerciseRow}>
+                  <View key={`${ex.sourceId}_${exIdx}`} style={styles.workoutExerciseRow}>
                     <ExpoImage
                       source={getCachedExerciseImageSource(ex.thumbUrl, ex.thumbPath)}
                       style={styles.workoutThumb}
@@ -129,14 +139,16 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
                 )}
               </View>
 
-              <Pressable
-                style={styles.workoutStartBtn}
+              <GlassButton
+                title="Start Guided Workout"
+                titleColor="#7AE69E"
+                size="sm"
+                borderRadius={14}
+                icon={<Play size={13} color="#7AE69E" fill="#7AE69E" />}
                 onPress={() => onOpenWorkout(msg.workoutActivity!)}
-              >
-                <Play size={14} color="#0E1610" />
-                <Text style={styles.workoutStartBtnText}>Start Guided Workout</Text>
-              </Pressable>
-            </View>
+                style={styles.workoutStartGlassBtn}
+              />
+            </GlassCard>
           )}
 
           {msg.actionLink && !msg.workoutActivity && (
@@ -288,8 +300,28 @@ export const CoachChatScreen: React.FC = () => {
       style={[styles.root, { backgroundColor: Colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      {/* 1. Header with Coach Identity */}
+      <LinearGradient
+        colors={['#0B100D', '#101813', '#0B0E0C']}
+        locations={[0, 0.48, 1]}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
+
+      {/* 1. Frosted Glass Header with Coach Identity */}
       <View style={[styles.headerRow, { paddingTop: Math.max(insets.top, 14) }]}>
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <BlurView
+            intensity={Platform.OS === 'ios' ? 58 : 42}
+            tint="dark"
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={[StyleSheet.absoluteFill, styles.headerGlassTint]} />
+          <ExpoImage
+            source={GRAIN_TEXTURE}
+            style={[StyleSheet.absoluteFill, styles.glassGrain]}
+            contentFit="cover"
+          />
+        </View>
         <View style={styles.coachHeaderProfile}>
           <View style={styles.coachAvatar}>
             <Image
@@ -308,23 +340,26 @@ export const CoachChatScreen: React.FC = () => {
         </View>
 
         <View style={styles.headerRightActions}>
-          <Pressable
-            style={styles.scheduleHeaderBtn}
+          <GlassButton
+            title="Schedule"
+            titleColor="#7AE69E"
+            size="xs"
+            borderRadius={18}
+            icon={<Calendar size={12} color="#7AE69E" />}
             onPress={openScheduleCallModal}
-            hitSlop={8}
-          >
-            <Calendar size={13} color="#4AB87A" />
-            <Text style={styles.scheduleHeaderBtnText}>Schedule</Text>
-          </Pressable>
-          {/* Direct AI Call Button */}
+            style={styles.scheduleGlassBtn}
+          />
           <Pressable
-            style={styles.callButton}
+            style={({ pressed }) => [
+              styles.callButton,
+              pressed && { opacity: 0.82, transform: [{ scale: 0.95 }] },
+            ]}
             onPress={() => startCall()}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Call Coach Mack"
           >
-            <Phone size={18} color="#4AB87A" />
+            <Phone size={17} color="#7AE69E" />
           </Pressable>
         </View>
       </View>
@@ -392,45 +427,63 @@ export const CoachChatScreen: React.FC = () => {
         />
       )}
 
-      {/* 3. Input Toolbar anchored above bottom tab bar */}
+      {/* 3. Frosted Glass Input Toolbar anchored above bottom tab bar */}
       <View
         style={[
-          styles.inputToolbar,
-          { bottom: Math.max(insets.bottom, 12) + Spacing.layout.tabBarHeight + 6 },
+          styles.inputToolbarShadow,
+          { bottom: Math.max(insets.bottom, 12) + Spacing.layout.tabBarHeight + 8 },
         ]}
       >
-        <Pressable
-          style={styles.attachButton}
-          onPress={() => setActiveModal('lab_report')}
-          hitSlop={8}
-        >
-          <Paperclip size={18} color={Colors.textSecondary} />
-        </Pressable>
+        <View style={styles.inputToolbar}>
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.inputGlassBackdrop]}>
+            <BlurView
+              intensity={Platform.OS === 'ios' ? 68 : 48}
+              tint="dark"
+              style={StyleSheet.absoluteFill}
+            />
+            <View style={[StyleSheet.absoluteFill, styles.inputGlassTint]} />
+            <ExpoImage
+              source={GRAIN_TEXTURE}
+              style={[StyleSheet.absoluteFill, styles.glassGrain]}
+              contentFit="cover"
+            />
+          </View>
+          <View pointerEvents="none" style={styles.inputTopSheen} />
 
-        <TextInput
-          style={styles.textInput}
-          placeholder="Ask Coach Mack about nutrition, labs, routines..."
-          placeholderTextColor={Colors.textMuted}
-          value={inputText}
-          onChangeText={setInputText}
-          multiline={false}
-          returnKeyType="send"
-          onSubmitEditing={handleSend}
-        />
+          <Pressable
+            style={styles.attachButton}
+            onPress={() => setActiveModal('lab_report')}
+            hitSlop={8}
+          >
+            <Paperclip size={18} color={Colors.textSecondary} />
+          </Pressable>
 
-        <Pressable
-          style={[
-            styles.sendButton,
-            inputText.trim().length > 0 && styles.sendButtonActive,
-          ]}
-          onPress={handleSend}
-          disabled={!inputText.trim()}
-        >
-          <Send
-            size={18}
-            color={inputText.trim().length > 0 ? '#FFFFFF' : Colors.textMuted}
+          <TextInput
+            style={styles.textInput}
+            placeholder="Ask Coach Mack about nutrition, labs, routines..."
+            placeholderTextColor={Colors.textMuted}
+            value={inputText}
+            onChangeText={setInputText}
+            multiline={false}
+            returnKeyType="send"
+            onSubmitEditing={handleSend}
           />
-        </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.sendButton,
+              inputText.trim().length > 0 && styles.sendButtonActive,
+              pressed && inputText.trim().length > 0 && { transform: [{ scale: 0.94 }] },
+            ]}
+            onPress={handleSend}
+            disabled={!inputText.trim()}
+          >
+            <Send
+              size={17}
+              color={inputText.trim().length > 0 ? '#FFFFFF' : Colors.textMuted}
+            />
+          </Pressable>
+        </View>
       </View>
     </KeyboardAvoidingView>
   );
@@ -447,7 +500,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#202621',
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+    overflow: 'hidden',
+  },
+  headerGlassTint: {
+    backgroundColor: Platform.OS === 'ios' ? 'rgba(13, 18, 15, 0.60)' : 'rgba(14, 19, 16, 0.86)',
+  },
+  glassGrain: {
+    opacity: 0.04,
+  },
+  scheduleGlassBtn: {
+    minWidth: 96,
   },
   coachHeaderProfile: {
     flexDirection: 'row',
@@ -461,6 +524,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.35)',
+    backgroundColor: 'rgba(122, 230, 158, 0.08)',
   },
   coachAvatarImage: {
     width: 44,
@@ -493,31 +559,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  scheduleHeaderBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(74, 184, 122, 0.12)',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: Spacing.borderRadius.round,
-    borderWidth: 1,
-    borderColor: 'rgba(74, 184, 122, 0.28)',
-  },
-  scheduleHeaderBtnText: {
-    color: '#4AB87A',
-    fontSize: Typography.fontSizes.xs,
-    fontFamily: Typography.fontFamilies.sansBold,
-  },
   callButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(74, 184, 122, 0.15)',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(74, 184, 122, 0.35)',
+    borderColor: 'rgba(122, 230, 158, 0.32)',
+    borderTopColor: 'rgba(167, 245, 195, 0.60)',
   },
   messagesScrollView: {
     flex: 1,
@@ -573,12 +624,13 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   starterChip: {
-    backgroundColor: '#152218',
+    backgroundColor: 'rgba(255, 255, 255, 0.055)',
     paddingVertical: 12,
     paddingHorizontal: 16,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#243527',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderTopColor: 'rgba(255, 255, 255, 0.28)',
   },
   starterChipText: {
     color: '#DCE8DE',
@@ -612,22 +664,24 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   bubbleContainer: {
-    maxWidth: '82%',
-    borderRadius: Spacing.borderRadius.lg,
-    paddingHorizontal: 16,
+    maxWidth: '84%',
+    borderRadius: 20,
+    paddingHorizontal: 15,
     paddingVertical: 12,
   },
   bubbleUser: {
-    backgroundColor: '#26332A',
-    borderBottomRightRadius: 4,
+    backgroundColor: 'rgba(34, 54, 40, 0.82)',
+    borderBottomRightRadius: 6,
     borderWidth: 1,
-    borderColor: '#37483B',
+    borderColor: 'rgba(122, 230, 158, 0.22)',
+    borderTopColor: 'rgba(167, 245, 195, 0.42)',
   },
   bubbleCoach: {
-    backgroundColor: '#1E2320',
-    borderBottomLeftRadius: 4,
+    backgroundColor: 'rgba(24, 30, 26, 0.78)',
+    borderBottomLeftRadius: 6,
     borderWidth: 1,
-    borderColor: '#282F2A',
+    borderColor: 'rgba(255, 255, 255, 0.09)',
+    borderTopColor: 'rgba(255, 255, 255, 0.20)',
   },
   messageText: {
     fontSize: Typography.fontSizes.sm + 0.5,
@@ -714,36 +768,56 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   suggestionChip: {
-    backgroundColor: '#1E2320',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderRadius: Spacing.borderRadius.round,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderWidth: 1,
-    borderColor: '#2A302B',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderTopColor: 'rgba(255, 255, 255, 0.28)',
   },
   chipText: {
     color: Colors.lightSage,
     fontSize: Typography.fontSizes.xs,
     fontFamily: Typography.fontFamilies.sansMedium,
   },
-  inputToolbar: {
+  inputToolbarShadow: {
     position: 'absolute',
-    left: 20,
-    right: 20,
+    left: 18,
+    right: 18,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.45,
+    shadowRadius: 18,
+    elevation: 10,
+    zIndex: 9998,
+  },
+  inputToolbar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1E2320',
     borderRadius: Spacing.borderRadius.round,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderWidth: 1,
-    borderColor: '#2D352E',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 6,
-    zIndex: 9998,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderTopColor: 'rgba(255, 255, 255, 0.36)',
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+    overflow: 'hidden',
+  },
+  inputGlassBackdrop: {
+    borderRadius: Spacing.borderRadius.round,
+    overflow: 'hidden',
+  },
+  inputGlassTint: {
+    backgroundColor: Platform.OS === 'ios' ? 'rgba(14, 18, 16, 0.56)' : 'rgba(18, 24, 20, 0.84)',
+  },
+  inputTopSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 24,
+    right: 24,
+    height: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.36)',
   },
   attachButton: {
     width: 36,
@@ -772,12 +846,10 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.coralCTA,
   },
   workoutCard: {
-    marginTop: 10,
-    backgroundColor: '#161C18',
-    borderRadius: 18,
+    marginTop: 12,
+  },
+  workoutCardInner: {
     padding: 14,
-    borderWidth: 1,
-    borderColor: '#28352C',
   },
   workoutCardHeader: {
     flexDirection: 'row',
@@ -789,7 +861,9 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 11,
-    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    backgroundColor: 'rgba(122, 230, 158, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.32)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -806,12 +880,12 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   workoutDurationChip: {
-    backgroundColor: '#222D25',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#2F3F34',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
   },
   workoutDurationChipText: {
     color: Colors.lightSage,
@@ -826,23 +900,26 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   workoutExercisePreviewList: {
-    gap: 6,
+    gap: 7,
     marginBottom: 12,
   },
   workoutExerciseRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#1D2520',
-    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    borderRadius: 13,
     paddingVertical: 7,
     paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderTopColor: 'rgba(255, 255, 255, 0.16)',
   },
   workoutThumb: {
     width: 36,
     height: 36,
     borderRadius: 9,
-    backgroundColor: '#242E28',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
   },
   workoutExName: {
     color: Colors.textPrimary,
@@ -858,10 +935,12 @@ const styles = StyleSheet.create({
     textTransform: 'capitalize',
   },
   workoutSetsPill: {
-    backgroundColor: 'rgba(122, 230, 158, 0.12)',
+    backgroundColor: 'rgba(122, 230, 158, 0.16)',
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 8,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.30)',
   },
   workoutSetsPillText: {
     color: '#7AE69E',
@@ -875,19 +954,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 2,
   },
-  workoutStartBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: '#7AE69E',
-    borderRadius: 13,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-  },
-  workoutStartBtnText: {
-    color: '#0E1610',
-    fontSize: Typography.fontSizes.xs + 1,
-    fontFamily: Typography.fontFamilies.sansBold,
+  workoutStartGlassBtn: {
+    width: '100%',
   },
 });
