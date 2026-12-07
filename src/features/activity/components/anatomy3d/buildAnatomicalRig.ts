@@ -66,24 +66,66 @@ export interface AnatomicalRig {
 
 let cachedGlbArrayBuffer: ArrayBuffer | null = null;
 
-function ensureTextDecoderPolyfill(): void {
-  if (typeof globalThis.TextDecoder !== 'undefined') return;
-  class MinimalUtf8Decoder {
-    decode(input?: ArrayBufferView | ArrayBuffer): string {
-      if (!input) return '';
-      const bytes =
-        input instanceof ArrayBuffer
-          ? new Uint8Array(input)
-          : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-      let out = '';
-      for (let i = 0; i < bytes.length; i++) {
-        out += String.fromCharCode(bytes[i]);
-      }
-      return out;
-    }
+export function ensureThreeRuntimePolyfills(): void {
+  const g = globalThis as unknown as Record<string, unknown>;
+
+  if (typeof g.window === 'undefined') {
+    g.window = globalThis;
   }
-  (globalThis as unknown as { TextDecoder: typeof TextDecoder }).TextDecoder =
-    MinimalUtf8Decoder as unknown as typeof TextDecoder;
+  if (typeof g.self === 'undefined') {
+    g.self = globalThis;
+  }
+
+  // React Native Hermes defines `navigator` without `userAgent`, which crashes
+  // Three.js GLTFLoader (`navigator.userAgent.indexOf('Firefox')`).
+  try {
+    const nav = g.navigator as Record<string, unknown> | undefined;
+    if (!nav || typeof nav !== 'object') {
+      g.navigator = { userAgent: 'ReactNative' };
+    } else if (typeof nav.userAgent !== 'string') {
+      try {
+        nav.userAgent = 'ReactNative';
+      } catch {
+        try {
+          Object.defineProperty(nav, 'userAgent', {
+            value: 'ReactNative',
+            configurable: true,
+            writable: true,
+          });
+        } catch {
+          // Sealed/frozen navigator object; handled below
+        }
+      }
+      if (typeof (g.navigator as Record<string, unknown> | undefined)?.userAgent !== 'string') {
+        Object.defineProperty(globalThis, 'navigator', {
+          value: { ...nav, userAgent: 'ReactNative' },
+          configurable: true,
+          writable: true,
+        });
+      }
+    }
+  } catch {
+    // Ignore read-only global navigator
+  }
+
+  if (typeof globalThis.TextDecoder === 'undefined') {
+    class MinimalUtf8Decoder {
+      decode(input?: ArrayBufferView | ArrayBuffer): string {
+        if (!input) return '';
+        const bytes =
+          input instanceof ArrayBuffer
+            ? new Uint8Array(input)
+            : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+        let out = '';
+        for (let i = 0; i < bytes.length; i++) {
+          out += String.fromCharCode(bytes[i]);
+        }
+        return out;
+      }
+    }
+    (globalThis as unknown as { TextDecoder: typeof TextDecoder }).TextDecoder =
+      MinimalUtf8Decoder as unknown as typeof TextDecoder;
+  }
 }
 
 async function loadGlbArrayBuffer(): Promise<ArrayBuffer> {
@@ -135,7 +177,7 @@ function addPropMesh(
  * shared procedural gym props (floor mat ring, reclining bench, barbell, EZ bar, dumbbells, pull-up/dip bars, cables).
  */
 export async function buildAnatomicalRig(scene: THREE.Scene): Promise<AnatomicalRig> {
-  ensureTextDecoderPolyfill();
+  ensureThreeRuntimePolyfills();
   const buffer = await loadGlbArrayBuffer();
 
   let ecorcheTexture: THREE.Texture | null = null;

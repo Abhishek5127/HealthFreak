@@ -13,7 +13,11 @@ import * as THREE from 'three';
 import { RotateCcw } from 'lucide-react-native';
 import { GlassButton } from '../../../../components/common/GlassButton';
 import { MuscleAnatomy3D, resolveMuscleRegions } from '../MuscleAnatomy3D';
-import { buildAnatomicalRig, AnatomicalRig } from './buildAnatomicalRig';
+import {
+  buildAnatomicalRig,
+  ensureThreeRuntimePolyfills,
+  AnatomicalRig,
+} from './buildAnatomicalRig';
 import { evaluateExerciseAnimation, getExerciseCameraPreset } from './exerciseAnimations';
 import { ExerciseAnimationKey } from './showcaseWorkouts';
 
@@ -149,6 +153,7 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
 
   const handleContextCreate = async (gl: ExpoWebGLRenderingContext) => {
     try {
+      ensureThreeRuntimePolyfills();
       const isWeb = Platform.OS === 'web';
       const width = Math.max(1, gl.drawingBufferWidth || Math.round(stageSize.width));
       const height = Math.max(1, gl.drawingBufferHeight || Math.round(stageSize.height));
@@ -179,6 +184,25 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
         const glProxy = new Proxy(gl, {
           get(target, prop) {
             if (prop === 'canvas') return canvasShim;
+            if (prop === 'constructor') {
+              const ctor = target.constructor as { name?: string } | undefined;
+              if (
+                (target as unknown as { supportsWebGL2?: boolean }).supportsWebGL2 &&
+                ctor?.name !== 'WebGL2RenderingContext'
+              ) {
+                return { name: 'WebGL2RenderingContext' };
+              }
+              return ctor;
+            }
+            if (prop === 'getParameter') {
+              return (pname: number) => {
+                const res = target.getParameter(pname);
+                if (pname === target.VERSION && typeof res !== 'string') {
+                  return 'OpenGL ES 3.0';
+                }
+                return res;
+              };
+            }
             if (prop === 'pixelStorei') {
               return (pname: number, param: number | boolean) => {
                 if (
