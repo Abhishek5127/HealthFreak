@@ -427,63 +427,45 @@ export const CoachChatScreen: React.FC = () => {
         />
       )}
 
-      {/* 3. Frosted Glass Input Toolbar anchored above bottom tab bar */}
+      {/* 3. Standard Input Toolbar anchored above bottom tab bar */}
       <View
         style={[
-          styles.inputToolbarShadow,
-          { bottom: Math.max(insets.bottom, 12) + Spacing.layout.tabBarHeight + 8 },
+          styles.inputToolbar,
+          { bottom: Math.max(insets.bottom, 12) + Spacing.layout.tabBarHeight + 6 },
         ]}
       >
-        <View style={styles.inputToolbar}>
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.inputGlassBackdrop]}>
-            <BlurView
-              intensity={Platform.OS === 'ios' ? 68 : 48}
-              tint="dark"
-              style={StyleSheet.absoluteFill}
-            />
-            <View style={[StyleSheet.absoluteFill, styles.inputGlassTint]} />
-            <ExpoImage
-              source={GRAIN_TEXTURE}
-              style={[StyleSheet.absoluteFill, styles.glassGrain]}
-              contentFit="cover"
-            />
-          </View>
-          <View pointerEvents="none" style={styles.inputTopSheen} />
+        <Pressable
+          style={styles.attachButton}
+          onPress={() => setActiveModal('lab_report')}
+          hitSlop={8}
+        >
+          <Paperclip size={18} color={Colors.textSecondary} />
+        </Pressable>
 
-          <Pressable
-            style={styles.attachButton}
-            onPress={() => setActiveModal('lab_report')}
-            hitSlop={8}
-          >
-            <Paperclip size={18} color={Colors.textSecondary} />
-          </Pressable>
+        <TextInput
+          style={styles.textInput}
+          placeholder="Ask Coach Mack about nutrition, labs, routines..."
+          placeholderTextColor={Colors.textMuted}
+          value={inputText}
+          onChangeText={setInputText}
+          multiline={false}
+          returnKeyType="send"
+          onSubmitEditing={handleSend}
+        />
 
-          <TextInput
-            style={styles.textInput}
-            placeholder="Ask Coach Mack about nutrition, labs, routines..."
-            placeholderTextColor={Colors.textMuted}
-            value={inputText}
-            onChangeText={setInputText}
-            multiline={false}
-            returnKeyType="send"
-            onSubmitEditing={handleSend}
+        <Pressable
+          style={[
+            styles.sendButton,
+            inputText.trim().length > 0 && styles.sendButtonActive,
+          ]}
+          onPress={handleSend}
+          disabled={!inputText.trim()}
+        >
+          <Send
+            size={18}
+            color={inputText.trim().length > 0 ? '#FFFFFF' : Colors.textMuted}
           />
-
-          <Pressable
-            style={({ pressed }) => [
-              styles.sendButton,
-              inputText.trim().length > 0 && styles.sendButtonActive,
-              pressed && inputText.trim().length > 0 && { transform: [{ scale: 0.94 }] },
-            ]}
-            onPress={handleSend}
-            disabled={!inputText.trim()}
-          >
-            <Send
-              size={17}
-              color={inputText.trim().length > 0 ? '#FFFFFF' : Colors.textMuted}
-            />
-          </Pressable>
-        </View>
+        </Pressable>
       </View>
     </KeyboardAvoidingView>
   );
@@ -781,43 +763,24 @@ const styles = StyleSheet.create({
     fontSize: Typography.fontSizes.xs,
     fontFamily: Typography.fontFamilies.sansMedium,
   },
-  inputToolbarShadow: {
-    position: 'absolute',
-    left: 18,
-    right: 18,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.45,
-    shadowRadius: 18,
-    elevation: 10,
-    zIndex: 9998,
-  },
   inputToolbar: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: '#1E2320',
     borderRadius: Spacing.borderRadius.round,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
-    borderTopColor: 'rgba(255, 255, 255, 0.36)',
-    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
-    overflow: 'hidden',
-  },
-  inputGlassBackdrop: {
-    borderRadius: Spacing.borderRadius.round,
-    overflow: 'hidden',
-  },
-  inputGlassTint: {
-    backgroundColor: Platform.OS === 'ios' ? 'rgba(14, 18, 16, 0.56)' : 'rgba(18, 24, 20, 0.84)',
-  },
-  inputTopSheen: {
-    position: 'absolute',
-    top: 0,
-    left: 24,
-    right: 24,
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.36)',
+    borderColor: '#2D352E',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 6,
+    zIndex: 9998,
   },
   attachButton: {
     width: 36,
