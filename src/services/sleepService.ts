@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { expoSecureStoreAdapter } from './auth/secureStorageAdapter';
 import { syncSleepWidgetToHomeScreen } from '../widgets/widgetStorage';
 import { syncService } from '../sync/syncService';
+import * as NativeStepCounter from '../../modules/healthfreak-step-counter/src';
 
 export interface SleepSession {
   isSleeping: boolean;
@@ -211,6 +212,7 @@ export class SleepService {
       }
       await this.resolveStaleSleepingSessionIfNeeded();
       await this.persist();
+      NativeStepCounter.setSleepingState(Boolean(this.state.currentSession.isSleeping)).catch(() => {});
 
       // 3. Setup app state listener for inactivity tracking & widget sync
       this.setupAppStateListener();
@@ -462,6 +464,7 @@ export class SleepService {
     this.state.autoSleepPrompt = null;
     await expoSecureStoreAdapter.setItem(STORAGE_PROMPT_DISMISSED_KEY, todayStr);
     await this.persist();
+    NativeStepCounter.setSleepingState(false).catch(() => {});
     syncService.recordSleep(
       {
         bedTime: bedtimeIso,
@@ -503,6 +506,7 @@ export class SleepService {
       bedtimeDateStr: getLocalDateStr(now),
     };
     await this.persist();
+    NativeStepCounter.setSleepingState(true).catch(() => {});
     this.notify();
     return this.state.currentSession;
   }
@@ -681,6 +685,7 @@ export class SleepService {
     });
 
     await this.persist();
+    NativeStepCounter.setSleepingState(false).catch(() => {});
     syncService.recordSleep(
       {
         bedTime: bedtime.toISOString(),

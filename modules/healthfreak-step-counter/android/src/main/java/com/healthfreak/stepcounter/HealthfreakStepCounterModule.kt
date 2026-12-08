@@ -1,12 +1,17 @@
 package com.healthfreak.stepcounter
 
 import android.content.Context
+import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -17,9 +22,18 @@ class HealthfreakStepCounterModule : Module() {
   companion object {
     private var instance: HealthfreakStepCounterModule? = null
 
-    fun notifyStepUpdate(steps: Long) {
+    fun notifyStepUpdate(steps: Long, idleStats: StepStorage.IdleStats? = null) {
       try {
-        instance?.sendEvent("onStepCountChange", mapOf("steps" to steps.toDouble()))
+        val payload = mutableMapOf<String, Any>(
+          "steps" to steps.toDouble()
+        )
+        if (idleStats != null) {
+          payload["idleMinutesToday"] = idleStats.idleMinutesToday.toDouble()
+          payload["currentIdleMinutes"] = idleStats.currentIdleMinutes.toDouble()
+          payload["longestIdleMinutes"] = idleStats.longestIdleMinutes.toDouble()
+          payload["lastMovementTimeMs"] = idleStats.lastMovementTimeMs.toDouble()
+        }
+        instance?.sendEvent("onStepCountChange", payload)
       } catch (e: Exception) {}
     }
   }
@@ -81,6 +95,66 @@ class HealthfreakStepCounterModule : Module() {
     AsyncFunction("setDailyStepGoal") { goal: Int ->
       val context = appContext.reactContext ?: return@AsyncFunction
       StepStorage.setStepGoal(context, goal)
+    }
+
+    AsyncFunction("getIdleStats") {
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf(
+        "idleMinutesToday" to 0.0,
+        "currentIdleMinutes" to 0.0,
+        "longestIdleMinutes" to 0.0,
+        "lastMovementTimeMs" to 0.0
+      )
+      val stats = StepStorage.refreshIdleStats(context)
+      return@AsyncFunction mapOf(
+        "idleMinutesToday" to stats.idleMinutesToday.toDouble(),
+        "currentIdleMinutes" to stats.currentIdleMinutes.toDouble(),
+        "longestIdleMinutes" to stats.longestIdleMinutes.toDouble(),
+        "lastMovementTimeMs" to stats.lastMovementTimeMs.toDouble()
+      )
+    }
+
+    AsyncFunction("setSleepingState") { isSleeping: Boolean ->
+      val context = appContext.reactContext ?: return@AsyncFunction
+      StepStorage.setSleepingState(context, isSleeping)
+    }
+
+    AsyncFunction("isBatteryOptimizationIgnored") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return@AsyncFunction true
+      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return@AsyncFunction false
+      return@AsyncFunction pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    AsyncFunction("requestIgnoreBatteryOptimization") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return@AsyncFunction true
+      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      if (pm != null && pm.isIgnoringBatteryOptimizations(context.packageName)) {
+        return@AsyncFunction true
+      }
+      return@AsyncFunction try {
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+          data = Uri.parse("package:${context.packageName}")
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val activity = appContext.currentActivity
+        if (activity != null) {
+          activity.startActivity(intent)
+        } else {
+          context.startActivity(intent)
+        }
+        true
+      } catch (e: Exception) {
+        try {
+          val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          context.startActivity(fallback)
+          true
+        } catch (ignored: Exception) {
+          false
+        }
+      }
     }
 
     AsyncFunction("resetTodaySteps") { promise: Promise ->

@@ -2,6 +2,13 @@ import { EventEmitter, EventSubscription } from 'expo-modules-core';
 import { requireNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
+export interface NativeIdleStats {
+  idleMinutesToday: number;
+  currentIdleMinutes: number;
+  longestIdleMinutes: number;
+  lastMovementTimeMs: number;
+}
+
 interface NativeStepCounterModule {
   isSensorAvailable(): Promise<boolean>;
   getTodaySteps(): Promise<number>;
@@ -10,12 +17,22 @@ interface NativeStepCounterModule {
   isBackgroundServiceRunning(): Promise<boolean>;
   setDailyStepGoal(goal: number): Promise<void>;
   resetTodaySteps(): Promise<void>;
+  getIdleStats(): Promise<NativeIdleStats>;
+  setSleepingState(isSleeping: boolean): Promise<void>;
+  isBatteryOptimizationIgnored(): Promise<boolean>;
+  requestIgnoreBatteryOptimization(): Promise<boolean>;
   addListener(eventName: string): void;
   removeListeners(count: number): void;
 }
 
 type StepEvents = {
-  onStepCountChange: (event: { steps: number }) => void;
+  onStepCountChange: (event: {
+    steps: number;
+    idleMinutesToday?: number;
+    currentIdleMinutes?: number;
+    longestIdleMinutes?: number;
+    lastMovementTimeMs?: number;
+  }) => void;
 };
 
 let nativeModule: NativeStepCounterModule | null = null;
@@ -110,8 +127,60 @@ export async function resetTodaySteps(): Promise<void> {
   } catch {}
 }
 
+export async function getIdleStats(): Promise<NativeIdleStats> {
+  if (!nativeModule) {
+    return {
+      idleMinutesToday: 0,
+      currentIdleMinutes: 0,
+      longestIdleMinutes: 0,
+      lastMovementTimeMs: 0,
+    };
+  }
+  try {
+    return await nativeModule.getIdleStats();
+  } catch {
+    return {
+      idleMinutesToday: 0,
+      currentIdleMinutes: 0,
+      longestIdleMinutes: 0,
+      lastMovementTimeMs: 0,
+    };
+  }
+}
+
+export async function setSleepingState(isSleeping: boolean): Promise<void> {
+  if (!nativeModule) return;
+  try {
+    await nativeModule.setSleepingState(isSleeping);
+  } catch {}
+}
+
+export async function isBatteryOptimizationIgnored(): Promise<boolean> {
+  if (!nativeModule) return false;
+  try {
+    return await nativeModule.isBatteryOptimizationIgnored();
+  } catch {
+    return false;
+  }
+}
+
+export async function requestIgnoreBatteryOptimization(): Promise<boolean> {
+  if (!nativeModule) return false;
+  try {
+    return await nativeModule.requestIgnoreBatteryOptimization();
+  } catch {
+    return false;
+  }
+}
+
 export function addStepListener(
-  listener: (event: { steps: number }) => void
+  listener: (event: {
+    steps: number;
+    idleMinutesToday?: number;
+    currentIdleMinutes?: number;
+    longestIdleMinutes?: number;
+    lastMovementTimeMs?: number;
+  }) => void
 ): EventSubscription | { remove: () => void } {
   if (!emitter) {
     return { remove: () => {} };

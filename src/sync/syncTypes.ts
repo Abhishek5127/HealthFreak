@@ -31,6 +31,8 @@ export interface ClientImmediateState {
   calories_in?: number;
   workouts_done?: number;
   active_minutes?: number;
+  idle_minutes?: number;
+  longest_idle_minutes?: number;
 }
 
 export interface SyncStatusSummary {

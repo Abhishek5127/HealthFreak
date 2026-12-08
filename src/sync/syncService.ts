@@ -126,14 +126,27 @@ export class SyncService {
   }
 
   /**
-   * Records steps count and queues for sync.
+   * Records steps count and idle minutes and queues for sync.
    */
-  public async recordSteps(steps: number, stepGoal?: number, localDate?: string): Promise<void> {
+  public async recordSteps(
+    steps: number,
+    stepGoal?: number,
+    localDate?: string,
+    idleMinutes?: number,
+    longestIdleMinutes?: number
+  ): Promise<void> {
     const date = localDate || getTodayLocalDate();
-    this.updateImmediateState({ steps, step_goal: stepGoal });
+    this.updateImmediateState({
+      steps,
+      step_goal: stepGoal,
+      ...(typeof idleMinutes === 'number' ? { idle_minutes: idleMinutes } : {}),
+      ...(typeof longestIdleMinutes === 'number' ? { longest_idle_minutes: longestIdleMinutes } : {}),
+    });
     await SyncQueue.enqueue('daily_snapshot', date, {
       steps,
       step_goal: stepGoal,
+      ...(typeof idleMinutes === 'number' ? { idle_minutes: idleMinutes } : {}),
+      ...(typeof longestIdleMinutes === 'number' ? { longest_idle_minutes: longestIdleMinutes } : {}),
       source: 'device',
     });
     this.triggerDebouncedFlush();

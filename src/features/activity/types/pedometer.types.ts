@@ -12,6 +12,8 @@ export interface StepSummary {
   distanceMeters: number;
   caloriesBurned: number; // Estimated active calories (kcal)
   activeMinutes: number;
+  idleMinutes?: number;
+  longestIdleMinutes?: number;
   waterIntakeMl?: number;
   waterTargetMl?: number;
   source: 'device' | 'manual' | 'cloud';
@@ -34,6 +36,11 @@ export interface PedometerState extends StepSummary {
   isSensorSupported: boolean;
   isTracking: boolean;
   trackingEngine: 'hardware' | 'motion' | 'idle';
+  idleMinutesToday: number;
+  currentIdleMinutes: number;
+  longestIdleMinutes: number;
+  backgroundServiceActive: boolean;
+  batteryOptimizationIgnored: boolean;
   history: StepSummary[];
   lastSyncedAt: string | null;
   lastUpdated: string;

@@ -108,10 +108,14 @@ export const DashboardScreen: React.FC = () => {
     distanceMeters,
     caloriesBurned,
     activeMinutes,
+    idleMinutesToday,
+    currentIdleMinutes,
+    batteryOptimizationIgnored,
     permissionStatus,
     isAvailable,
     isTracking,
     requestPermissions,
+    requestBatteryOptimizationExemption,
   } = usePedometer();
 
   // Focus workout for Today's Highlight
@@ -748,7 +752,10 @@ export const DashboardScreen: React.FC = () => {
               {((pedometerState.distanceMeters || 0) / 1000).toFixed(2)} <Text style={{ fontSize: 13, color: Colors.textSecondary }}>km</Text>
             </Text>
             <Text style={styles.dbMetricSub}>
-              {pedometerState.activeMinutes || 0} active minutes
+              {pedometerState.activeMinutes || 0}m active •{' '}
+              {idleMinutesToday >= 60
+                ? `${Math.floor(idleMinutesToday / 60)}h ${idleMinutesToday % 60}m idle`
+                : `${idleMinutesToday}m idle`}
             </Text>
           </View>
         </View>
@@ -768,11 +775,15 @@ export const DashboardScreen: React.FC = () => {
         distanceMeters={distanceMeters}
         caloriesBurned={caloriesBurned}
         activeMinutes={activeMinutes}
+        idleMinutesToday={idleMinutesToday}
+        currentIdleMinutes={currentIdleMinutes}
+        batteryOptimizationIgnored={batteryOptimizationIgnored}
         permissionStatus={permissionStatus}
         isAvailable={isAvailable}
         isTracking={isTracking}
         onPress={() => setActiveModal('activity_detail')}
         onRequestPermission={requestPermissions}
+        onRequestBatteryOptimization={requestBatteryOptimizationExemption}
       />
 
       <View style={styles.progressCardsRow}>

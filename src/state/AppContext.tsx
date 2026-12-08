@@ -1269,7 +1269,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 const tSnap = bundle.todaySnapshot;
                 const cloudSteps = Number(tSnap.steps || 0);
                 const cloudGoal = Number(tSnap.step_goal || bundle.profile?.step_goal || 10000);
-                await pedometerService.mergeCloudTodaySteps(cloudSteps, cloudGoal, today);
+                const cloudIdleMin = Number(tSnap.idle_minutes || 0);
+                const cloudLongestIdle = Number(tSnap.longest_idle_minutes || 0);
+                await pedometerService.mergeCloudTodaySteps(
+                  cloudSteps,
+                  cloudGoal,
+                  today,
+                  cloudIdleMin,
+                  cloudLongestIdle
+                );
 
                 // Hydrate Water Logged (keep highest between local widget, storage, and cloud)
                 const rawLocalWater = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED').catch(() => null);
@@ -1348,8 +1356,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Push current today's steps & flush outbox now that auth session & hydration completed
         try {
           const summary = await pedometerService.getCurrentTodaySummary();
-          if (summary && summary.steps > 0) {
-            await syncService.recordSteps(summary.steps, summary.stepGoal, summary.date);
+          if (summary && (summary.steps > 0 || summary.idleMinutesToday > 0)) {
+            await syncService.recordSteps(
+              summary.steps,
+              summary.stepGoal,
+              summary.date,
+              summary.idleMinutesToday,
+              summary.longestIdleMinutes
+            );
           }
           await syncService.flush();
         } catch {}
@@ -1414,12 +1428,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         // Daily health snapshot sync to server on app open
+        pedometerService.refreshBatteryOptimizationStatus().catch(() => {});
         const activeId = userProfile.id || authProfile?.id;
         if (activeId) {
           try {
             const summary = await pedometerService.getCurrentTodaySummary();
-            if (summary && summary.steps > 0) {
-              await syncService.recordSteps(summary.steps, summary.stepGoal, summary.date);
+            if (summary && (summary.steps > 0 || summary.idleMinutesToday > 0)) {
+              await syncService.recordSteps(
+                summary.steps,
+                summary.stepGoal,
+                summary.date,
+                summary.idleMinutesToday,
+                summary.longestIdleMinutes
+              );
             }
           } catch {}
           HealthSyncService.syncDailySnapshot(activeId).catch(() => {});

@@ -12,7 +12,11 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "HealthFreak needs microphone access to speak with your AI wellness coach.",
-        "NSMotionUsageDescription": "HealthFreak tracks your daily steps, distance, and activity goals using your device motion sensors."
+        "NSMotionUsageDescription": "HealthFreak tracks your daily steps, distance, and activity goals using your device motion sensors.",
+        "UIBackgroundModes": [
+          "fetch",
+          "processing"
+        ]
       }
     },
     "android": {
@@ -40,6 +44,7 @@
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.POST_NOTIFICATIONS",
+        "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
         "android.permission.CAMERA"
       ]
     },

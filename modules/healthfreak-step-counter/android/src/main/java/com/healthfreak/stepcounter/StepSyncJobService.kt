@@ -25,8 +25,9 @@ class StepSyncJobService : JobService() {
       }
     } catch (e: Exception) {}
 
-    // Flush and synchronize hardware step counter reading
+    // Flush, sync hardware steps, and refresh idle hours in Doze/background
     StepTrackingService.syncHardwareSensor(context) { _steps ->
+      StepStorage.refreshIdleStats(context)
       jobFinished(params, false)
     }
 

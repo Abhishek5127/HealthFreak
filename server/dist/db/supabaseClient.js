@@ -20,6 +20,23 @@ class SupabaseDb {
         return supabaseClient;
     }
     static testPoolActive = false;
+    static idleColumnsEnsured = false;
+    static async ensureIdleColumns() {
+        if (this.idleColumnsEnsured)
+            return;
+        const p = this.getPool();
+        if (!p)
+            return;
+        try {
+            await p.query(`ALTER TABLE daily_health_snapshots
+           ADD COLUMN IF NOT EXISTS idle_minutes INTEGER NOT NULL DEFAULT 0,
+           ADD COLUMN IF NOT EXISTS longest_idle_minutes INTEGER NOT NULL DEFAULT 0;`);
+            this.idleColumnsEnsured = true;
+        }
+        catch (err) {
+            console.warn('[SupabaseDb.ensureIdleColumns] warning:', err.message);
+        }
+    }
     static setPoolForTesting(testPool) {
         pool = testPool;
         this.testPoolActive = Boolean(testPool);
@@ -397,6 +414,7 @@ class SupabaseDb {
         const p = this.getPool();
         if (!p)
             return null;
+        await this.ensureIdleColumns();
         try {
             const meals = await this.getMealsByUser(userId, localDate);
             let calories = 0;
@@ -487,6 +505,7 @@ class SupabaseDb {
         const p = this.getPool();
         if (!p)
             return null;
+        await this.ensureIdleColumns();
         try {
             const [profileRes, todaySnapRes, historySnapRes, todayMeals, sleepRes, streakRes, habitsRes,] = await Promise.all([
                 p.query(`SELECT * FROM profiles WHERE id = $1 LIMIT 1;`, [userId]).catch(() => ({ rows: [] })),

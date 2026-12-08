@@ -27,6 +27,8 @@ export interface ClientState {
   calories_in?: number;
   workouts_done?: number;
   active_minutes?: number;
+  idle_minutes?: number;
+  longest_idle_minutes?: number;
   last_synced_at?: string;
 }
 
@@ -97,6 +99,8 @@ export class BulkSyncService {
       result.errors.push('Database pool not available');
       return result;
     }
+
+    await SupabaseDb.ensureIdleColumns();
 
     // 1. Ensure user profile exists
     try {
@@ -246,6 +250,8 @@ export class BulkSyncService {
     const waterMl = Math.max(0, parseInt(data.water_ml, 10) || 0);
     const workoutsDone = Math.max(0, parseInt(data.workouts_done, 10) || 0);
     const activeMinutes = Math.max(0, parseInt(data.active_minutes, 10) || 0);
+    const idleMinutes = Math.max(0, parseInt(data.idle_minutes, 10) || 0);
+    const longestIdleMinutes = Math.max(0, parseInt(data.longest_idle_minutes, 10) || 0);
     const weightKg = data.weight_kg ? parseFloat(data.weight_kg) : null;
     const mood = data.mood || null;
     const planDayCompleted = Boolean(data.plan_day_completed);
@@ -255,13 +261,13 @@ export class BulkSyncService {
       `INSERT INTO daily_health_snapshots (
          user_id, local_date, steps, step_goal,
          calories_in, calorie_target, protein_g, carbs_g, fat_g, fiber_g,
-         water_ml, workouts_done, active_minutes, weight_kg, mood,
-         plan_day_completed, source, synced_at, updated_at
+         water_ml, workouts_done, active_minutes, idle_minutes, longest_idle_minutes,
+         weight_kg, mood, plan_day_completed, source, synced_at, updated_at
        ) VALUES (
          $1, $2, $3, $4,
          $5, $6, $7, $8, $9, $10,
          $11, $12, $13, $14, $15,
-         $16, $17, NOW(), NOW()
+         $16, $17, $18, $19, NOW(), NOW()
        )
        ON CONFLICT (user_id, local_date) DO UPDATE SET
          steps = GREATEST(daily_health_snapshots.steps, EXCLUDED.steps),
@@ -275,6 +281,8 @@ export class BulkSyncService {
          water_ml = GREATEST(daily_health_snapshots.water_ml, EXCLUDED.water_ml),
          workouts_done = GREATEST(daily_health_snapshots.workouts_done, EXCLUDED.workouts_done),
          active_minutes = GREATEST(daily_health_snapshots.active_minutes, EXCLUDED.active_minutes),
+         idle_minutes = GREATEST(daily_health_snapshots.idle_minutes, EXCLUDED.idle_minutes),
+         longest_idle_minutes = GREATEST(daily_health_snapshots.longest_idle_minutes, EXCLUDED.longest_idle_minutes),
          weight_kg = COALESCE(EXCLUDED.weight_kg, daily_health_snapshots.weight_kg),
          mood = COALESCE(EXCLUDED.mood, daily_health_snapshots.mood),
          plan_day_completed = daily_health_snapshots.plan_day_completed OR EXCLUDED.plan_day_completed,
@@ -295,6 +303,8 @@ export class BulkSyncService {
         waterMl,
         workoutsDone,
         activeMinutes,
+        idleMinutes,
+        longestIdleMinutes,
         weightKg,
         mood,
         planDayCompleted,
@@ -316,12 +326,14 @@ export class BulkSyncService {
     const weightKg = cs.weight_kg ? parseFloat(String(cs.weight_kg)) : null;
     const activeMinutes = cs.active_minutes !== undefined ? Math.max(0, parseInt(String(cs.active_minutes), 10) || 0) : null;
     const workoutsDone = cs.workouts_done !== undefined ? Math.max(0, parseInt(String(cs.workouts_done), 10) || 0) : null;
+    const idleMinutes = cs.idle_minutes !== undefined ? Math.max(0, parseInt(String(cs.idle_minutes), 10) || 0) : null;
+    const longestIdleMinutes = cs.longest_idle_minutes !== undefined ? Math.max(0, parseInt(String(cs.longest_idle_minutes), 10) || 0) : null;
 
     await pool.query(
       `INSERT INTO daily_health_snapshots (
-         user_id, local_date, steps, water_ml, mood, weight_kg, active_minutes, workouts_done, synced_at, updated_at
+         user_id, local_date, steps, water_ml, mood, weight_kg, active_minutes, workouts_done, idle_minutes, longest_idle_minutes, synced_at, updated_at
        ) VALUES (
-         $1, $2, COALESCE($3, 0), COALESCE($4, 0), $5, $6, COALESCE($7, 0), COALESCE($8, 0), NOW(), NOW()
+         $1, $2, COALESCE($3, 0), COALESCE($4, 0), $5, $6, COALESCE($7, 0), COALESCE($8, 0), COALESCE($9, 0), COALESCE($10, 0), NOW(), NOW()
        )
        ON CONFLICT (user_id, local_date) DO UPDATE SET
          steps = CASE WHEN $3 IS NOT NULL THEN GREATEST(daily_health_snapshots.steps, $3) ELSE daily_health_snapshots.steps END,
@@ -330,9 +342,11 @@ export class BulkSyncService {
          weight_kg = COALESCE($6, daily_health_snapshots.weight_kg),
          active_minutes = CASE WHEN $7 IS NOT NULL THEN GREATEST(daily_health_snapshots.active_minutes, $7) ELSE daily_health_snapshots.active_minutes END,
          workouts_done = CASE WHEN $8 IS NOT NULL THEN GREATEST(daily_health_snapshots.workouts_done, $8) ELSE daily_health_snapshots.workouts_done END,
+         idle_minutes = CASE WHEN $9 IS NOT NULL THEN GREATEST(daily_health_snapshots.idle_minutes, $9) ELSE daily_health_snapshots.idle_minutes END,
+         longest_idle_minutes = CASE WHEN $10 IS NOT NULL THEN GREATEST(daily_health_snapshots.longest_idle_minutes, $10) ELSE daily_health_snapshots.longest_idle_minutes END,
          synced_at = NOW(),
          updated_at = NOW();`,
-      [userId, localDate, steps, waterMl, mood, weightKg, activeMinutes, workoutsDone]
+      [userId, localDate, steps, waterMl, mood, weightKg, activeMinutes, workoutsDone, idleMinutes, longestIdleMinutes]
     );
 
     // If weight provided in client state, update profiles table too

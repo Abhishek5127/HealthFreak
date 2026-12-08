@@ -17,6 +17,10 @@ export interface UsePedometerResult {
   distanceMeters: number;
   caloriesBurned: number;
   activeMinutes: number;
+  idleMinutesToday: number;
+  currentIdleMinutes: number;
+  longestIdleMinutes: number;
+  batteryOptimizationIgnored: boolean;
   permissionStatus: PedometerPermissionState;
   isAvailable: boolean;
   isTracking: boolean;
@@ -29,6 +33,7 @@ export interface UsePedometerResult {
   updateStepGoal: (newGoal: number) => Promise<void>;
   refreshHistory: () => Promise<void>;
   syncNow: () => Promise<void>;
+  requestBatteryOptimizationExemption: () => Promise<boolean>;
 }
 
 export function usePedometer(): UsePedometerResult {
@@ -40,6 +45,10 @@ export function usePedometer(): UsePedometerResult {
   const [distanceMeters, setDistanceMeters] = useState<number>(0);
   const [caloriesBurned, setCaloriesBurned] = useState<number>(0);
   const [activeMinutes, setActiveMinutes] = useState<number>(0);
+  const [idleMinutesToday, setIdleMinutesToday] = useState<number>(0);
+  const [currentIdleMinutes, setCurrentIdleMinutes] = useState<number>(0);
+  const [longestIdleMinutes, setLongestIdleMinutes] = useState<number>(0);
+  const [batteryOptimizationIgnored, setBatteryOptimizationIgnored] = useState<boolean>(Platform.OS !== 'android');
   const [permissionStatus, setPermissionStatus] = useState<PedometerPermissionState>('unknown');
   const [isAvailable, setIsAvailable] = useState<boolean>(false);
   const [isTracking, setIsTracking] = useState<boolean>(false);
@@ -92,6 +101,10 @@ export function usePedometer(): UsePedometerResult {
       setDistanceMeters(currentToday.distanceMeters);
       setCaloriesBurned(currentToday.caloriesBurned);
       setActiveMinutes(currentToday.activeMinutes);
+      setIdleMinutesToday(currentToday.idleMinutesToday);
+      setCurrentIdleMinutes(currentToday.currentIdleMinutes);
+      setLongestIdleMinutes(currentToday.longestIdleMinutes);
+      setBatteryOptimizationIgnored(currentToday.batteryOptimizationIgnored);
 
       const historyRecords = await pedometerService.getHistory(7);
       if (!isMounted.current) return;
@@ -120,6 +133,10 @@ export function usePedometer(): UsePedometerResult {
       setDistanceMeters(summary.distanceMeters);
       setCaloriesBurned(summary.caloriesBurned);
       setActiveMinutes(summary.activeMinutes);
+      setIdleMinutesToday(summary.idleMinutesToday);
+      setCurrentIdleMinutes(summary.currentIdleMinutes);
+      setLongestIdleMinutes(summary.longestIdleMinutes);
+      setBatteryOptimizationIgnored(summary.batteryOptimizationIgnored);
 
       // Recompute insights
       setHistory((prev) => {
@@ -198,12 +215,22 @@ export function usePedometer(): UsePedometerResult {
     }
   }, [userId]);
 
+  const requestBatteryOptimizationExemption = useCallback(async (): Promise<boolean> => {
+    const ignored = await pedometerService.requestBatteryOptimizationExemption();
+    setBatteryOptimizationIgnored(ignored);
+    return ignored;
+  }, []);
+
   return {
     todaySteps,
     stepGoal,
     distanceMeters,
     caloriesBurned,
     activeMinutes,
+    idleMinutesToday,
+    currentIdleMinutes,
+    longestIdleMinutes,
+    batteryOptimizationIgnored,
     permissionStatus,
     isAvailable,
     isTracking,
@@ -216,5 +243,6 @@ export function usePedometer(): UsePedometerResult {
     updateStepGoal,
     refreshHistory,
     syncNow,
+    requestBatteryOptimizationExemption,
   };
 }

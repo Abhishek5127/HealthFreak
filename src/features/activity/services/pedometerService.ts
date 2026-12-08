@@ -47,6 +47,11 @@ export class PedometerService {
   private isInitialized: boolean = false;
   private maxStepsSeenToday: number = 0;
   private isNativeTrackingActive: boolean = false;
+  private idleMinutesToday: number = 0;
+  private currentIdleMinutes: number = 0;
+  private longestIdleMinutes: number = 0;
+  private backgroundServiceActive: boolean = false;
+  private batteryOptimizationIgnored: boolean = Platform.OS !== 'android';
 
   // User biometrics: null/undefined when unset by user (never invent body data)
   private userHeightCm?: number;
@@ -84,10 +89,56 @@ export class PedometerService {
 
     await this.startTracking();
     const todaySummary = await this.getCurrentTodaySummary();
-    if (todaySummary.steps > 0) {
-      syncService.recordSteps(todaySummary.steps, todaySummary.stepGoal, todaySummary.date).catch(() => {});
+    if (todaySummary.steps > 0 || todaySummary.idleMinutesToday > 0) {
+      syncService
+        .recordSteps(
+          todaySummary.steps,
+          todaySummary.stepGoal,
+          todaySummary.date,
+          todaySummary.idleMinutesToday,
+          todaySummary.longestIdleMinutes
+        )
+        .catch(() => {});
     }
     return this.getState();
+  }
+
+  public async refreshBatteryOptimizationStatus(): Promise<boolean> {
+    if (Platform.OS !== 'android') {
+      this.batteryOptimizationIgnored = true;
+      return true;
+    }
+    const ignored = await NativeStepCounter.isBatteryOptimizationIgnored();
+    this.batteryOptimizationIgnored = ignored;
+    return ignored;
+  }
+
+  public async requestBatteryOptimizationExemption(): Promise<boolean> {
+    if (Platform.OS !== 'android') return true;
+    await NativeStepCounter.requestIgnoreBatteryOptimization();
+    const ignored = await this.refreshBatteryOptimizationStatus();
+    const summary = await this.getCurrentTodaySummary();
+    this.notifyListeners(summary);
+    return ignored;
+  }
+
+  private async refreshNativeIdleAndBackgroundState(): Promise<void> {
+    if (Platform.OS !== 'android') return;
+    try {
+      const [idleStats, bgRunning, batteryIgnored] = await Promise.all([
+        NativeStepCounter.getIdleStats(),
+        NativeStepCounter.isBackgroundServiceRunning(),
+        NativeStepCounter.isBatteryOptimizationIgnored(),
+      ]);
+      this.idleMinutesToday = Math.max(this.idleMinutesToday, Math.round(idleStats.idleMinutesToday || 0));
+      this.currentIdleMinutes = Math.max(0, Math.round(idleStats.currentIdleMinutes || 0));
+      this.longestIdleMinutes = Math.max(
+        this.longestIdleMinutes,
+        Math.round(idleStats.longestIdleMinutes || 0)
+      );
+      this.backgroundServiceActive = bgRunning;
+      this.batteryOptimizationIgnored = batteryIgnored;
+    } catch {}
   }
 
   /**
@@ -111,6 +162,12 @@ export class PedometerService {
       caloriesBurned: calories,
       calories: calories,
       activeMinutes: activeMins,
+      idleMinutes: this.idleMinutesToday,
+      idleMinutesToday: this.idleMinutesToday,
+      currentIdleMinutes: this.currentIdleMinutes,
+      longestIdleMinutes: this.longestIdleMinutes,
+      backgroundServiceActive: this.backgroundServiceActive,
+      batteryOptimizationIgnored: this.batteryOptimizationIgnored,
       permissionStatus: this.permissionState,
       hasPermission: this.permissionState === 'granted',
       isAvailable: this.isAvailable ?? (Platform.OS !== 'web'),
@@ -271,6 +328,7 @@ export class PedometerService {
             syncService.recordSteps(this.maxStepsSeenToday, goal, this.currentSession.date).catch(() => {});
           }
           await NativeStepCounter.startBackgroundService();
+          await this.refreshNativeIdleAndBackgroundState();
           nativeActive = true;
           this.isNativeTrackingActive = true;
           this.trackingEngine = 'hardware';
@@ -282,6 +340,15 @@ export class PedometerService {
       // Attach native step listener for live updates from foreground service
       if (!this.nativeListenerSubscription) {
         this.nativeListenerSubscription = NativeStepCounter.addStepListener(async (event) => {
+          if (typeof event.idleMinutesToday === 'number') {
+            this.idleMinutesToday = Math.max(this.idleMinutesToday, Math.round(event.idleMinutesToday));
+          }
+          if (typeof event.currentIdleMinutes === 'number') {
+            this.currentIdleMinutes = Math.max(0, Math.round(event.currentIdleMinutes));
+          }
+          if (typeof event.longestIdleMinutes === 'number') {
+            this.longestIdleMinutes = Math.max(this.longestIdleMinutes, Math.round(event.longestIdleMinutes));
+          }
           if (this.currentSession && typeof event.steps === 'number') {
             const parsed = Math.max(0, Math.round(event.steps));
             this.maxStepsSeenToday = Math.max(
@@ -381,6 +448,12 @@ export class PedometerService {
       caloriesBurned: calories,
       calories: calories,
       activeMinutes: activeMins,
+      idleMinutes: this.idleMinutesToday,
+      idleMinutesToday: this.idleMinutesToday,
+      currentIdleMinutes: this.currentIdleMinutes,
+      longestIdleMinutes: this.longestIdleMinutes,
+      backgroundServiceActive: this.backgroundServiceActive,
+      batteryOptimizationIgnored: this.batteryOptimizationIgnored,
       source: 'device',
       isTracking: this.isTrackingActive,
       trackingEngine: this.trackingEngine,
@@ -487,11 +560,20 @@ export class PedometerService {
   public async mergeCloudTodaySteps(
     cloudSteps: number,
     cloudStepGoal?: number,
-    dateStr?: string
+    dateStr?: string,
+    cloudIdleMinutes?: number,
+    cloudLongestIdleMinutes?: number
   ): Promise<PedometerState> {
     const today = getLocalDateString();
     if (dateStr && dateStr !== today) {
       return this.getState();
+    }
+
+    if (typeof cloudIdleMinutes === 'number' && cloudIdleMinutes > this.idleMinutesToday) {
+      this.idleMinutesToday = Math.round(cloudIdleMinutes);
+    }
+    if (typeof cloudLongestIdleMinutes === 'number' && cloudLongestIdleMinutes > this.longestIdleMinutes) {
+      this.longestIdleMinutes = Math.round(cloudLongestIdleMinutes);
     }
 
     if (cloudStepGoal && cloudStepGoal >= 1000) {
@@ -858,6 +940,7 @@ export class PedometerService {
             await this.handleMidnightRollover();
           }
           const liveSteps = await NativeStepCounter.getTodaySteps();
+          await this.refreshNativeIdleAndBackgroundState();
           if (liveSteps > 0 && this.currentSession && liveSteps > this.maxStepsSeenToday) {
             this.maxStepsSeenToday = liveSteps;
             this.currentSession.accumulatedSteps = liveSteps;
@@ -865,6 +948,9 @@ export class PedometerService {
             const summary = await this.getCurrentTodaySummary();
             this.notifyListeners(summary);
             this.persistDebounced(this.currentSession, summary);
+          } else {
+            const summary = await this.getCurrentTodaySummary();
+            this.notifyListeners(summary);
           }
         } catch {}
       }
@@ -909,6 +995,7 @@ export class PedometerService {
               }
               // Ensure persistent background service and JobScheduler are active
               await NativeStepCounter.startBackgroundService();
+              await this.refreshNativeIdleAndBackgroundState();
             } catch (err) {
               console.warn('[PedometerService] AppState active native catch-up error:', err);
             }

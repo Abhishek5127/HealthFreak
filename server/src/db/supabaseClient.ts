@@ -25,6 +25,23 @@ export class SupabaseDb {
   }
 
   private static testPoolActive = false;
+  private static idleColumnsEnsured = false;
+
+  public static async ensureIdleColumns(): Promise<void> {
+    if (this.idleColumnsEnsured) return;
+    const p = this.getPool();
+    if (!p) return;
+    try {
+      await p.query(
+        `ALTER TABLE daily_health_snapshots
+           ADD COLUMN IF NOT EXISTS idle_minutes INTEGER NOT NULL DEFAULT 0,
+           ADD COLUMN IF NOT EXISTS longest_idle_minutes INTEGER NOT NULL DEFAULT 0;`
+      );
+      this.idleColumnsEnsured = true;
+    } catch (err: any) {
+      console.warn('[SupabaseDb.ensureIdleColumns] warning:', err.message);
+    }
+  }
 
   public static setPoolForTesting(testPool: any): void {
     pool = testPool;
@@ -465,6 +482,8 @@ export class SupabaseDb {
     const p = this.getPool();
     if (!p) return null;
 
+    await this.ensureIdleColumns();
+
     try {
       const meals = await this.getMealsByUser(userId, localDate);
       let calories = 0;
@@ -583,6 +602,8 @@ export class SupabaseDb {
   public static async getHydrationBundle(userId: string, localDate: string): Promise<any> {
     const p = this.getPool();
     if (!p) return null;
+
+    await this.ensureIdleColumns();
 
     try {
       const [

@@ -22,11 +22,26 @@ object StepStorage {
   private const val KEY_TODAY_STEPS = "today_steps"
   private const val KEY_STEP_GOAL = "step_goal"
   private const val KEY_BG_ENABLED = "bg_tracking_enabled"
+  private const val KEY_LAST_MOVEMENT_TIME_MS = "last_movement_time_ms"
+  private const val KEY_IDLE_CREDITED_UP_TO_MS = "idle_credited_up_to_ms"
+  private const val KEY_TODAY_IDLE_MINUTES = "today_idle_minutes"
+  private const val KEY_LONGEST_IDLE_MINUTES = "longest_idle_minutes"
+  private const val KEY_LAST_IDLE_REMINDER_MS = "last_idle_reminder_ms"
+  private const val KEY_IS_SLEEPING = "is_sleeping_now"
   private const val PREFIX_HISTORY = "history_"
 
   // Max physical human cadence headroom (steps per second)
   private const val MAX_PLAUSIBLE_STEPS_PER_SEC = 10L
   private const val MAX_SINGLE_BURST_STEPS = 12000L
+  private const val IDLE_THRESHOLD_MINUTES = 10L
+
+  data class IdleStats(
+    val idleMinutesToday: Long,
+    val currentIdleMinutes: Long,
+    val longestIdleMinutes: Long,
+    val lastMovementTimeMs: Long,
+    val isSleeping: Boolean
+  )
 
   private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
@@ -136,6 +151,10 @@ object StepStorage {
         .putLong(KEY_LAST_BOOT_TIME_MS, currentBootTimeMs)
         .putLong(KEY_REBOOT_OFFSET, 0L)
         .putLong(KEY_TODAY_STEPS, 0L)
+        .putLong(KEY_LAST_MOVEMENT_TIME_MS, nowMs)
+        .putLong(KEY_IDLE_CREDITED_UP_TO_MS, nowMs)
+        .putLong(KEY_TODAY_IDLE_MINUTES, 0L)
+        .putLong(KEY_LONGEST_IDLE_MINUTES, 0L)
         .apply()
       return 0L
     }
@@ -182,6 +201,10 @@ object StepStorage {
         .putLong(KEY_LAST_BOOT_TIME_MS, currentBootTimeMs)
         .putLong(KEY_REBOOT_OFFSET, 0L)
         .putLong(KEY_TODAY_STEPS, morningSteps)
+        .putLong(KEY_LAST_MOVEMENT_TIME_MS, nowMs)
+        .putLong(KEY_IDLE_CREDITED_UP_TO_MS, nowMs)
+        .putLong(KEY_TODAY_IDLE_MINUTES, 0L)
+        .putLong(KEY_LONGEST_IDLE_MINUTES, 0L)
         .apply()
 
       return morningSteps
@@ -237,16 +260,133 @@ object StepStorage {
     // Strictly monotonic: steps for the same calendar date can never decrease
     val computedSteps = maxOf(storedSteps, delta + rebootOffset)
 
-    prefs.edit()
+    val editor = prefs.edit()
       .putLong(KEY_TODAY_BASELINE_RAW, baselineRaw)
       .putLong(KEY_LAST_RAW_READING, rawSteps)
       .putLong(KEY_LAST_READING_TIME_MS, nowMs)
       .putLong(KEY_LAST_BOOT_TIME_MS, currentBootTimeMs)
       .putLong(KEY_REBOOT_OFFSET, rebootOffset)
       .putLong(KEY_TODAY_STEPS, computedSteps)
-      .apply()
+
+    if (computedSteps > storedSteps) {
+      // User genuinely moved: finalize any preceding sedentary stretch then reset idle clock
+      updateIdleStretchLocked(prefs, nowMs, resetMovementTimestamp = true, sharedEditor = editor)
+    }
+    editor.apply()
 
     return computedSteps
+  }
+
+  private fun updateIdleStretchLocked(
+    prefs: SharedPreferences,
+    nowMs: Long,
+    resetMovementTimestamp: Boolean,
+    sharedEditor: SharedPreferences.Editor? = null
+  ): IdleStats {
+    val todayStr = getTodayDate()
+    val storedDate = prefs.getString(KEY_TODAY_DATE, null)
+    val todayStartMs = getStartOfTodayMs()
+    val isSleeping = prefs.getBoolean(KEY_IS_SLEEPING, false)
+    val editor = sharedEditor ?: prefs.edit()
+
+    if (storedDate != null && storedDate != todayStr) {
+      editor
+        .putString(KEY_TODAY_DATE, todayStr)
+        .putLong(KEY_TODAY_STEPS, 0L)
+        .putLong(KEY_TODAY_IDLE_MINUTES, 0L)
+        .putLong(KEY_LONGEST_IDLE_MINUTES, 0L)
+        .putLong(KEY_LAST_MOVEMENT_TIME_MS, nowMs)
+        .putLong(KEY_IDLE_CREDITED_UP_TO_MS, nowMs)
+      if (sharedEditor == null) editor.apply()
+      return IdleStats(0L, 0L, 0L, nowMs, isSleeping)
+    }
+
+    var lastMoveMs = prefs.getLong(KEY_LAST_MOVEMENT_TIME_MS, 0L)
+    if (lastMoveMs <= 0L) {
+      lastMoveMs = nowMs
+      editor.putLong(KEY_LAST_MOVEMENT_TIME_MS, lastMoveMs)
+    }
+
+    var creditedUpToMs = prefs.getLong(KEY_IDLE_CREDITED_UP_TO_MS, lastMoveMs)
+    var todayIdleMin = prefs.getLong(KEY_TODAY_IDLE_MINUTES, 0L)
+    var longestIdleMin = prefs.getLong(KEY_LONGEST_IDLE_MINUTES, 0L)
+
+    if (isSleeping) {
+      // Sleep hours are tracked separately by SleepService, not counted as sedentary idle hours
+      lastMoveMs = nowMs
+      creditedUpToMs = nowMs
+      editor
+        .putLong(KEY_LAST_MOVEMENT_TIME_MS, lastMoveMs)
+        .putLong(KEY_IDLE_CREDITED_UP_TO_MS, creditedUpToMs)
+      if (sharedEditor == null) editor.apply()
+      return IdleStats(todayIdleMin, 0L, longestIdleMin, lastMoveMs, true)
+    }
+
+    val inactiveStartMs = maxOf(lastMoveMs, todayStartMs)
+    val currentIdleMin = ((nowMs - inactiveStartMs).coerceAtLeast(0L)) / 60_000L
+
+    if (currentIdleMin >= IDLE_THRESHOLD_MINUTES) {
+      val creditFromMs = maxOf(inactiveStartMs, creditedUpToMs)
+      val newIdleMin = ((nowMs - creditFromMs).coerceAtLeast(0L)) / 60_000L
+      if (newIdleMin > 0L) {
+        todayIdleMin = (todayIdleMin + newIdleMin).coerceAtMost(1440L)
+        creditedUpToMs = nowMs
+      }
+      if (currentIdleMin > longestIdleMin) {
+        longestIdleMin = currentIdleMin
+      }
+      editor
+        .putLong(KEY_TODAY_IDLE_MINUTES, todayIdleMin)
+        .putLong(KEY_LONGEST_IDLE_MINUTES, longestIdleMin)
+        .putLong(KEY_IDLE_CREDITED_UP_TO_MS, creditedUpToMs)
+    }
+
+    if (resetMovementTimestamp) {
+      lastMoveMs = nowMs
+      creditedUpToMs = nowMs
+      editor
+        .putLong(KEY_LAST_MOVEMENT_TIME_MS, nowMs)
+        .putLong(KEY_IDLE_CREDITED_UP_TO_MS, nowMs)
+    }
+
+    if (sharedEditor == null) {
+      editor.apply()
+    }
+
+    return IdleStats(
+      idleMinutesToday = todayIdleMin,
+      currentIdleMinutes = if (resetMovementTimestamp) 0L else currentIdleMin,
+      longestIdleMinutes = longestIdleMin,
+      lastMovementTimeMs = lastMoveMs,
+      isSleeping = false
+    )
+  }
+
+  @Synchronized
+  fun refreshIdleStats(context: Context): IdleStats {
+    val prefs = getPreferences(context)
+    return updateIdleStretchLocked(prefs, System.currentTimeMillis(), resetMovementTimestamp = false)
+  }
+
+  @Synchronized
+  fun setSleepingState(context: Context, sleeping: Boolean) {
+    val prefs = getPreferences(context)
+    val nowMs = System.currentTimeMillis()
+    prefs.edit()
+      .putBoolean(KEY_IS_SLEEPING, sleeping)
+      .putLong(KEY_LAST_MOVEMENT_TIME_MS, nowMs)
+      .putLong(KEY_IDLE_CREDITED_UP_TO_MS, nowMs)
+      .apply()
+  }
+
+  fun shouldSendIdleReminder(context: Context, nowMs: Long): Boolean {
+    val prefs = getPreferences(context)
+    val lastReminder = prefs.getLong(KEY_LAST_IDLE_REMINDER_MS, 0L)
+    if (nowMs - lastReminder >= 3 * 3_600_000L) {
+      prefs.edit().putLong(KEY_LAST_IDLE_REMINDER_MS, nowMs).apply()
+      return true
+    }
+    return false
   }
 
   fun getTodaySteps(context: Context): Long {

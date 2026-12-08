@@ -25,11 +25,23 @@ interface StepCounterCardProps {
   distanceMeters: number;
   caloriesBurned: number | null;
   activeMinutes: number;
+  idleMinutesToday?: number;
+  currentIdleMinutes?: number;
+  batteryOptimizationIgnored?: boolean;
   permissionStatus: PedometerPermissionState;
   isAvailable: boolean;
   isTracking: boolean;
   onPress: () => void;
   onRequestPermission: () => Promise<PedometerPermissionState>;
+  onRequestBatteryOptimization?: () => Promise<boolean>;
+}
+
+function formatIdleDuration(totalMinutes: number): string {
+  const safe = Math.max(0, Math.round(totalMinutes));
+  if (safe < 60) return `${safe}m`;
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
 export const StepCounterCard: React.FC<StepCounterCardProps> = ({
@@ -38,11 +50,15 @@ export const StepCounterCard: React.FC<StepCounterCardProps> = ({
   distanceMeters,
   caloriesBurned,
   activeMinutes,
+  idleMinutesToday = 0,
+  currentIdleMinutes = 0,
+  batteryOptimizationIgnored = true,
   permissionStatus,
   isAvailable,
   isTracking,
   onPress,
   onRequestPermission,
+  onRequestBatteryOptimization,
 }) => {
   const [showPermissionModal, setShowPermissionModal] = useState<boolean>(false);
 
@@ -80,7 +96,7 @@ export const StepCounterCard: React.FC<StepCounterCardProps> = ({
           ) : isTracking ? (
             <View style={styles.liveBadge}>
               <View style={styles.livePulseDot} />
-              <Text style={styles.liveBadgeText}>Live</Text>
+              <Text style={styles.liveBadgeText}>24/7 Live</Text>
             </View>
           ) : isWeb ? (
             <View style={styles.webBadge}>
@@ -138,7 +154,23 @@ export const StepCounterCard: React.FC<StepCounterCardProps> = ({
         >
           <ShieldAlert size={16} color={Colors.coralCTA} style={{ marginRight: 8 }} />
           <Text style={styles.permissionActionText}>
-            Grant sensor permission to enable real-time counting
+            Grant sensor permission to enable 24/7 step &amp; idle tracking
+          </Text>
+        </Pressable>
+      )}
+
+      {/* 24/7 Battery Optimization Exemption Prompt on Android */}
+      {!needsPermission && Platform.OS === 'android' && !batteryOptimizationIgnored && onRequestBatteryOptimization && (
+        <Pressable
+          style={[styles.permissionActionBanner, { backgroundColor: 'rgba(122, 230, 158, 0.1)', borderColor: 'rgba(122, 230, 158, 0.28)' }]}
+          onPress={(e) => {
+            e.stopPropagation();
+            onRequestBatteryOptimization();
+          }}
+        >
+          <ShieldAlert size={16} color="#7AE69E" style={{ marginRight: 8 }} />
+          <Text style={[styles.permissionActionText, { color: '#7AE69E' }]}>
+            Tap to allow 24/7 background tracking (ignore battery limits)
           </Text>
         </Pressable>
       )}
@@ -153,7 +185,7 @@ export const StepCounterCard: React.FC<StepCounterCardProps> = ({
         <View style={styles.subDivider} />
 
         <View style={styles.subMetricCol}>
-          <Text style={styles.subMetricLabel}>Active Calories</Text>
+          <Text style={styles.subMetricLabel}>Burned</Text>
           <Text style={styles.subMetricVal}>
             {caloriesBurned !== null && caloriesBurned > 0
               ? `~${caloriesBurned} kcal`
@@ -166,8 +198,21 @@ export const StepCounterCard: React.FC<StepCounterCardProps> = ({
         <View style={styles.subDivider} />
 
         <View style={styles.subMetricCol}>
-          <Text style={styles.subMetricLabel}>Movement</Text>
+          <Text style={styles.subMetricLabel}>Active</Text>
           <Text style={styles.subMetricVal}>{activeMinutes}m</Text>
+        </View>
+
+        <View style={styles.subDivider} />
+
+        <View style={styles.subMetricCol}>
+          <Text style={styles.subMetricLabel}>
+            {currentIdleMinutes >= 15 ? 'Idle Now' : 'Idle Today'}
+          </Text>
+          <Text style={styles.subMetricVal}>
+            {currentIdleMinutes >= 15
+              ? formatIdleDuration(currentIdleMinutes)
+              : formatIdleDuration(idleMinutesToday)}
+          </Text>
         </View>
       </View>
 
