@@ -9,6 +9,12 @@ export interface NativeIdleStats {
   lastMovementTimeMs: number;
 }
 
+export interface DetectedNightSleep {
+  bedtimeMs: number;
+  wakeTimeMs: number;
+  durationMinutes: number;
+}
+
 interface NativeStepCounterModule {
   isSensorAvailable(): Promise<boolean>;
   getTodaySteps(): Promise<number>;
@@ -19,6 +25,9 @@ interface NativeStepCounterModule {
   resetTodaySteps(): Promise<void>;
   getIdleStats(): Promise<NativeIdleStats>;
   setSleepingState(isSleeping: boolean): Promise<void>;
+  getDetectedNightSleep(): Promise<DetectedNightSleep | null>;
+  clearDetectedNightSleep(dismissToday: boolean): Promise<void>;
+  markPhoneActiveNow(): Promise<void>;
   isBatteryOptimizationIgnored(): Promise<boolean>;
   requestIgnoreBatteryOptimization(): Promise<boolean>;
   addListener(eventName: string): void;
@@ -152,6 +161,39 @@ export async function setSleepingState(isSleeping: boolean): Promise<void> {
   if (!nativeModule) return;
   try {
     await nativeModule.setSleepingState(isSleeping);
+  } catch {}
+}
+
+export async function getDetectedNightSleep(): Promise<DetectedNightSleep | null> {
+  if (!nativeModule) return null;
+  try {
+    const res = await nativeModule.getDetectedNightSleep();
+    if (
+      res &&
+      typeof res.bedtimeMs === 'number' &&
+      typeof res.wakeTimeMs === 'number' &&
+      typeof res.durationMinutes === 'number' &&
+      res.durationMinutes > 0
+    ) {
+      return res;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearDetectedNightSleep(dismissToday: boolean = true): Promise<void> {
+  if (!nativeModule) return;
+  try {
+    await nativeModule.clearDetectedNightSleep(dismissToday);
+  } catch {}
+}
+
+export async function markPhoneActiveNow(): Promise<void> {
+  if (!nativeModule) return;
+  try {
+    await nativeModule.markPhoneActiveNow();
   } catch {}
 }
 

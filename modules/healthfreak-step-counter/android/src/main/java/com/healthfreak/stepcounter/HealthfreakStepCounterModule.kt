@@ -118,6 +118,32 @@ class HealthfreakStepCounterModule : Module() {
       StepStorage.setSleepingState(context, isSleeping)
     }
 
+    AsyncFunction("getDetectedNightSleep") {
+      val context = appContext.reactContext ?: return@AsyncFunction null
+      val detected = StepStorage.getDetectedNightSleep(context) ?: return@AsyncFunction null
+      return@AsyncFunction mapOf(
+        "bedtimeMs" to detected.bedtimeMs.toDouble(),
+        "wakeTimeMs" to detected.wakeTimeMs.toDouble(),
+        "durationMinutes" to detected.durationMinutes.toDouble()
+      )
+    }
+
+    AsyncFunction("clearDetectedNightSleep") { dismissToday: Boolean ->
+      val context = appContext.reactContext
+      if (context != null) {
+        StepStorage.clearDetectedNightSleep(context, dismissToday)
+      }
+      return@AsyncFunction null
+    }
+
+    AsyncFunction("markPhoneActiveNow") {
+      val context = appContext.reactContext
+      if (context != null) {
+        StepStorage.onUserUnlockedOrActive(context)
+      }
+      return@AsyncFunction null
+    }
+
     AsyncFunction("isBatteryOptimizationIgnored") {
       val context = appContext.reactContext ?: return@AsyncFunction false
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return@AsyncFunction true

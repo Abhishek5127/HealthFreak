@@ -4,6 +4,31 @@ exports.ChatPersistenceService = void 0;
 const crypto_1 = require("crypto");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const workoutPlanService_js_1 = require("../exercises/workoutPlanService.js");
+function isWorkoutCompatibleWithCoachText(text, workout) {
+    const m = String(text || '').toLowerCase();
+    const title = String(workout?.title || '').toLowerCase();
+    const bodyParts = new Set((workout?.exercises || []).flatMap((e) => [
+        String(e?.targetMuscle || '').toLowerCase(),
+        String(e?.bodyPart || '').toLowerCase(),
+    ]));
+    const specificChecks = [
+        { regex: /\b(fore[- ]?arms?|forarms?|wrist curls?)\b/i, expect: ['forearm', 'lower arms'] },
+        { regex: /\bbiceps?\b/i, expect: ['bicep', 'upper arms'] },
+        { regex: /\btriceps?\b/i, expect: ['tricep', 'upper arms'] },
+        { regex: /\bchest|pectorals?\b/i, expect: ['chest', 'pectorals', 'push'] },
+        { regex: /\b(?:legs?|quads?|hamstrings?|glutes?|calves)\b/i, expect: ['leg', 'quad', 'hamstring', 'glute', 'calf'] },
+        { regex: /\bshoulders?|delts?\b/i, expect: ['shoulder', 'delt'] },
+    ];
+    for (const chk of specificChecks) {
+        if (chk.regex.test(m)) {
+            const matchesTitle = chk.expect.some((k) => title.includes(k));
+            const matchesMuscle = chk.expect.some((k) => [...bodyParts].some((bp) => bp.includes(k)));
+            if (!matchesTitle && !matchesMuscle)
+                return false;
+        }
+    }
+    return true;
+}
 class ChatPersistenceService {
     static metadataChecked = false;
     static async ensureMetadataColumn(pool) {
@@ -161,6 +186,8 @@ class ChatPersistenceService {
                         let bestDiff = Infinity;
                         for (const w of recentWorkouts) {
                             if (usedWorkoutIds.has(w.id) || w.source !== 'ai_coach' || !w.createdAt)
+                                continue;
+                            if (!isWorkoutCompatibleWithCoachText(row.text, w))
                                 continue;
                             const wMs = new Date(w.createdAt).getTime();
                             if (isNaN(wMs))

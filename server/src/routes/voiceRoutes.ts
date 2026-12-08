@@ -626,7 +626,7 @@ function buildWorkoutPromptMeta(
     const mentionsFitness =
       topics.includes('exercise') ||
       topics.includes('pain') ||
-      /\b(bench|dumbbell|barbell|machine|cardio|stretch|mobility|yoga|workout|exercise|exercises|routine|abs|chest|back|shoulder|bicep|tricep|leg|squat|pushup|plank|dip|pullup)\b/i.test(
+      /\b(bench|dumbbell|barbell|machine|cardio|stretch|mobility|yoga|workout|exercise|exercises|routine|abs|chest|back|shoulder|bicep|tricep|fore[- ]?arms?|forarms?|wrist|grip|glutes?|calves|hamstrings?|quads?|neck|leg|squat|pushup|plank|dip|pullup)\b/i.test(
         userMessage
       );
     const catalogConstraint = mentionsFitness
@@ -643,10 +643,17 @@ function buildWorkoutPromptMeta(
     };
   }
 
+  const hasWarning =
+    Boolean(generatedWorkout.safetyFlags?.clearanceRequired) ||
+    Boolean(generatedWorkout.safetyFlags?.legInjurySafe) ||
+    Boolean(generatedWorkout.safetyFlags?.pregnancySafe) ||
+    (Array.isArray(generatedWorkout.safetyFlags?.excludedJoints) && generatedWorkout.safetyFlags.excludedJoints.length > 0);
+  const safetyNote = hasWarning ? ` Safety note: ${generatedWorkout.safetySummary}.` : '';
+
   return {
     workoutForCard: generatedWorkout,
-    workoutDirective: `\n[WORKOUT ACTIVITY CREATED & ATTACHED AS UI CARD]: "${generatedWorkout.title}" (${generatedWorkout.location}, safety: ${generatedWorkout.safetySummary}). All exercises, sequence, sets, reps, rest times, and instructions are ALREADY displayed in the interactive workout UI card below.`,
-    customStyleRule: `2. Length & style: Give a warm, brief, friendly 1 to 2 sentence reply (under 25 words total), such as "Here is your workout plan, make sure you drink enough water!" or a brief safety note if relevant. Strictly DO NOT mention exercise sequence, sets, reps, rest times, or how-to instructions because the workout UI card already shows all of that. Never write long paragraphs or bullet lists.`,
+    workoutDirective: `\n[WORKOUT ACTIVITY CREATED & ATTACHED AS UI CARD]: "${generatedWorkout.title}" (${generatedWorkout.location}).${safetyNote} Every exercise, set, rep, rest timer, and instruction is ALREADY shown inside the UI card below.`,
+    customStyleRule: `2. Length & style: Reply in ONE short, warm sentence (maximum 15 words total), such as "Here is your ${generatedWorkout.title}, stay hydrated!" Strictly DO NOT name individual exercises, sets, reps, rest seconds, sequences, or bullet lists.`,
   };
 }
 
@@ -960,6 +967,7 @@ ${styleRule}
           ...cleanHistory,
           { role: 'user', content: message },
         ],
+        maxTokens: workoutForCard ? 60 : undefined,
         abortSignal: abortController.signal,
         onToken: (token) => {
           streamFilter.push(token);

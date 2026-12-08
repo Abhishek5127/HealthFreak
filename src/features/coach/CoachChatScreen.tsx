@@ -567,7 +567,7 @@ export const CoachChatScreen: React.FC = () => {
                     ]}
                     numberOfLines={1}
                   >
-                    {idx < activePromptWords.length - 1 ? `${word} ` : word}
+                    {word}
                   </Animated.Text>
                 );
               })}
@@ -895,6 +895,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'nowrap',
+    gap: 4.5,
     overflow: 'hidden',
   },
   wavePlaceholderWord: {

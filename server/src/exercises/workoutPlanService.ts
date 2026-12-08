@@ -178,24 +178,30 @@ export function isWorkoutCreationRequest(message: string): boolean {
   const m = String(message || '').toLowerCase();
   if (!m.trim()) return false;
   if (
-    /\b(something different|another workout|different routine|new workout|swap(?:\s+this|\s+out|\s+exercise|\s+it)?|replace(?:\s+this|\s+one|\s+exercise|\s+it)?)\b/i.test(
+    /\b(something different|another workout|another one|different routine|new workout|make another|regenerate|swap(?:\s+this|\s+out|\s+exercise|\s+it)?|replace(?:\s+this|\s+one|\s+exercise|\s+it)?)\b/i.test(
       m
     )
   ) {
     return true;
   }
   const hasWorkoutNoun =
-    /\b(workout|exercise|exercises|routine|training|gym session|fitness plan|split|biceps?|triceps?|forearms?|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|core|abs|waist|legs?|quads?|hamstrings?|glutes?|calves|calf|neck|cardio|hiit|push day|pull day|leg day|upper body|full body|yoga|stretch|mobility)\b/i.test(
+    /\b(workout|exercise|exercises|routine|training|gym session|fitness plan|split|biceps?|triceps?|fore[- ]?arms?|forarms?|wrists?|grip|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|core|abs|waist|legs?|quads?|hamstrings?|glutes?|calves|calf|neck|cardio|hiit|push day|pull day|leg day|upper body|full body|yoga|stretch|mobility)\b/i.test(
       m
     );
   const hasRequestVerb =
-    /\b(create|make|build|generate|suggest|recommend|give|plan|design|prepare|show|want|need|chahiye|banao|batao|do|karna|karni|start|today'?s)\b/i.test(
+    /\b(create|make|build|generate|suggest|recommend|give|plan|design|prepare|show|want|need|chahiye|banao|batao|do|karna|karni|start|today'?s|switch to|only|just|please|try|instead)\b/i.test(
       m
     );
   const explicitPlanPhrase =
     /\b(workout plan|exercise plan|recommend\s+(?:me\s+)?exercise|suggest\s+(?:me\s+)?workout|exercises?\s+(?:can i do|for me|should i)|make\s+(?:a|me)\s+(?:\w+\s+)?workout|today'?s\s+workout)\b/i.test(
       m
     );
+
+  // Avoid triggering workout creation on pure symptom/pain questions that don't mention workout/exercise/routine/plan
+  const isPureQuestionAboutPain =
+    PAIN_SIGNAL_REGEX.test(m) &&
+    !/\b(workout|exercise|exercises|routine|plan|stretch|mobility)\b/i.test(m);
+  if (isPureQuestionAboutPain) return false;
 
   return explicitPlanPhrase || (hasWorkoutNoun && hasRequestVerb);
 }
@@ -1084,8 +1090,13 @@ export class WorkoutPlanService {
     ]);
     const { candidates: safePool, poolById, recommendSafety } = await this.buildValidatedCandidatePool(constraints);
 
-    // Delegate explicit "swap this" intent if user already has a recent workout
-    if (constraints.parsedIntent.swapSingle && history.length > 0 && history[0].workout_activity_id) {
+    // Delegate explicit "swap this" intent ONLY when user did not ask for a completely different muscle/focus
+    const requestedDifferentFocus =
+      constraints.requestedFocus.length > 0 &&
+      history.length > 0 &&
+      !constraints.requestedFocus.some((fk) => (history[0].focus_keys || []).includes(fk));
+
+    if (constraints.parsedIntent.swapSingle && !requestedDifferentFocus && history.length > 0 && history[0].workout_activity_id) {
       const swapped = await this.swapSingleSlotInWorkout({
         userId,
         workoutId: history[0].workout_activity_id,
@@ -1104,8 +1115,14 @@ export class WorkoutPlanService {
     let replaceAll = constraints.parsedIntent.replaceAll;
 
     if (replaceAll && effectiveFocusKeys.length === 0) {
+      // Check recent user turns for muscle intent before falling back to open split
+      const recentHistoryFocus = [...(conversationHistory || [])]
+        .reverse()
+        .filter((h) => String(h.role || h.speaker || '').toLowerCase() === 'user')
+        .map((h) => parseWorkoutRequest(String(h.content || h.text || '')).focusKeys)
+        .find((fk) => fk.length > 0);
       const lastKeys = history[0]?.focus_keys?.filter(Boolean) || [];
-      effectiveFocusKeys = lastKeys.length > 0 ? lastKeys : [this.chooseOpenSplitKey(history, constraints)];
+      effectiveFocusKeys = recentHistoryFocus || (lastKeys.length > 0 ? lastKeys : [this.chooseOpenSplitKey(history, constraints)]);
     } else if (effectiveFocusKeys.length === 0) {
       effectiveFocusKeys = [this.chooseOpenSplitKey(history, constraints)];
     }

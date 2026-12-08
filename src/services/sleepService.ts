@@ -217,8 +217,10 @@ export class SleepService {
       // 3. Setup app state listener for inactivity tracking & widget sync
       this.setupAppStateListener();
 
-      // 4. Check for inactivity auto-detection (7-8 hours gap)
+      // 4. Check for inactivity auto-detection (night phone-off / inactivity gap)
       await this.checkForInactivitySleep();
+      await expoSecureStoreAdapter.setItem(STORAGE_LAST_ACTIVE_KEY, Date.now().toString()).catch(() => {});
+      NativeStepCounter.markPhoneActiveNow().catch(() => {});
     } catch (e) {
       console.warn('[SleepService] error initializing sleep service:', e);
     }
@@ -317,14 +319,15 @@ export class SleepService {
         try {
           await expoSecureStoreAdapter.setItem(STORAGE_LAST_ACTIVE_KEY, now.toString());
         } catch {}
+        NativeStepCounter.markPhoneActiveNow().catch(() => {});
       }
     });
   }
 
   /**
-   * Check if user was inactive for 7-8+ hours overnight and prompt
-   * "Did you sleep from 9PM to 7AM"
-   * ONLY triggers on true overnight gaps when no sleep has been logged yet.
+   * Check if phone was off/idle overnight (4-14h) and prompt
+   * "Were you asleep from X PM/AM to Y AM/PM?"
+   * ONLY triggers on true overnight gaps when no sleep has been logged yet today.
    */
   public async checkForInactivitySleep(): Promise<void> {
     try {
@@ -353,41 +356,49 @@ export class SleepService {
         return;
       }
 
-      // 3. Check last active timestamp
-      const lastActiveRaw = await expoSecureStoreAdapter.getItem(STORAGE_LAST_ACTIVE_KEY);
+      let bedtime: Date | null = null;
+      let wakeTime: Date | null = null;
+      let durationMinutes = 0;
 
-      if (!lastActiveRaw) {
-        // First run or baseline: record current timestamp and do not prompt
-        await expoSecureStoreAdapter.setItem(STORAGE_LAST_ACTIVE_KEY, now.getTime().toString());
+      // 3A. Primary signal (Android): native 24/7 background service tracking screen-off + 0-step idleness
+      const nativeDetected = await NativeStepCounter.getDetectedNightSleep();
+      if (nativeDetected && nativeDetected.durationMinutes >= 240 && nativeDetected.durationMinutes <= 840) {
+        bedtime = new Date(nativeDetected.bedtimeMs);
+        wakeTime = new Date(nativeDetected.wakeTimeMs);
+        durationMinutes = Math.round(nativeDetected.durationMinutes);
+      } else {
+        // 3B. Fallback signal: app inactivity timestamp (iOS / newly granted permissions)
+        const lastActiveRaw = await expoSecureStoreAdapter.getItem(STORAGE_LAST_ACTIVE_KEY);
+        if (!lastActiveRaw) {
+          await expoSecureStoreAdapter.setItem(STORAGE_LAST_ACTIVE_KEY, now.getTime().toString());
+          this.state.autoSleepPrompt = null;
+          return;
+        }
+
+        const lastActiveTime = parseInt(lastActiveRaw, 10);
+        const gapMs = now.getTime() - lastActiveTime;
+        const gapMinutes = Math.round(gapMs / (1000 * 60));
+
+        if (gapMinutes >= 240 && gapMinutes <= 840) {
+          const candidateBed = new Date(lastActiveTime);
+          const candidateWake = now;
+          const bedHour = candidateBed.getHours();
+          const wakeHour = candidateWake.getHours();
+          const isNightBedtime = bedHour >= 20 || bedHour <= 5;
+          const isMorningWake = wakeHour >= 4 && wakeHour <= 14;
+          if (isNightBedtime && isMorningWake) {
+            bedtime = candidateBed;
+            wakeTime = candidateWake;
+            durationMinutes = gapMinutes;
+          }
+        }
+      }
+
+      if (!bedtime || !wakeTime || durationMinutes < 240) {
         this.state.autoSleepPrompt = null;
         return;
       }
 
-      const lastActiveTime = parseInt(lastActiveRaw, 10);
-      const gapMs = now.getTime() - lastActiveTime;
-      const gapMinutes = Math.round(gapMs / (1000 * 60));
-
-      // Strictly require overnight 7 to 10 hours (420 to 600 mins) of inactivity
-      if (gapMinutes < 420 || gapMinutes > 600) {
-        this.state.autoSleepPrompt = null;
-        return;
-      }
-
-      const bedtime = new Date(lastActiveTime);
-      const wakeTime = now;
-
-      // Realistic overnight circadian window: bedtime between 8 PM (20) & 3:30 AM (3), wake between 5 AM & 11:30 AM
-      const bedHour = bedtime.getHours();
-      const wakeHour = wakeTime.getHours();
-      const isNightBedtime = bedHour >= 20 || bedHour <= 3;
-      const isMorningWake = wakeHour >= 5 && wakeHour <= 11;
-
-      if (!isNightBedtime || !isMorningWake) {
-        this.state.autoSleepPrompt = null;
-        return;
-      }
-
-      const durationMinutes = gapMinutes;
       const bedtimeFormatted = this.formatTime12(bedtime);
       const wakeTimeFormatted = this.formatTime12(wakeTime);
       const hours = Math.floor(durationMinutes / 60);
@@ -465,6 +476,7 @@ export class SleepService {
     await expoSecureStoreAdapter.setItem(STORAGE_PROMPT_DISMISSED_KEY, todayStr);
     await this.persist();
     NativeStepCounter.setSleepingState(false).catch(() => {});
+    NativeStepCounter.clearDetectedNightSleep(true).catch(() => {});
     syncService.recordSleep(
       {
         bedTime: bedtimeIso,
@@ -473,7 +485,7 @@ export class SleepService {
         qualityRating: recoveryScore > 0 ? Math.max(1, Math.min(5, Math.round(recoveryScore / 20))) : undefined,
       },
       todayStr
-    ).catch(() => {});
+    ).then(() => syncService.flush()).catch(() => {});
     this.notify();
     return newSession;
   }
@@ -485,6 +497,7 @@ export class SleepService {
     const todayStr = getLocalDateStr(new Date());
     this.state.autoSleepPrompt = null;
     await expoSecureStoreAdapter.setItem(STORAGE_PROMPT_DISMISSED_KEY, todayStr);
+    NativeStepCounter.clearDetectedNightSleep(true).catch(() => {});
     this.notify();
   }
 
@@ -781,6 +794,9 @@ export class SleepService {
           remSleepMinutes,
           lightSleepMinutes,
         };
+        if (durationMin > 0) {
+          this.state.autoSleepPrompt = null;
+        }
         changed = true;
       }
     }

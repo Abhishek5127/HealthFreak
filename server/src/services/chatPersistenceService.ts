@@ -36,6 +36,33 @@ export interface PersistedChatMessage {
   suggestions?: string[];
 }
 
+function isWorkoutCompatibleWithCoachText(text: string, workout: any): boolean {
+  const m = String(text || '').toLowerCase();
+  const title = String(workout?.title || '').toLowerCase();
+  const bodyParts = new Set<string>(
+    (workout?.exercises || []).flatMap((e: any) => [
+      String(e?.targetMuscle || '').toLowerCase(),
+      String(e?.bodyPart || '').toLowerCase(),
+    ])
+  );
+  const specificChecks: Array<{ regex: RegExp; expect: string[] }> = [
+    { regex: /\b(fore[- ]?arms?|forarms?|wrist curls?)\b/i, expect: ['forearm', 'lower arms'] },
+    { regex: /\bbiceps?\b/i, expect: ['bicep', 'upper arms'] },
+    { regex: /\btriceps?\b/i, expect: ['tricep', 'upper arms'] },
+    { regex: /\bchest|pectorals?\b/i, expect: ['chest', 'pectorals', 'push'] },
+    { regex: /\b(?:legs?|quads?|hamstrings?|glutes?|calves)\b/i, expect: ['leg', 'quad', 'hamstring', 'glute', 'calf'] },
+    { regex: /\bshoulders?|delts?\b/i, expect: ['shoulder', 'delt'] },
+  ];
+  for (const chk of specificChecks) {
+    if (chk.regex.test(m)) {
+      const matchesTitle = chk.expect.some((k) => title.includes(k));
+      const matchesMuscle = chk.expect.some((k) => [...bodyParts].some((bp) => bp.includes(k)));
+      if (!matchesTitle && !matchesMuscle) return false;
+    }
+  }
+  return true;
+}
+
 export class ChatPersistenceService {
   private static metadataChecked = false;
 
@@ -233,6 +260,7 @@ export class ChatPersistenceService {
             let bestDiff = Infinity;
             for (const w of recentWorkouts) {
               if (usedWorkoutIds.has(w.id) || w.source !== 'ai_coach' || !w.createdAt) continue;
+              if (!isWorkoutCompatibleWithCoachText(row.text, w)) continue;
               const wMs = new Date(w.createdAt).getTime();
               if (isNaN(wMs)) continue;
               const diff = msgMs - wMs;

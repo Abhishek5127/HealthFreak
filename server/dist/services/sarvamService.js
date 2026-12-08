@@ -160,7 +160,7 @@ class SarvamService {
                         { role: 'user', content: message },
                     ],
                     temperature: 0.6,
-                    max_tokens: 160,
+                    max_tokens: hasWorkoutCard ? 60 : 160,
                 }),
             });
             if (!response.ok) {

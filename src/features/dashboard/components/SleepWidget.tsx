@@ -167,7 +167,7 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
           <View style={styles.autoPromptHeader}>
             <View style={styles.autoPromptBadge}>
               <Sparkles size={12} color={Colors.lightSage} style={{ marginRight: 4 }} />
-              <Text style={styles.autoPromptBadgeText}>INACTIVITY DETECTED</Text>
+              <Text style={styles.autoPromptBadgeText}>NIGHT IDLE SLEEP DETECTED</Text>
             </View>
             <Pressable
               onPress={onDismissAutoSleep}
@@ -184,7 +184,7 @@ export const SleepWidget: React.FC<SleepWidgetProps> = ({
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.autoPromptQuestion}>
-                Did you sleep from {autoPrompt.bedtimeFormatted} to {autoPrompt.wakeTimeFormatted}?
+                Were you asleep from {autoPrompt.bedtimeFormatted} to {autoPrompt.wakeTimeFormatted}?
               </Text>
               <Text style={styles.autoPromptSubtext}>
                 {autoPrompt.durationFormatted} restful gap detected • ~{autoPrompt.estimatedRecoveryScore}% recovery

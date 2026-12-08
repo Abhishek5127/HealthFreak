@@ -28,12 +28,23 @@ object StepStorage {
   private const val KEY_LONGEST_IDLE_MINUTES = "longest_idle_minutes"
   private const val KEY_LAST_IDLE_REMINDER_MS = "last_idle_reminder_ms"
   private const val KEY_IS_SLEEPING = "is_sleeping_now"
+  private const val KEY_SCREEN_OFF_ANCHOR_MS = "night_screen_off_anchor_ms"
+  private const val KEY_LAST_USER_ACTIVE_MS = "night_last_user_active_ms"
+  private const val KEY_NIGHT_STEPS_SINCE_ANCHOR = "night_steps_since_anchor"
+  private const val KEY_DETECTED_SLEEP_START_MS = "detected_sleep_start_ms"
+  private const val KEY_DETECTED_SLEEP_END_MS = "detected_sleep_end_ms"
+  private const val KEY_DETECTED_SLEEP_DATE = "detected_sleep_date"
+  private const val KEY_SLEEP_DISMISSED_DATE = "sleep_dismissed_date"
   private const val PREFIX_HISTORY = "history_"
 
   // Max physical human cadence headroom (steps per second)
   private const val MAX_PLAUSIBLE_STEPS_PER_SEC = 10L
   private const val MAX_SINGLE_BURST_STEPS = 12000L
   private const val IDLE_THRESHOLD_MINUTES = 10L
+  private const val MIN_SLEEP_MINUTES = 240L // 4 hours
+  private const val MAX_SLEEP_MINUTES = 840L // 14 hours
+  private const val NIGHT_STEP_TOLERANCE_ASLEEP = 50L
+  private const val MORNING_WAKE_STEP_THRESHOLD = 15L
 
   data class IdleStats(
     val idleMinutesToday: Long,
@@ -41,6 +52,12 @@ object StepStorage {
     val longestIdleMinutes: Long,
     val lastMovementTimeMs: Long,
     val isSleeping: Boolean
+  )
+
+  data class DetectedNightSleep(
+    val bedtimeMs: Long,
+    val wakeTimeMs: Long,
+    val durationMinutes: Long
   )
 
   private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -269,8 +286,10 @@ object StepStorage {
       .putLong(KEY_TODAY_STEPS, computedSteps)
 
     if (computedSteps > storedSteps) {
+      val stepGain = computedSteps - storedSteps
       // User genuinely moved: finalize any preceding sedentary stretch then reset idle clock
       updateIdleStretchLocked(prefs, nowMs, resetMovementTimestamp = true, sharedEditor = editor)
+      trackMovementAgainstNightAnchorLocked(prefs, nowMs, stepGain, editor)
     }
     editor.apply()
 
@@ -387,6 +406,183 @@ object StepStorage {
       return true
     }
     return false
+  }
+
+  private fun getHourOfDay(ms: Long): Int {
+    val cal = Calendar.getInstance()
+    cal.timeInMillis = ms
+    return cal.get(Calendar.HOUR_OF_DAY)
+  }
+
+  private fun isValidNightSleepWindow(bedtimeMs: Long, wakeTimeMs: Long): Boolean {
+    if (bedtimeMs <= 0L || wakeTimeMs <= bedtimeMs) return false
+    val durationMin = (wakeTimeMs - bedtimeMs) / 60_000L
+    if (durationMin !in MIN_SLEEP_MINUTES..MAX_SLEEP_MINUTES) return false
+    val bedHour = getHourOfDay(bedtimeMs)
+    val wakeHour = getHourOfDay(wakeTimeMs)
+    val isNightBedtime = bedHour >= 20 || bedHour <= 5
+    val isMorningWake = wakeHour in 4..14
+    return isNightBedtime && isMorningWake
+  }
+
+  private fun maybeFinalizeNightSleepLocked(
+    prefs: SharedPreferences,
+    candidateWakeMs: Long,
+    editor: SharedPreferences.Editor
+  ): Boolean {
+    val anchorMs = prefs.getLong(KEY_SCREEN_OFF_ANCHOR_MS, 0L)
+    if (anchorMs <= 0L || candidateWakeMs <= anchorMs) return false
+    if (!isValidNightSleepWindow(anchorMs, candidateWakeMs)) return false
+
+    val wakeDateStr = dateFormat.format(Date(candidateWakeMs))
+    val dismissedDate = prefs.getString(KEY_SLEEP_DISMISSED_DATE, null)
+    if (dismissedDate == wakeDateStr) return false
+
+    val existingDate = prefs.getString(KEY_DETECTED_SLEEP_DATE, null)
+    val existingStart = prefs.getLong(KEY_DETECTED_SLEEP_START_MS, 0L)
+    val existingEnd = prefs.getLong(KEY_DETECTED_SLEEP_END_MS, 0L)
+    val candidateDuration = candidateWakeMs - anchorMs
+    val existingDuration = if (existingDate == wakeDateStr && existingEnd > existingStart) {
+      existingEnd - existingStart
+    } else {
+      0L
+    }
+
+    // Keep the main (longest) sleep stretch for this wake calendar date
+    if (candidateDuration >= existingDuration) {
+      editor
+        .putLong(KEY_DETECTED_SLEEP_START_MS, anchorMs)
+        .putLong(KEY_DETECTED_SLEEP_END_MS, candidateWakeMs)
+        .putString(KEY_DETECTED_SLEEP_DATE, wakeDateStr)
+    }
+    return true
+  }
+
+  private fun trackMovementAgainstNightAnchorLocked(
+    prefs: SharedPreferences,
+    nowMs: Long,
+    stepGain: Long,
+    editor: SharedPreferences.Editor
+  ) {
+    val anchorMs = prefs.getLong(KEY_SCREEN_OFF_ANCHOR_MS, 0L)
+    if (anchorMs <= 0L || nowMs <= anchorMs) return
+
+    val totalNightSteps = prefs.getLong(KEY_NIGHT_STEPS_SINCE_ANCHOR, 0L) + stepGain
+    val wakeHour = getHourOfDay(nowMs)
+
+    if (wakeHour in 4..14 && isValidNightSleepWindow(anchorMs, nowMs)) {
+      if (totalNightSteps >= MORNING_WAKE_STEP_THRESHOLD) {
+        maybeFinalizeNightSleepLocked(prefs, nowMs, editor)
+        // User is clearly awake and walking in the morning -> advance anchor to now
+        editor
+          .putLong(KEY_LAST_USER_ACTIVE_MS, nowMs)
+          .putLong(KEY_SCREEN_OFF_ANCHOR_MS, nowMs)
+          .putLong(KEY_NIGHT_STEPS_SINCE_ANCHOR, 0L)
+        return
+      }
+    }
+
+    // Only break a night anchor overnight on sustained walking (>50 steps), not a 5-step bathroom trip
+    if (totalNightSteps >= NIGHT_STEP_TOLERANCE_ASLEEP) {
+      editor
+        .putLong(KEY_LAST_USER_ACTIVE_MS, nowMs)
+        .putLong(KEY_SCREEN_OFF_ANCHOR_MS, nowMs)
+        .putLong(KEY_NIGHT_STEPS_SINCE_ANCHOR, 0L)
+    } else {
+      editor.putLong(KEY_NIGHT_STEPS_SINCE_ANCHOR, totalNightSteps)
+    }
+  }
+
+  @Synchronized
+  fun onScreenOff(context: Context) {
+    val prefs = getPreferences(context)
+    val nowMs = System.currentTimeMillis()
+    val anchorMs = prefs.getLong(KEY_SCREEN_OFF_ANCHOR_MS, 0L)
+    val lastUserActiveMs = prefs.getLong(KEY_LAST_USER_ACTIVE_MS, 0L)
+
+    // Only set/advance screen-off bedtime anchor if no anchor exists yet, OR the user actively
+    // unlocked/used the phone after the previous anchor (prevents brief lockscreen notifications
+    // from wiping an earlier bedtime).
+    if (anchorMs <= 0L || lastUserActiveMs >= anchorMs) {
+      prefs.edit()
+        .putLong(KEY_SCREEN_OFF_ANCHOR_MS, nowMs)
+        .putLong(KEY_NIGHT_STEPS_SINCE_ANCHOR, 0L)
+        .apply()
+    }
+  }
+
+  @Synchronized
+  fun onUserUnlockedOrActive(context: Context) {
+    val prefs = getPreferences(context)
+    val nowMs = System.currentTimeMillis()
+    val editor = prefs.edit()
+    maybeFinalizeNightSleepLocked(prefs, nowMs, editor)
+    editor
+      .putLong(KEY_LAST_USER_ACTIVE_MS, nowMs)
+      .putLong(KEY_SCREEN_OFF_ANCHOR_MS, nowMs)
+      .putLong(KEY_NIGHT_STEPS_SINCE_ANCHOR, 0L)
+      .apply()
+  }
+
+  @Synchronized
+  fun onPhoneInteractiveTick(context: Context) {
+    val prefs = getPreferences(context)
+    val nowMs = System.currentTimeMillis()
+    val lastActiveMs = prefs.getLong(KEY_LAST_USER_ACTIVE_MS, 0L)
+    val anchorMs = prefs.getLong(KEY_SCREEN_OFF_ANCHOR_MS, 0L)
+
+    // If the screen is interactively on during a 5-minute tick and user had already unlocked
+    // or is actively holding an open screen session, keep pushing activity timestamp forward.
+    if (lastActiveMs >= anchorMs || (anchorMs > 0L && nowMs - anchorMs >= 5 * 60_000L && isValidNightSleepWindow(anchorMs, nowMs))) {
+      val editor = prefs.edit()
+      maybeFinalizeNightSleepLocked(prefs, nowMs, editor)
+      editor.putLong(KEY_LAST_USER_ACTIVE_MS, nowMs).apply()
+    }
+  }
+
+  @Synchronized
+  fun getDetectedNightSleep(context: Context): DetectedNightSleep? {
+    val prefs = getPreferences(context)
+    val nowMs = System.currentTimeMillis()
+    val todayStr = getTodayDate()
+    val dismissedDate = prefs.getString(KEY_SLEEP_DISMISSED_DATE, null)
+    if (dismissedDate == todayStr) return null
+
+    // If user opened HealthFreak directly without hitting an earlier unlock broadcast, evaluate now
+    val evalEditor = prefs.edit()
+    if (maybeFinalizeNightSleepLocked(prefs, nowMs, evalEditor)) {
+      evalEditor
+        .putLong(KEY_LAST_USER_ACTIVE_MS, nowMs)
+        .putLong(KEY_SCREEN_OFF_ANCHOR_MS, nowMs)
+        .putLong(KEY_NIGHT_STEPS_SINCE_ANCHOR, 0L)
+        .apply()
+    }
+
+    val detectedDate = prefs.getString(KEY_DETECTED_SLEEP_DATE, null)
+    if (detectedDate != todayStr) return null
+
+    val startMs = prefs.getLong(KEY_DETECTED_SLEEP_START_MS, 0L)
+    val endMs = prefs.getLong(KEY_DETECTED_SLEEP_END_MS, 0L)
+    if (!isValidNightSleepWindow(startMs, endMs)) return null
+
+    return DetectedNightSleep(
+      bedtimeMs = startMs,
+      wakeTimeMs = endMs,
+      durationMinutes = (endMs - startMs) / 60_000L
+    )
+  }
+
+  @Synchronized
+  fun clearDetectedNightSleep(context: Context, dismissToday: Boolean = true) {
+    val prefs = getPreferences(context)
+    val editor = prefs.edit()
+      .remove(KEY_DETECTED_SLEEP_START_MS)
+      .remove(KEY_DETECTED_SLEEP_END_MS)
+      .remove(KEY_DETECTED_SLEEP_DATE)
+    if (dismissToday) {
+      editor.putString(KEY_SLEEP_DISMISSED_DATE, getTodayDate())
+    }
+    editor.apply()
   }
 
   fun getTodaySteps(context: Context): Long {

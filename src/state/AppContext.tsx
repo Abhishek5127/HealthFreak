@@ -975,6 +975,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               let bestDiff = Infinity;
               for (const w of recentWorkouts) {
                 if (!w?.id || usedWorkoutIds.has(w.id) || w.source !== 'ai_coach' || !w.createdAt) continue;
+                // Do not mistakenly link an unrelated workout (e.g. Upper Body) onto a specific muscle reply (e.g. Forearms)
+                const msgLower = String(m.text || '').toLowerCase();
+                const wTitleLower = String(w.title || '').toLowerCase();
+                if (/\bfore[- ]?arms?\b/i.test(msgLower) && !wTitleLower.includes('forearm') && !wTitleLower.includes('lower arm') && !wTitleLower.includes('arm')) continue;
                 const wMs = new Date(w.createdAt).getTime();
                 if (isNaN(wMs)) continue;
                 const diff = msgMs - wMs;

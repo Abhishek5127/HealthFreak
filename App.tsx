@@ -54,6 +54,7 @@ import { ScheduleCallModal } from './src/features/coach/ScheduleCallModal';
 import { IncomingCallModal } from './src/features/coach/IncomingCallModal';
 import { LiveKitVoiceCallScreen } from './src/features/coach/LiveKitVoiceCallScreen';
 import { LoadingOverlay } from './src/components/common/LoadingScreen';
+import { AutoSleepPromptModal } from './src/features/dashboard/components/AutoSleepPromptModal';
 
 const MainAppContent: React.FC = () => {
   const {
@@ -71,6 +72,10 @@ const MainAppContent: React.FC = () => {
     globalLoading,
     goBack,
     openMealScanner,
+    sleepSession,
+    autoSleepPrompt,
+    confirmAutoSleep,
+    dismissAutoSleep,
   } = useApp();
   const { user, session } = useAuth();
   const currentUserId = user?.id || session?.user?.id;
@@ -267,6 +272,21 @@ const MainAppContent: React.FC = () => {
           <CalendarScheduleScreen onClose={() => setActiveModal(null)} />
         </View>
       )}
+
+      {/* Global App-Open Night Idleness Sleep Detection Popup */}
+      <AutoSleepPromptModal
+        visible={
+          Boolean(autoSleepPrompt) &&
+          !sleepSession.isSleeping &&
+          sleepSession.durationMinutes === 0 &&
+          !activeModal &&
+          !activeIncomingCall &&
+          !activeLiveKitCall
+        }
+        prompt={autoSleepPrompt}
+        onConfirm={confirmAutoSleep}
+        onDismiss={dismissAutoSleep}
+      />
 
       {/* Global HealthFreak Fetching / Loading Screen */}
       <LoadingOverlay

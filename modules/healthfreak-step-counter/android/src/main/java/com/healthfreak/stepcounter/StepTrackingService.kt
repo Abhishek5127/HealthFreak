@@ -1,12 +1,15 @@
 package com.healthfreak.stepcounter
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -17,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import java.text.NumberFormat
 import java.util.Calendar
@@ -28,6 +32,22 @@ class StepTrackingService : Service(), SensorEventListener {
   private var sensorManager: SensorManager? = null
   private var stepSensor: Sensor? = null
   private var notificationManager: NotificationManager? = null
+  private var screenReceiverRegistered: Boolean = false
+  private val screenReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      val ctx = context ?: this@StepTrackingService
+      when (intent?.action) {
+        Intent.ACTION_SCREEN_OFF -> StepStorage.onScreenOff(ctx)
+        Intent.ACTION_USER_PRESENT -> StepStorage.onUserUnlockedOrActive(ctx)
+        Intent.ACTION_SCREEN_ON -> {
+          val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+          if (km != null && !km.isKeyguardLocked) {
+            StepStorage.onUserUnlockedOrActive(ctx)
+          }
+        }
+      }
+    }
+  }
   private val idleHandler = Handler(Looper.getMainLooper())
   private val idleTickRunnable = object : Runnable {
     override fun run() {
@@ -178,6 +198,28 @@ class StepTrackingService : Service(), SensorEventListener {
       )
     }
 
+    // Register screen state receiver for overnight phone-idleness sleep detection
+    try {
+      val filter = IntentFilter().apply {
+        addAction(Intent.ACTION_SCREEN_OFF)
+        addAction(Intent.ACTION_SCREEN_ON)
+        addAction(Intent.ACTION_USER_PRESENT)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        registerReceiver(screenReceiver, filter)
+      }
+      screenReceiverRegistered = true
+    } catch (e: Exception) {}
+
+    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    if (pm?.isInteractive == false) {
+      StepStorage.onScreenOff(this)
+    } else {
+      StepStorage.onPhoneInteractiveTick(this)
+    }
+
     // Schedule periodic background watchdog via JobScheduler and 5-min idle monitor
     StepJobScheduler.schedulePeriodicSync(applicationContext)
     idleHandler.removeCallbacks(idleTickRunnable)
@@ -241,6 +283,12 @@ class StepTrackingService : Service(), SensorEventListener {
     }
     isRunning = false
     idleHandler.removeCallbacks(idleTickRunnable)
+    if (screenReceiverRegistered) {
+      try {
+        unregisterReceiver(screenReceiver)
+      } catch (e: Exception) {}
+      screenReceiverRegistered = false
+    }
     try {
       sensorManager?.unregisterListener(this)
     } catch (e: Exception) {}
@@ -252,6 +300,10 @@ class StepTrackingService : Service(), SensorEventListener {
   }
 
   private fun checkIdleAndBroadcast(context: Context) {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    if (pm?.isInteractive == true) {
+      StepStorage.onPhoneInteractiveTick(context)
+    }
     val steps = StepStorage.getTodaySteps(context)
     val idleStats = StepStorage.refreshIdleStats(context)
     notificationManager?.notify(NOTIFICATION_ID, buildNotification(steps, idleStats))

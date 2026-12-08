@@ -834,7 +834,7 @@ exports.FOCUS_SLOT_TEMPLATES = {
         displayName: 'Pull Day (Back, Rear Delts & Biceps)',
         targetCount: 6,
         slots: [
-            { slotKey: 'pull_warmup', label: 'Back & Scapular Warm-Up', role: 'warmup', bodyParts: ['back', 'shoulders'], allowMobilityOrStretch: true, muscleGroup: 'back', optional: true },
+            { slotKey: 'pull_warmup', label: 'Upper Back & Scapular Warm-Up', role: 'warmup', bodyParts: ['back', 'shoulders'], targetMuscles: ['delts', 'upper back', 'lats'], allowMobilityOrStretch: true, muscleGroup: 'upper back', optional: true },
             { slotKey: 'pull_vertical_main', label: 'Vertical Lat Pull', role: 'main', bodyParts: ['back'], targetMuscles: ['lats'], movementPatterns: ['pull'], preferMechanic: 'compound', isMainLift: true, muscleGroup: 'lats' },
             { slotKey: 'pull_row_main', label: 'Horizontal Row (Upper Back)', role: 'compound', bodyParts: ['back'], targetMuscles: ['upper back', 'lats'], movementPatterns: ['pull'], preferMechanic: 'compound', muscleGroup: 'upper back' },
             { slotKey: 'pull_rear_delt', label: 'Rear Delt / Upper Back Pull', role: 'angle', bodyParts: ['shoulders', 'back'], targetMuscles: ['delts', 'upper back', 'traps'], movementPatterns: ['pull', 'rotation'], angleRegex: '(rear|face|reverse|shrug|pull apart)', muscleGroup: 'delts' },
@@ -862,7 +862,7 @@ exports.FOCUS_SLOT_TEMPLATES = {
         displayName: 'Upper Body Strength',
         targetCount: 6,
         slots: [
-            { slotKey: 'upper_warmup', label: 'Shoulder & T-Spine Warm-Up', role: 'warmup', bodyParts: ['shoulders', 'back', 'chest'], allowMobilityOrStretch: true, muscleGroup: 'shoulders', optional: true },
+            { slotKey: 'upper_warmup', label: 'Shoulder & Chest Warm-Up', role: 'warmup', bodyParts: ['shoulders', 'chest'], targetMuscles: ['delts', 'pectorals'], allowMobilityOrStretch: true, muscleGroup: 'shoulders', optional: true },
             { slotKey: 'upper_push_main', label: 'Horizontal Chest Press', role: 'main', bodyParts: ['chest'], targetMuscles: ['pectorals'], movementPatterns: ['push'], preferMechanic: 'compound', isMainLift: true, muscleGroup: 'pectorals' },
             { slotKey: 'upper_pull_main', label: 'Back Pull / Row', role: 'main', bodyParts: ['back'], targetMuscles: ['lats', 'upper back'], movementPatterns: ['pull'], preferMechanic: 'compound', isMainLift: true, muscleGroup: 'lats' },
             { slotKey: 'upper_shoulders', label: 'Shoulder Press / Raise', role: 'compound', bodyParts: ['shoulders'], targetMuscles: ['delts'], isMainLift: true, muscleGroup: 'delts' },
@@ -921,7 +921,7 @@ const KEYWORD_MATCHERS = [
     { key: 'delts', regex: /\b(delts?|deltoids?|rear delt|side delt|front delt)\b/i, kind: 'target_muscle' },
     { key: 'biceps', regex: /\b(biceps?)\b/i, kind: 'target_muscle' },
     { key: 'triceps', regex: /\b(triceps?)\b/i, kind: 'target_muscle' },
-    { key: 'forearms', regex: /\b(forearms?|grip strength)\b/i, kind: 'target_muscle' },
+    { key: 'forearms', regex: /\b(fore[- ]?arms?|forarms?|wrists?|grip(?: strength)?|brachioradialis)\b/i, kind: 'target_muscle' },
     { key: 'quads', regex: /\b(quads?|quadriceps?|front thigh)\b/i, kind: 'target_muscle' },
     { key: 'hamstrings', regex: /\b(hamstrings?)\b/i, kind: 'target_muscle' },
     { key: 'glutes', regex: /\b(glutes?|glute|booty|butt(?:ocks)?)\b/i, kind: 'target_muscle' },
@@ -955,14 +955,14 @@ const KEYWORD_MATCHERS = [
  */
 function stripPainAndAvoidanceClauses(rawText) {
     return rawText
-        .replace(/\b(avoid|avoiding|without|no pressure on|bad|hurt|hurting|injured|injury|pain in|painful|sore|strain(?:ed)?|issue with|problem in)\s+(?:my\s+)?[a-z\s_]{2,28}/gi, ' ')
+        .replace(/\b(avoid|avoiding|without|no pressure on|bad|hurt|hurting|injured|injury|pain in|painful|sore|strain(?:ed)?|issue with|problem in|not|no|except|skip|instead of|don'?t want)\s+(?:a\s+|an\s+|the\s+|my\s+)?[a-z\s_]{2,28}/gi, ' ')
         .replace(/\b(?:my\s+)?(knee|leg|ankle|hip|shoulder|neck|elbow|wrist|back|lower back|upper back)\s+(pain|injury|hurt|hurts|ache|sore|soreness|strain|issue|problem)\b/gi, ' ');
 }
 function parseWorkoutRequest(message) {
     const raw = String(message || '').trim();
     const cleanForFocus = stripPainAndAvoidanceClauses(raw);
     // Swap vs variation detection
-    const replaceAll = /\b(something different|completely different|another workout|new workout|fresh workout|change (?:everything|all|the workout)|different routine|variety|mix it up)\b/i.test(raw);
+    const replaceAll = /\b(something different|completely different|another workout|new workout|fresh workout|make another|another one|regenerate|try again|change (?:everything|all|the workout)|different routine|variety|mix it up)\b/i.test(raw);
     const swapSingle = !replaceAll && /\b(swap(?:\s+this|\s+out|\s+exercise|\s+it)?|replace(?:\s+this|\s+one|\s+it)?|change\s+(?:this|one|exercise)|alternative\s+(?:for|to))\b/i.test(raw);
     let swapTargetHint = null;
     if (swapSingle) {
@@ -1024,6 +1024,8 @@ function parseWorkoutRequest(message) {
             if (m.key === 'arms' && (seenKeys.has('upper arms') || seenKeys.has('lower arms') || seenKeys.has('biceps') || seenKeys.has('triceps') || seenKeys.has('forearms')))
                 continue;
             if (m.key === 'waist' && seenKeys.has('abs'))
+                continue;
+            if ((m.key === 'full_body' || m.key === 'upper_body') && seenKeys.size > 0)
                 continue;
             seenKeys.add(m.key);
             matched.push({ key: m.key, kind: m.kind });
