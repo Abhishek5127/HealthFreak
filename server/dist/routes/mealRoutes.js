@@ -14,6 +14,7 @@ const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const nutritionDatabase_js_1 = require("../services/nutritionDatabase.js");
 const mealFollowupService_js_1 = require("../nutrition/mealFollowupService.js");
+const conversationalLoggingService_js_1 = require("../services/conversationalLoggingService.js");
 const authMiddleware_js_1 = require("../middleware/authMiddleware.js");
 const imageValidator_js_1 = require("../nutrition/imageValidator.js");
 const mealRateLimiter_js_1 = require("../nutrition/mealRateLimiter.js");
@@ -550,6 +551,47 @@ exports.mealRouter.post('/recalculate', (req, res) => {
 // ==========================================
 // MEAL FOLLOW-UP & VOICE CORRECTION ENDPOINTS
 // ==========================================
+/**
+ * POST /api/meals/log-from-chat
+ * Confirms portion counts/sizes from the interactive chat MealClarificationCard UI
+ * and persists the verified meal + daily macro rollup directly to PostgreSQL.
+ */
+exports.mealRouter.post('/log-from-chat', async (req, res) => {
+    try {
+        const userId = req.userId;
+        const { mealCategory, items, notes, chatMessageId, mealClarification } = req.body || {};
+        if (!Array.isArray(items) || items.length === 0) {
+            res.status(400).json({ success: false, error: 'items array is required' });
+            return;
+        }
+        const savedMeal = await conversationalLoggingService_js_1.ConversationalLoggingService.logMealFromClarificationCard({
+            userId,
+            mealCategory: mealCategory || 'lunch',
+            items,
+            notes,
+        });
+        if (chatMessageId && supabaseClient_js_1.SupabaseDb.getPool()) {
+            const pool = supabaseClient_js_1.SupabaseDb.getPool();
+            const updatedMeta = {
+                ...(mealClarification ? { mealClarification: { ...mealClarification, status: 'logged', loggedMealId: savedMeal.id } } : {}),
+                loggedMeal: savedMeal,
+            };
+            await pool
+                .query(`UPDATE conversation_messages
+           SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb
+           WHERE id = $1 AND user_id = $3;`, [chatMessageId, JSON.stringify(updatedMeta), userId])
+                .catch(() => { });
+        }
+        res.json({ success: true, meal: savedMeal });
+    }
+    catch (err) {
+        console.error('[Meal API] Error logging meal from chat card:', err);
+        res.status(500).json({
+            success: false,
+            error: err?.message || 'Failed to log meal from chat',
+        });
+    }
+});
 /**
  * POST /api/meals/followups
  * Resolves conversational utterance to a meal and updates it or logs voice meal

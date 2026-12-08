@@ -6,6 +6,7 @@ import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { MealNutritionService } from '../services/nutritionDatabase.js';
 import { MealFollowupService } from '../nutrition/mealFollowupService.js';
+import { ConversationalLoggingService } from '../services/conversationalLoggingService.js';
 import { FoodItem, MealAnalysisResult } from '../types/meal.js';
 import { MealEntity, MealItemEntity } from '../types/healthMemory.js';
 import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
@@ -600,6 +601,54 @@ mealRouter.post('/recalculate', (req: Request, res: Response): void => {
 // ==========================================
 // MEAL FOLLOW-UP & VOICE CORRECTION ENDPOINTS
 // ==========================================
+
+/**
+ * POST /api/meals/log-from-chat
+ * Confirms portion counts/sizes from the interactive chat MealClarificationCard UI
+ * and persists the verified meal + daily macro rollup directly to PostgreSQL.
+ */
+mealRouter.post('/log-from-chat', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const { mealCategory, items, notes, chatMessageId, mealClarification } = req.body || {};
+
+    if (!Array.isArray(items) || items.length === 0) {
+      res.status(400).json({ success: false, error: 'items array is required' });
+      return;
+    }
+
+    const savedMeal = await ConversationalLoggingService.logMealFromClarificationCard({
+      userId,
+      mealCategory: mealCategory || 'lunch',
+      items,
+      notes,
+    });
+
+    if (chatMessageId && SupabaseDb.getPool()) {
+      const pool = SupabaseDb.getPool()!;
+      const updatedMeta = {
+        ...(mealClarification ? { mealClarification: { ...mealClarification, status: 'logged', loggedMealId: savedMeal.id } } : {}),
+        loggedMeal: savedMeal,
+      };
+      await pool
+        .query(
+          `UPDATE conversation_messages
+           SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb
+           WHERE id = $1 AND user_id = $3;`,
+          [chatMessageId, JSON.stringify(updatedMeta), userId]
+        )
+        .catch(() => {});
+    }
+
+    res.json({ success: true, meal: savedMeal });
+  } catch (err: any) {
+    console.error('[Meal API] Error logging meal from chat card:', err);
+    res.status(500).json({
+      success: false,
+      error: err?.message || 'Failed to log meal from chat',
+    });
+  }
+});
 
 /**
  * POST /api/meals/followups

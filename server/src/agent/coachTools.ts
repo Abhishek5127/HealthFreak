@@ -5,6 +5,7 @@ import { ThirtyDayAnalysisService } from '../nutrition/thirtyDayAnalysisService.
 import { MealFollowupService } from '../nutrition/mealFollowupService.js';
 import { PlanGenerationService } from '../plans/planGenerationService.js';
 import { MealNutritionService } from '../services/nutritionDatabase.js';
+import { SupabaseDb } from '../db/supabaseClient.js';
 
 export const COACH_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
@@ -326,6 +327,11 @@ export async function executeCoachTool(
           foodItems,
           sessionId: callId,
         });
+        if (SupabaseDb.getPool()) {
+          SupabaseDb.syncMeal(meal)
+            .then(() => SupabaseDb.syncDailyMacroRollup(userId, meal.consumptionDate))
+            .catch(() => {});
+        }
         return {
           toolName,
           output: {

@@ -28,9 +28,14 @@ import {
   Calendar,
   Dumbbell,
   Play,
+  Utensils,
+  Moon,
+  CheckCircle2,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
-import { ChatMessage, WorkoutActivityData } from '../../types';
+import { ChatMessage, WorkoutActivityData, MealClarificationData } from '../../types';
+import { MealType } from '../../types/meal';
+import { MealClarificationCard } from './components/MealClarificationCard';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
@@ -44,10 +49,22 @@ interface ChatBubbleItemProps {
   msg: ChatMessage;
   onActionLink: (type: string, workout?: WorkoutActivityData) => void;
   onOpenWorkout: (workout: WorkoutActivityData) => void;
+  onConfirmMealClarification: (
+    messageId: string,
+    clarification: MealClarificationData,
+    mealCategory: MealType,
+    items: Array<{
+      name: string;
+      quantity: number;
+      gramsPerUnit: number;
+      unitLabel?: string;
+      per100g?: { calories: number; protein: number; carbs: number; fat: number; fiber: number };
+    }>
+  ) => Promise<void>;
 }
 
 const ChatBubbleItem = memo<ChatBubbleItemProps>(
-  ({ msg, onActionLink, onOpenWorkout }) => {
+  ({ msg, onActionLink, onOpenWorkout, onConfirmMealClarification }) => {
     const isUser = msg.sender === 'user';
 
     return (
@@ -166,6 +183,72 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
             </GlassCard>
           )}
 
+          {msg.mealClarification && (
+            <MealClarificationCard
+              messageId={msg.id}
+              clarification={msg.mealClarification}
+              loggedMeal={msg.loggedMeal}
+              onConfirm={onConfirmMealClarification}
+            />
+          )}
+
+          {msg.loggedMeal && !msg.mealClarification && (
+            <View style={styles.inlineLogCard}>
+              <View style={styles.inlineLogHeader}>
+                <View style={styles.inlineLogBadgeIcon}>
+                  <Utensils size={13} color="#7AE69E" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.inlineLogTag}>LOGGED TO FOOD DIARY</Text>
+                  <Text style={styles.inlineLogTitle} numberOfLines={1}>
+                    {msg.loggedMeal.mealName}
+                  </Text>
+                </View>
+                <View style={styles.inlineLogCalChip}>
+                  <Text style={styles.inlineLogCalText}>
+                    +{msg.loggedMeal.totalNutrition.calories} kcal
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.inlineLogFooter}>
+                <CheckCircle2 size={13} color="#7AE69E" />
+                <Text style={styles.inlineLogMeta}>
+                  {msg.loggedMeal.totalNutrition.proteinGrams}g P ·{' '}
+                  {msg.loggedMeal.totalNutrition.carbsGrams}g C ·{' '}
+                  {msg.loggedMeal.totalNutrition.fatGrams}g F
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {msg.loggedSleep && (
+            <View style={styles.inlineLogCard}>
+              <View style={styles.inlineLogHeader}>
+                <View style={styles.inlineLogBadgeIcon}>
+                  <Moon size={13} color="#7AE69E" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.inlineLogTag}>SLEEP &amp; RECOVERY UPDATED</Text>
+                  <Text style={styles.inlineLogTitle} numberOfLines={1}>
+                    {msg.loggedSleep.bedtimeFormatted} – {msg.loggedSleep.wakeTimeFormatted}
+                  </Text>
+                </View>
+                <View style={styles.inlineLogCalChip}>
+                  <Text style={styles.inlineLogCalText}>
+                    {Math.floor(msg.loggedSleep.durationMinutes / 60)}h{' '}
+                    {msg.loggedSleep.durationMinutes % 60}m
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.inlineLogFooter}>
+                <CheckCircle2 size={13} color="#7AE69E" />
+                <Text style={styles.inlineLogMeta}>
+                  Recovery {msg.loggedSleep.recoveryScore}% · {msg.loggedSleep.qualityLabel}
+                </Text>
+              </View>
+            </View>
+          )}
+
           {msg.actionLink && !msg.workoutActivity && (
             <Pressable
               style={styles.actionLinkButton}
@@ -200,6 +283,10 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
       prev.msg.workoutActivity?.id === next.msg.workoutActivity?.id &&
       prev.msg.workoutActivity?.exercises?.map((e) => `${e.sourceId}:${e.thumbUrl || ''}`).join(',') ===
         next.msg.workoutActivity?.exercises?.map((e) => `${e.sourceId}:${e.thumbUrl || ''}`).join(',') &&
+      prev.msg.mealClarification?.id === next.msg.mealClarification?.id &&
+      prev.msg.mealClarification?.status === next.msg.mealClarification?.status &&
+      prev.msg.loggedMeal?.id === next.msg.loggedMeal?.id &&
+      prev.msg.loggedSleep?.id === next.msg.loggedSleep?.id &&
       prev.msg.actionLink?.type === next.msg.actionLink?.type &&
       prev.msg.actionLink?.label === next.msg.actionLink?.label
     );
@@ -234,6 +321,7 @@ export const CoachChatScreen: React.FC = () => {
     chatMessages,
     isCoachTyping,
     sendChatMessage,
+    confirmMealClarification,
     setActiveTab,
     setActiveModal,
     openScheduleCallModal,
@@ -387,6 +475,7 @@ export const CoachChatScreen: React.FC = () => {
       msg={item}
       onActionLink={handleActionLink}
       onOpenWorkout={(workout) => openWorkoutActivity(workout, true)}
+      onConfirmMealClarification={confirmMealClarification}
     />
   );
 
@@ -821,6 +910,60 @@ const styles = StyleSheet.create({
     color: Colors.coralCTA,
     fontSize: Typography.fontSizes.xs,
     fontFamily: Typography.fontFamilies.sansBold,
+  },
+  inlineLogCard: {
+    marginTop: 10,
+    backgroundColor: 'rgba(15, 25, 19, 0.9)',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.24)',
+    gap: 8,
+  },
+  inlineLogHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  inlineLogBadgeIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineLogTag: {
+    fontSize: 9.5,
+    letterSpacing: 0.6,
+    color: '#7AE69E',
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  inlineLogTitle: {
+    fontSize: 13.5,
+    color: '#F4F7F4',
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+  },
+  inlineLogCalChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(122, 230, 158, 0.15)',
+  },
+  inlineLogCalText: {
+    fontSize: 11.5,
+    color: '#8EF0AF',
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  inlineLogFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inlineLogMeta: {
+    fontSize: 12,
+    color: '#CBE7D3',
+    fontFamily: Typography.fontFamilies.sansMedium,
   },
   bubbleFooterRow: {
     flexDirection: 'row',

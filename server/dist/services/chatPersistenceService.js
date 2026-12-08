@@ -122,6 +122,9 @@ class ChatPersistenceService {
                 text: row.text,
                 timestamp: row.timestamp instanceof Date ? row.timestamp.toISOString() : String(row.timestamp),
                 ...(rowMeta.workoutActivity ? { workoutActivity: rowMeta.workoutActivity } : {}),
+                ...(rowMeta.mealClarification ? { mealClarification: rowMeta.mealClarification } : {}),
+                ...(rowMeta.loggedMeal ? { loggedMeal: rowMeta.loggedMeal } : {}),
+                ...(rowMeta.loggedSleep ? { loggedSleep: rowMeta.loggedSleep } : {}),
                 ...(rowMeta.actionLink ? { actionLink: rowMeta.actionLink } : {}),
                 ...(Array.isArray(rowMeta.suggestions) && rowMeta.suggestions.length > 0
                     ? { suggestions: rowMeta.suggestions }
@@ -219,6 +222,9 @@ class ChatPersistenceService {
                     text: row.text,
                     timestamp: tsIso,
                     ...(workoutActivity ? { workoutActivity } : {}),
+                    ...(meta.mealClarification ? { mealClarification: meta.mealClarification } : {}),
+                    ...(meta.loggedMeal ? { loggedMeal: meta.loggedMeal } : {}),
+                    ...(meta.loggedSleep ? { loggedSleep: meta.loggedSleep } : {}),
                     ...(actionLink ? { actionLink } : {}),
                     ...(suggestions ? { suggestions } : {}),
                 };

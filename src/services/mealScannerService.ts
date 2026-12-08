@@ -958,4 +958,39 @@ export class MealScannerService {
       ],
     };
   }
+
+  /**
+   * Logs confirmed items from chat portion clarification card to PostgreSQL & Nutrition Diary.
+   */
+  public static async logMealFromChat(params: {
+    mealCategory: string;
+    items: Array<{
+      name: string;
+      quantity: number;
+      gramsPerUnit: number;
+      unitLabel?: string;
+      per100g?: { calories: number; protein: number; carbs: number; fat: number; fiber: number };
+    }>;
+    notes?: string;
+    chatMessageId?: string;
+    mealClarification?: any;
+  }): Promise<MealAnalysisResult> {
+    const backendBase = getBackendBaseUrl();
+    const res = await fetchWithAuth(`${backendBase}/api/meals/log-from-chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Failed to log meal from chat (${res.status}): ${errText}`);
+    }
+
+    const data = await res.json();
+    if (!data?.success || !data.meal) {
+      throw new Error(data?.error || 'Failed to log meal from chat');
+    }
+    return data.meal as MealAnalysisResult;
+  }
 }

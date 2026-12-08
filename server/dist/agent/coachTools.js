@@ -7,6 +7,7 @@ const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
 const thirtyDayAnalysisService_js_1 = require("../nutrition/thirtyDayAnalysisService.js");
 const mealFollowupService_js_1 = require("../nutrition/mealFollowupService.js");
 const planGenerationService_js_1 = require("../plans/planGenerationService.js");
+const supabaseClient_js_1 = require("../db/supabaseClient.js");
 exports.COACH_TOOL_DEFINITIONS = [
     {
         name: 'get_user_profile',
@@ -315,6 +316,11 @@ async function executeCoachTool(toolName, args, context) {
                     foodItems,
                     sessionId: callId,
                 });
+                if (supabaseClient_js_1.SupabaseDb.getPool()) {
+                    supabaseClient_js_1.SupabaseDb.syncMeal(meal)
+                        .then(() => supabaseClient_js_1.SupabaseDb.syncDailyMacroRollup(userId, meal.consumptionDate))
+                        .catch(() => { });
+                }
                 return {
                     toolName,
                     output: {

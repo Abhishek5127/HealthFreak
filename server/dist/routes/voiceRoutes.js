@@ -29,6 +29,7 @@ const sessionService_js_1 = require("../onboarding/sessionService.js");
 const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
 const workoutPlanService_js_1 = require("../exercises/workoutPlanService.js");
 const curated3dIds_js_1 = require("../exercises/curated3dIds.js");
+const conversationalLoggingService_js_1 = require("../services/conversationalLoggingService.js");
 let geminiClient = null;
 function getGeminiClient() {
     if (!geminiClient) {
@@ -539,12 +540,18 @@ exports.voiceRouter.get('/chat/history', authMiddleware_js_1.authenticateSupabas
 exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
     try {
         const userId = req.userId;
-        const { id, speaker, sender, text, sessionId, timestamp, workoutActivity, actionLink, suggestions } = req.body || {};
+        const { id, speaker, sender, text, sessionId, timestamp, workoutActivity, mealClarification, loggedMeal, loggedSleep, actionLink, suggestions, } = req.body || {};
         const resolvedSpeaker = (speaker === 'user' || sender === 'user') ? 'user' : 'coach';
         if (!text || typeof text !== 'string' || !text.trim()) {
             res.status(400).json({ success: false, error: 'text is required' });
             return;
         }
+        const hasMeta = workoutActivity ||
+            mealClarification ||
+            loggedMeal ||
+            loggedSleep ||
+            actionLink ||
+            (Array.isArray(suggestions) && suggestions.length > 0);
         const saved = await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
             userId,
             speaker: resolvedSpeaker,
@@ -552,9 +559,12 @@ exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupaba
             messageId: id,
             sessionId,
             timestamp,
-            metadata: workoutActivity || actionLink || suggestions
+            metadata: hasMeta
                 ? {
                     ...(workoutActivity ? { workoutActivity } : {}),
+                    ...(mealClarification ? { mealClarification } : {}),
+                    ...(loggedMeal ? { loggedMeal } : {}),
+                    ...(loggedSleep ? { loggedSleep } : {}),
                     ...(actionLink ? { actionLink } : {}),
                     ...(Array.isArray(suggestions) && suggestions.length > 0 ? { suggestions } : {}),
                 }
@@ -826,6 +836,23 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
             console.warn('[VoiceRoutes/Stream] Workout activity generation warning:', wErr?.message);
         }
     }
+    // 3c. Extract & log meals (with button clarification for uncounted staples) and sleep times
+    let convLog = {
+        promptDirective: '',
+    };
+    if (effectiveUserId && !generatedWorkout) {
+        try {
+            convLog = await conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
+                userId: effectiveUserId,
+                message,
+                channel: callId ? 'call' : 'chat',
+                recentHistory: cleanHistory,
+            });
+        }
+        catch (cErr) {
+            console.warn('[VoiceRoutes/Stream] Conversational food/sleep logging warning:', cErr?.message);
+        }
+    }
     sendEvent('response_start', { timestamp: Date.now(), model: 'sarvam-105b-conversations' });
     const sessionKey = sessionId || userId || 'default';
     const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
@@ -835,12 +862,13 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
         : '';
     const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
-    const styleRule = customStyleRule
-        ? customStyleRule
+    const effectiveStyleRule = customStyleRule || convLog.customStyleRule || null;
+    const styleRule = effectiveStyleRule
+        ? effectiveStyleRule
         : `2. Length & style: Keep replies warm, friendly, and concise (1 to 2 short sentences, maximum 3 sentences). Do NOT write long paragraphs or dump exercise sequences, sets, or reps in chat text (if an exercise is mentioned, strictly keep it inside the verified 3D catalog listed above). For medical or lab report questions (blood count, test values, normal range, precautions), explain their stored values clearly with precautions and when to consult a doctor.`;
     // 4. Construct System Prompt with contextual memory snippet
     const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
-${healthContext.promptSnippet}${workoutDirective}
+${healthContext.promptSnippet}${workoutDirective}${convLog.promptDirective}
 
 Core Coaching Instructions:
 1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
@@ -877,7 +905,7 @@ ${styleRule}
                     ...cleanHistory,
                     { role: 'user', content: message },
                 ],
-                maxTokens: workoutForCard ? 60 : undefined,
+                maxTokens: workoutForCard || convLog.mealClarification ? 65 : undefined,
                 abortSignal: abortController.signal,
                 onToken: (token) => {
                     streamFilter.push(token);
@@ -972,6 +1000,9 @@ ${styleRule}
                         },
                     }
                     : {}),
+                ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
+                ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
+                ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
                 suggestions,
             },
         });
@@ -980,6 +1011,9 @@ ${styleRule}
         fullText: finalCoachText,
         suggestions,
         workoutActivity: workoutForCard,
+        ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
+        ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
+        ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
     });
     await ttsBuffer.flush();
     sendEvent('audio_complete', { totalChunks: totalAudioChunks });
@@ -990,7 +1024,7 @@ ${styleRule}
 exports.voiceRouter.post('/chat', async (req, res) => {
     try {
         res.setHeader('X-Prompt-Version', version_js_1.PROMPT_VERSION);
-        const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state, userMessageId, coachMessageId, mood } = req.body;
+        const { message, userId, userName: incomingUserName, activityContext, lastCoachReply = '', sessionId, history, client_state, userMessageId, coachMessageId, callId, mood } = req.body;
         if (!message || typeof message !== 'string') {
             res.status(400).json({ error: 'message is required' });
             return;
@@ -1169,8 +1203,24 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             }
         }
         const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
+        let convLog = {
+            promptDirective: '',
+        };
+        if (canonicalUserId && !generatedWorkout) {
+            try {
+                convLog = await conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
+                    userId: canonicalUserId,
+                    message,
+                    channel: callId ? 'call' : 'chat',
+                    recentHistory: cleanHistory,
+                });
+            }
+            catch (cErr) {
+                console.warn('[VoiceRoutes/Chat] Conversational food/sleep logging warning:', cErr?.message);
+            }
+        }
         const activeFacts = user ? healthMemoryStore_js_1.healthMemoryStore.getActiveProfileFacts(user.id) : [];
-        const memorySnippet = (healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')) + memoryDirective + workoutDirective;
+        const memorySnippet = (healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')) + memoryDirective + workoutDirective + convLog.promptDirective;
         const activitySnippet = activityContext
             ? `Today steps: ${activityContext.todaySteps || 0} / ${activityContext.stepGoal || 10000}, active calories: ${activityContext.caloriesBurned || 0} kcal`
             : '';
@@ -1191,7 +1241,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 synthesizeVoice: true,
                 sessionId: sessionKey,
                 history: cleanHistory,
-                hasWorkoutCard: Boolean(workoutForCard),
+                hasWorkoutCard: Boolean(workoutForCard || convLog.mealClarification),
             });
             if (sarvamResult) {
                 const finalSuggestions = [];
@@ -1214,6 +1264,9 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                                     },
                                 }
                                 : {}),
+                            ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
+                            ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
+                            ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
                             suggestions: finalSuggestions,
                         },
                     });
@@ -1225,6 +1278,9 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                     audioMime: 'audio/wav',
                     provider: 'sarvam',
                     workoutActivity: workoutForCard,
+                    ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
+                    ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
+                    ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
                 });
                 return;
             }
@@ -1233,11 +1289,11 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         let replyText = '';
         let suggestions = [];
         if (index_js_2.config.gemini.apiKey) {
-            const chatStyleRule = customStyleRule
-                ? customStyleRule
+            const chatStyleRule = (customStyleRule || convLog.customStyleRule)
+                ? (customStyleRule || convLog.customStyleRule)
                 : `2. Length & style: Keep replies warm, friendly, and concise (1 to 2 short sentences, maximum 3 sentences). Do NOT write long paragraphs or dump exercise sequences, sets, or reps in chat text (if an exercise is mentioned, strictly keep it inside the verified 3D catalog listed above). For medical or lab report questions (blood count, test values, normal range, precautions), explain their stored values clearly with precautions and when to consult a doctor.`;
             const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
-${healthContext.promptSnippet}${workoutDirective}
+${healthContext.promptSnippet}${workoutDirective}${convLog.promptDirective}
 
 Rules:
 1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
@@ -1332,6 +1388,9 @@ ${chatStyleRule}
                             },
                         }
                         : {}),
+                    ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
+                    ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
+                    ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
                     suggestions: finalSuggestions,
                 },
             });
@@ -1343,6 +1402,9 @@ ${chatStyleRule}
             audioBase64,
             audioMime: 'audio/wav',
             workoutActivity: workoutForCard,
+            ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
+            ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
+            ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
         });
     }
     catch (err) {
@@ -1635,7 +1697,7 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
         const nameHint = openerAllowed && userName
             ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
             : '';
-        const cleanHistory = history && Array.isArray(history) && history.length > 0
+        let cleanHistory = history && Array.isArray(history) && history.length > 0
             ? openerBudget_js_1.OpenerBudget.sanitizeHistory(history.slice(-10), userName)
                 .map((h) => ({
                 role: h.role === 'coach' ? 'assistant' : h.role,
@@ -1643,11 +1705,52 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
             }))
                 .filter((h) => h.content.length > 0)
             : [];
+        // Recover call transcript context if client did not send history (multi-turn call food clarification)
+        if (cleanHistory.length === 0 && callId) {
+            const memTurns = index_js_1.db.getCallSession(callId)?.transcript || [];
+            if (memTurns.length > 1) {
+                cleanHistory = memTurns.slice(-9, -1).map((t) => ({
+                    role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
+                    content: String(t.text || '').trim(),
+                })).filter((t) => t.content.length > 0);
+            }
+            else if (pool) {
+                try {
+                    const tRes = await pool.query(`SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 9;`, [callId]);
+                    const rows = [...tRes.rows].reverse();
+                    if (rows.length > 1) {
+                        cleanHistory = rows.slice(0, -1).map((r) => ({
+                            role: r.role === 'agent' ? 'assistant' : 'user',
+                            content: String(r.text || '').trim(),
+                        })).filter((t) => t.content.length > 0);
+                    }
+                }
+                catch { }
+            }
+        }
+        // 5b. Extract & log food/sleep mentioned on call into Postgres + app state
+        let convLog = {
+            promptDirective: '',
+        };
+        if (userId) {
+            try {
+                convLog = await conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
+                    userId,
+                    message: userTranscript,
+                    channel: 'call',
+                    recentHistory: cleanHistory,
+                });
+            }
+            catch (cErr) {
+                console.warn('[VoiceRoutes/AudioTurn] Conversational food/sleep logging warning:', cErr?.message);
+            }
+        }
         // 6. Primary LLM Generation: Sarvam 105B Conversations
         let coachReply = '';
         if (sarvamService_js_1.SarvamService.isConfigured()) {
             const memorySnippetWithLimits = [
                 healthContext.promptSnippet,
+                convLog.promptDirective,
                 limitDecision.promptInstruction,
             ].filter(Boolean).join('\n');
             const sarvamResult = await sarvamService_js_1.SarvamService.generateChatReply({
@@ -1665,14 +1768,17 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
         }
         // 7. Secondary Fallback: Google Gemini
         if (!coachReply && index_js_2.config.gemini.apiKey) {
+            const audioStyleRule = convLog.customStyleRule
+                ? convLog.customStyleRule
+                : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
             try {
                 const ai = getGeminiClient();
                 const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
-${healthContext.promptSnippet}
+${healthContext.promptSnippet}${convLog.promptDirective}
 ${limitDecision.promptInstruction ? `\n[CALL DURATION INSTRUCTION]: ${limitDecision.promptInstruction}` : ''}
 Rules:
 1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).
+${audioStyleRule}
 3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
 4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
 5. Plain spoken conversational text only. No markdown, asterisks, or emoji.`;
@@ -1751,6 +1857,8 @@ Rules:
             isEcho: false,
             wrap_up: limitDecision.wrap_up,
             end: limitDecision.end,
+            ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
+            ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
         });
     }
     catch (err) {

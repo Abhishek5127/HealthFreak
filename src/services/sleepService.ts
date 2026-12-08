@@ -502,6 +502,66 @@ export class SleepService {
   }
 
   /**
+   * Applies a sleep session logged conversationally via Coach chat or voice call
+   * so Dashboard Sleep & Recovery updates immediately without waiting for re-hydration.
+   */
+  public async applyLoggedSleep(logged: {
+    id?: string;
+    date?: string;
+    bedtimeIso: string;
+    wakeTimeIso: string;
+    durationMinutes: number;
+    recoveryScore: number;
+    qualityLabel: string;
+    deepSleepMinutes: number;
+    remSleepMinutes: number;
+    lightSleepMinutes: number;
+  }): Promise<SleepSession> {
+    const wakeDate = new Date(logged.wakeTimeIso || Date.now());
+    const dateStr = logged.date || getLocalDateStr(wakeDate);
+    const todayStr = getLocalDateStr(new Date());
+
+    const session: SleepSession = {
+      isSleeping: false,
+      bedtimeIso: logged.bedtimeIso,
+      wakeTimeIso: logged.wakeTimeIso,
+      durationMinutes: logged.durationMinutes,
+      recoveryScore: logged.recoveryScore,
+      qualityLabel: logged.qualityLabel,
+      deepSleepMinutes: logged.deepSleepMinutes,
+      remSleepMinutes: logged.remSleepMinutes,
+      lightSleepMinutes: logged.lightSleepMinutes,
+    };
+
+    if (dateStr === todayStr) {
+      this.state.currentSession = session;
+      this.state.autoSleepPrompt = null;
+      await expoSecureStoreAdapter.setItem(STORAGE_PROMPT_DISMISSED_KEY, todayStr).catch(() => {});
+      NativeStepCounter.setSleepingState(false).catch(() => {});
+      NativeStepCounter.clearDetectedNightSleep(true).catch(() => {});
+    }
+
+    this.addOrUpdateTodayHistory({
+      id: logged.id || `sleep_conv_${Date.now()}`,
+      date: dateStr,
+      dayLabel: DAY_NAMES[isNaN(wakeDate.getDay()) ? new Date().getDay() : wakeDate.getDay()],
+      bedtimeIso: logged.bedtimeIso,
+      wakeTimeIso: logged.wakeTimeIso,
+      durationMinutes: logged.durationMinutes,
+      recoveryScore: logged.recoveryScore,
+      qualityLabel: logged.qualityLabel,
+      deepSleepMinutes: logged.deepSleepMinutes,
+      remSleepMinutes: logged.remSleepMinutes,
+      lightSleepMinutes: logged.lightSleepMinutes,
+      source: 'manual',
+    });
+
+    await this.persist();
+    this.notify();
+    return session;
+  }
+
+  /**
    * Manual bedtime tap: "Going to Bed"
    */
   public async startSleep(currentSteps?: number): Promise<SleepSession> {

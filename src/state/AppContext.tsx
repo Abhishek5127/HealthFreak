@@ -12,6 +12,8 @@ import {
   ActivitySession,
   UserSurveyAssessment,
   WorkoutActivityData,
+  MealClarificationData,
+  LoggedSleepPayload,
 } from '../types';
 import {
   fetchLatestWorkoutActivitiesApi,
@@ -31,7 +33,7 @@ import { fetchWithAuth } from '../services/apiClient';
 import { voiceClient } from '../services/voiceClient';
 import { livekitVoiceClient } from '../services/livekitVoiceClient';
 import * as Speech from 'expo-speech';
-import { MealAnalysisResult } from '../types/meal';
+import { MealAnalysisResult, MealType } from '../types/meal';
 import { MealScannerService } from '../services/mealScannerService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
@@ -183,6 +185,18 @@ interface AppContextType {
   chatMessages: ChatMessage[];
   isCoachTyping: boolean;
   sendChatMessage: (text: string) => void;
+  confirmMealClarification: (
+    messageId: string,
+    clarification: MealClarificationData,
+    mealCategory: MealType,
+    items: Array<{
+      name: string;
+      quantity: number;
+      gramsPerUnit: number;
+      unitLabel?: string;
+      per100g?: { calories: number; protein: number; carbs: number; fat: number; fiber: number };
+    }>
+  ) => Promise<void>;
 
   // Audio / Voice Interaction
   isVoiceActive: boolean;
@@ -383,6 +397,86 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Save to backend asynchronously
     await MealScannerService.saveMeal(updatedMeal);
   };
+
+  const applyExternallyLoggedMeal = useCallback((meal: MealAnalysisResult) => {
+    if (!meal || !meal.id) return;
+    const savedMeal: MealAnalysisResult = { ...meal, status: 'saved' };
+    setRecentMeals((prev) => {
+      const filtered = prev.filter((m) => m.id !== savedMeal.id);
+      const nextMeals = [savedMeal, ...filtered];
+      const totals = recalculateDailyNutrition(nextMeals);
+      setTodaysNutrition((n) => ({
+        ...n,
+        ...totals,
+      }));
+      AppStorage.setTodaysMeals(nextMeals).catch(() => {});
+      return nextMeals;
+    });
+  }, []);
+
+  const applyExternallyLoggedSleep = useCallback(async (loggedSleep: LoggedSleepPayload) => {
+    if (!loggedSleep?.bedtimeIso || !loggedSleep?.wakeTimeIso) return;
+    try {
+      await sleepService.applyLoggedSleep(loggedSleep);
+      setSleepSession(sleepService.getSession());
+      setSleepHistory(sleepService.getHistory());
+    } catch {}
+  }, []);
+
+  const refreshTodayDataFromCloud = useCallback(async () => {
+    if (!authProfile?.id) return;
+    try {
+      const today = getLocalDateString();
+      const hydrateUrl = `${getBackendBaseUrl()}/api/health/hydrate?date=${encodeURIComponent(today)}`;
+      const res = await fetchWithAuth(hydrateUrl);
+      if (!res.ok) return;
+      const json = await res.json();
+      const bundle = json?.bundle;
+      if (!bundle) return;
+
+      if (Array.isArray(bundle.todayMeals)) {
+        const remoteMeals: MealAnalysisResult[] = bundle.todayMeals.map((m: any) => ({ ...m, status: 'saved' }));
+        setRecentMeals((prev) => {
+          const byId = new Map<string, MealAnalysisResult>();
+          for (const rm of remoteMeals) byId.set(rm.id, rm);
+          for (const lm of prev) {
+            const lmDate = lm.timestamp ? getLocalDateString(new Date(lm.timestamp)) : today;
+            if (lmDate === today && !byId.has(lm.id)) {
+              byId.set(lm.id, { ...lm, status: 'saved' });
+            }
+          }
+          const mergedMeals = Array.from(byId.values()).sort(
+            (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+          );
+          const totals = recalculateDailyNutrition(mergedMeals);
+          setTodaysNutrition((n) => ({ ...n, ...totals }));
+          AppStorage.setTodaysMeals(mergedMeals).catch(() => {});
+          return mergedMeals;
+        });
+      }
+
+      if (Array.isArray(bundle.sleepLogs) && bundle.sleepLogs.length > 0) {
+        await sleepService.hydrateFromRemote(bundle.sleepLogs);
+        setSleepSession(sleepService.getSession());
+        setSleepHistory(sleepService.getHistory());
+      }
+    } catch {}
+  }, [authProfile?.id]);
+
+  // Listen for live meal/sleep updates logged during phone calls
+  useEffect(() => {
+    const unsub = voiceClient.subscribeLoggedData(({ loggedMeal, loggedSleep }) => {
+      if (loggedMeal) {
+        applyExternallyLoggedMeal(loggedMeal);
+      }
+      if (loggedSleep) {
+        applyExternallyLoggedSleep(loggedSleep).catch(() => {});
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, [applyExternallyLoggedMeal, applyExternallyLoggedSleep]);
 
   const deleteMealFromDiary = async (mealId: string) => {
     triggerHaptic('impact');
@@ -962,6 +1056,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const localMatch = localById.get(m.id);
 
             let workoutActivity = m.workoutActivity || localMatch?.workoutActivity;
+            const mealClarification = m.mealClarification || localMatch?.mealClarification;
+            const loggedMeal = m.loggedMeal || localMatch?.loggedMeal;
+            const loggedSleep = m.loggedSleep || localMatch?.loggedSleep;
             let actionLink = m.actionLink || localMatch?.actionLink;
             const suggestions =
               Array.isArray(m.suggestions) && m.suggestions.length > 0
@@ -1008,6 +1105,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               timestamp: displayTime,
               tsIso: !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined,
               ...(workoutActivity ? { workoutActivity } : {}),
+              ...(mealClarification ? { mealClarification } : {}),
+              ...(loggedMeal ? { loggedMeal } : {}),
+              ...(loggedSleep ? { loggedSleep } : {}),
               ...(actionLink ? { actionLink } : {}),
               ...(suggestions ? { suggestions } : {}),
             };
@@ -1033,11 +1133,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const enrichedRemote = formattedRemote.map((rm) => {
               const live = liveMap.get(rm.id);
               const workoutActivity = rm.workoutActivity || live?.workoutActivity;
+              const mealClarification = rm.mealClarification || live?.mealClarification;
+              const loggedMeal = rm.loggedMeal || live?.loggedMeal;
+              const loggedSleep = rm.loggedSleep || live?.loggedSleep;
               const actionLink = rm.actionLink || live?.actionLink;
               const suggestions = rm.suggestions?.length ? rm.suggestions : live?.suggestions;
               return {
                 ...rm,
                 ...(workoutActivity ? { workoutActivity } : {}),
+                ...(mealClarification ? { mealClarification } : {}),
+                ...(loggedMeal ? { loggedMeal } : {}),
+                ...(loggedSleep ? { loggedSleep } : {}),
                 ...(actionLink ? { actionLink } : {}),
                 ...(suggestions ? { suggestions } : {}),
               };
@@ -1595,6 +1701,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             openWorkoutActivity(res.workoutActivity, false);
             syncChatWorkoutMessages(res.workoutActivity);
           }
+          if (res.loggedMeal) {
+            applyExternallyLoggedMeal(res.loggedMeal);
+          }
+          if (res.loggedSleep) {
+            applyExternallyLoggedSleep(res.loggedSleep).catch(() => {});
+          }
           setChatMessages((prev) => {
             const next = prev.map((m) =>
               m.id === coachMsgId
@@ -1603,6 +1715,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     text: finalReplyText,
                     tsIso: completedAtIso,
                     workoutActivity: res.workoutActivity,
+                    mealClarification: res.mealClarification,
+                    loggedMeal: res.loggedMeal,
+                    loggedSleep: res.loggedSleep,
                     actionLink: finalActionLink || m.actionLink,
                     suggestions: finalSuggestions,
                   }
@@ -1618,6 +1733,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               text: finalReplyText,
               timestampIso: completedAtIso,
               workoutActivity: res.workoutActivity,
+              mealClarification: res.mealClarification,
+              loggedMeal: res.loggedMeal,
+              loggedSleep: res.loggedSleep,
               actionLink: finalActionLink,
               suggestions: finalSuggestions,
             }).catch(() => {});
@@ -1632,6 +1750,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let fallbackText = accumulatedCoachText;
       let fallbackSuggestions: string[] = [];
       let fallbackWorkout: WorkoutActivityData | undefined;
+      let fallbackClarification: MealClarificationData | undefined;
+      let fallbackLoggedMeal: MealAnalysisResult | undefined;
+      let fallbackLoggedSleep: LoggedSleepPayload | undefined;
 
       if (!fallbackText) {
         try {
@@ -1649,9 +1770,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (directRes?.text) {
             fallbackText = directRes.text;
             fallbackWorkout = directRes.workoutActivity;
+            fallbackClarification = directRes.mealClarification;
+            fallbackLoggedMeal = directRes.loggedMeal;
+            fallbackLoggedSleep = directRes.loggedSleep;
             if (directRes.workoutActivity) {
               openWorkoutActivity(directRes.workoutActivity, false);
               syncChatWorkoutMessages(directRes.workoutActivity);
+            }
+            if (directRes.loggedMeal) {
+              applyExternallyLoggedMeal(directRes.loggedMeal);
+            }
+            if (directRes.loggedSleep) {
+              applyExternallyLoggedSleep(directRes.loggedSleep).catch(() => {});
             }
           }
         } catch {}
@@ -1676,6 +1806,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   'Error: Could not retrieve AI response. Please check your network and try again.',
                 tsIso: fallbackIso,
                 workoutActivity: fallbackWorkout,
+                mealClarification: fallbackClarification,
+                loggedMeal: fallbackLoggedMeal,
+                loggedSleep: fallbackLoggedSleep,
                 actionLink: fallbackActionLink || m.actionLink,
                 suggestions: fallbackSuggestions,
               }
@@ -1691,6 +1824,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           text: fallbackText,
           timestampIso: fallbackIso,
           workoutActivity: fallbackWorkout,
+          mealClarification: fallbackClarification,
+          loggedMeal: fallbackLoggedMeal,
+          loggedSleep: fallbackLoggedSleep,
           actionLink: fallbackActionLink,
           suggestions: fallbackSuggestions,
         }).catch(() => {});
@@ -1698,6 +1834,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsCoachTyping(false);
       triggerHaptic('selection');
     }
+  };
+
+  const confirmMealClarification = async (
+    messageId: string,
+    clarification: MealClarificationData,
+    mealCategory: MealType,
+    items: Array<{
+      name: string;
+      quantity: number;
+      gramsPerUnit: number;
+      unitLabel?: string;
+      per100g?: { calories: number; protein: number; carbs: number; fat: number; fiber: number };
+    }>
+  ) => {
+    triggerHaptic('success');
+    const savedMeal = await MealScannerService.logMealFromChat({
+      mealCategory,
+      items,
+      notes: clarification.originalText,
+      chatMessageId: messageId,
+      mealClarification: clarification,
+    });
+    applyExternallyLoggedMeal(savedMeal);
+
+    const updatedClarification: MealClarificationData = {
+      ...clarification,
+      mealCategory,
+      status: 'logged',
+      loggedMealId: savedMeal.id,
+    };
+
+    setChatMessages((prev) => {
+      const next = prev.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              mealClarification: updatedClarification,
+              loggedMeal: savedMeal,
+            }
+          : m
+      );
+      AppStorage.setChatMessages(next).catch(() => {});
+      return next;
+    });
   };
 
   const resetAll = async () => {
@@ -1891,6 +2071,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const currentTop = navManagerRef.current.getTopEntry();
     setActiveTabState(currentTop.tab);
     setActiveModalState(currentTop.modal);
+    // Sync any meals or sleep logged during the call from Postgres
+    setTimeout(() => {
+      refreshTodayDataFromCloud().catch(() => {});
+    }, 350);
   };
 
   const goBack = (): boolean => {
@@ -2083,6 +2267,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         chatMessages,
         isCoachTyping,
         sendChatMessage,
+        confirmMealClarification,
         isVoiceActive,
         setIsVoiceActive,
         triggerHaptic,

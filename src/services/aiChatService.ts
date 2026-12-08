@@ -3,7 +3,13 @@ import Constants from 'expo-constants';
 import { fetchWithAuth } from './apiClient';
 import { PROMPT_VERSION } from '../constants/version';
 import { LabReportService } from './labReportService';
-import { ChatMessage, WorkoutActivityData } from '../types';
+import {
+  ChatMessage,
+  WorkoutActivityData,
+  MealClarificationData,
+  LoggedSleepPayload,
+} from '../types';
+import { MealAnalysisResult } from '../types/meal';
 
 export interface AudioChunkPayload {
   sequence: number;
@@ -109,7 +115,20 @@ export async function askHealthCoachAI(
   userMessageId?: string,
   coachMessageId?: string,
   callId?: string
-): Promise<{ text: string; suggestions: string[]; audioBase64?: string; audioMime?: string; audioUrl?: string; isError?: boolean; end?: boolean; signupIncomplete?: boolean; workoutActivity?: WorkoutActivityData }> {
+): Promise<{
+  text: string;
+  suggestions: string[];
+  audioBase64?: string;
+  audioMime?: string;
+  audioUrl?: string;
+  isError?: boolean;
+  end?: boolean;
+  signupIncomplete?: boolean;
+  workoutActivity?: WorkoutActivityData;
+  mealClarification?: MealClarificationData;
+  loggedMeal?: MealAnalysisResult;
+  loggedSleep?: LoggedSleepPayload;
+}> {
   const backendUrl = getBackendBaseUrl();
 
   if (__DEV__) {
@@ -160,6 +179,9 @@ export async function askHealthCoachAI(
           end: Boolean(data.end),
           signupIncomplete: Boolean(data.signupIncomplete),
           workoutActivity: data.workoutActivity || undefined,
+          mealClarification: data.mealClarification || undefined,
+          loggedMeal: data.loggedMeal || undefined,
+          loggedSleep: data.loggedSleep || undefined,
         };
       }
     } else if (res.status === 401) {
@@ -199,9 +221,25 @@ export async function streamHealthCoachAI(params: {
   coachMessageId?: string;
   onTextDelta?: (delta: string) => void;
   onAudioChunk?: (chunk: AudioChunkPayload) => void;
-  onComplete?: (result: { fullText: string; suggestions: string[]; end?: boolean; signupIncomplete?: boolean; workoutActivity?: WorkoutActivityData }) => void;
+  onComplete?: (result: {
+    fullText: string;
+    suggestions: string[];
+    end?: boolean;
+    signupIncomplete?: boolean;
+    workoutActivity?: WorkoutActivityData;
+    mealClarification?: MealClarificationData;
+    loggedMeal?: MealAnalysisResult;
+    loggedSleep?: LoggedSleepPayload;
+  }) => void;
   signal?: AbortSignal;
-}): Promise<{ text: string; suggestions: string[]; workoutActivity?: WorkoutActivityData }> {
+}): Promise<{
+  text: string;
+  suggestions: string[];
+  workoutActivity?: WorkoutActivityData;
+  mealClarification?: MealClarificationData;
+  loggedMeal?: MealAnalysisResult;
+  loggedSleep?: LoggedSleepPayload;
+}> {
   const backendUrl = getBackendBaseUrl();
   const { message, userId = '', userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId, onTextDelta, onAudioChunk, onComplete, signal } = params;
 
@@ -228,6 +266,9 @@ export async function streamHealthCoachAI(params: {
       let serverEnd = false;
       let serverSignupIncomplete = false;
       let workoutActivity: WorkoutActivityData | undefined;
+      let mealClarification: MealClarificationData | undefined;
+      let loggedMeal: MealAnalysisResult | undefined;
+      let loggedSleep: LoggedSleepPayload | undefined;
 
       while (true) {
         if (signal?.aborted) {
@@ -267,6 +308,9 @@ export async function streamHealthCoachAI(params: {
               finalSuggestions = data.suggestions || [];
             }
             if (data.workoutActivity) workoutActivity = data.workoutActivity;
+            if (data.mealClarification) mealClarification = data.mealClarification;
+            if (data.loggedMeal) loggedMeal = data.loggedMeal;
+            if (data.loggedSleep) loggedSleep = data.loggedSleep;
             if (data.end) serverEnd = true;
             if (data.signupIncomplete) serverSignupIncomplete = true;
           } catch {}
@@ -275,11 +319,23 @@ export async function streamHealthCoachAI(params: {
 
       if (accumulatedText.trim() || serverEnd || serverSignupIncomplete) {
         const suggestions = finalSuggestions.length > 0 ? finalSuggestions : ['Check my active plan', 'Hydration target', 'Log my workout'];
-        onComplete?.({ fullText: accumulatedText.trim(), suggestions, end: serverEnd, signupIncomplete: serverSignupIncomplete, workoutActivity });
+        onComplete?.({
+          fullText: accumulatedText.trim(),
+          suggestions,
+          end: serverEnd,
+          signupIncomplete: serverSignupIncomplete,
+          workoutActivity,
+          mealClarification,
+          loggedMeal,
+          loggedSleep,
+        });
         return {
           text: accumulatedText.trim(),
           suggestions,
           workoutActivity,
+          mealClarification,
+          loggedMeal,
+          loggedSleep,
         };
       }
     } else if (res.ok) {
@@ -296,6 +352,9 @@ export async function streamHealthCoachAI(params: {
       let serverEnd = false;
       let serverSignupIncomplete = false;
       let workoutActivity: WorkoutActivityData | undefined;
+      let mealClarification: MealClarificationData | undefined;
+      let loggedMeal: MealAnalysisResult | undefined;
+      let loggedSleep: LoggedSleepPayload | undefined;
 
       const lines = rawText.split('\n');
       for (const line of lines) {
@@ -327,6 +386,9 @@ export async function streamHealthCoachAI(params: {
             finalSuggestions = data.suggestions || [];
           }
           if (data.workoutActivity) workoutActivity = data.workoutActivity;
+          if (data.mealClarification) mealClarification = data.mealClarification;
+          if (data.loggedMeal) loggedMeal = data.loggedMeal;
+          if (data.loggedSleep) loggedSleep = data.loggedSleep;
           if (data.end) serverEnd = true;
           if (data.signupIncomplete) serverSignupIncomplete = true;
         } catch {}
@@ -338,16 +400,37 @@ export async function streamHealthCoachAI(params: {
 
       if (accumulatedText.trim() || serverEnd || serverSignupIncomplete) {
         const suggestions = finalSuggestions.length > 0 ? finalSuggestions : ['Check my active plan', 'Hydration target', 'Log my workout'];
-        onComplete?.({ fullText: accumulatedText.trim(), suggestions, end: serverEnd, signupIncomplete: serverSignupIncomplete, workoutActivity });
+        onComplete?.({
+          fullText: accumulatedText.trim(),
+          suggestions,
+          end: serverEnd,
+          signupIncomplete: serverSignupIncomplete,
+          workoutActivity,
+          mealClarification,
+          loggedMeal,
+          loggedSleep,
+        });
         return {
           text: accumulatedText.trim(),
           suggestions,
           workoutActivity,
+          mealClarification,
+          loggedMeal,
+          loggedSleep,
         };
       } else {
         const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId, callId);
         if (signal?.aborted) return { text: '', suggestions: [] };
-        onComplete?.({ fullText: fallback.text, suggestions: fallback.suggestions, end: fallback.end, signupIncomplete: fallback.signupIncomplete, workoutActivity: fallback.workoutActivity });
+        onComplete?.({
+          fullText: fallback.text,
+          suggestions: fallback.suggestions,
+          end: fallback.end,
+          signupIncomplete: fallback.signupIncomplete,
+          workoutActivity: fallback.workoutActivity,
+          mealClarification: fallback.mealClarification,
+          loggedMeal: fallback.loggedMeal,
+          loggedSleep: fallback.loggedSleep,
+        });
         return fallback;
       }
     } else {
@@ -372,6 +455,9 @@ export async function streamHealthCoachAI(params: {
         end: fallback.end,
         signupIncomplete: fallback.signupIncomplete,
         workoutActivity: fallback.workoutActivity,
+        mealClarification: fallback.mealClarification,
+        loggedMeal: fallback.loggedMeal,
+        loggedSleep: fallback.loggedSleep,
       });
       return fallback;
     }
@@ -387,6 +473,9 @@ export async function streamHealthCoachAI(params: {
         fullText: fallback.text,
         suggestions: fallback.suggestions,
         workoutActivity: fallback.workoutActivity,
+        mealClarification: fallback.mealClarification,
+        loggedMeal: fallback.loggedMeal,
+        loggedSleep: fallback.loggedSleep,
       });
       return fallback;
     } catch {
@@ -477,6 +566,8 @@ export interface AudioTurnResponse {
   end?: boolean;
   signupIncomplete?: boolean;
   staleCall?: boolean;
+  loggedMeal?: MealAnalysisResult;
+  loggedSleep?: LoggedSleepPayload;
 }
 
 export async function transcribeAndReplyAudio(
@@ -522,6 +613,8 @@ export async function transcribeAndReplyAudio(
         isEcho: data.isEcho || false,
         wrap_up: Boolean(data.wrap_up),
         end: Boolean(data.end),
+        loggedMeal: data.loggedMeal,
+        loggedSleep: data.loggedSleep,
       };
     } else if (res.status === 410 || res.status === 409 || res.status === 428) {
       const data = await res.json().catch(() => ({}));
@@ -555,6 +648,9 @@ export interface RemoteChatMessageDTO {
   text: string;
   timestamp: string;
   workoutActivity?: WorkoutActivityData;
+  mealClarification?: MealClarificationData;
+  loggedMeal?: MealAnalysisResult;
+  loggedSleep?: LoggedSleepPayload;
   actionLink?: ChatMessage['actionLink'];
   suggestions?: string[];
 }
@@ -581,7 +677,7 @@ export async function fetchChatHistoryFromBackend(limit: number = 100): Promise<
 }
 
 /**
- * Persists a single chat message (including optional workout card metadata) to PostgreSQL immediately.
+ * Persists a single chat message (including optional workout / meal card metadata) to PostgreSQL immediately.
  */
 export async function saveChatMessageToBackend(params: {
   id: string;
@@ -590,6 +686,9 @@ export async function saveChatMessageToBackend(params: {
   timestampIso?: string;
   sessionId?: string;
   workoutActivity?: WorkoutActivityData;
+  mealClarification?: MealClarificationData;
+  loggedMeal?: MealAnalysisResult;
+  loggedSleep?: LoggedSleepPayload;
   actionLink?: ChatMessage['actionLink'];
   suggestions?: string[];
 }): Promise<boolean> {
@@ -606,6 +705,9 @@ export async function saveChatMessageToBackend(params: {
         timestamp: params.timestampIso,
         sessionId: params.sessionId,
         ...(params.workoutActivity ? { workoutActivity: params.workoutActivity } : {}),
+        ...(params.mealClarification ? { mealClarification: params.mealClarification } : {}),
+        ...(params.loggedMeal ? { loggedMeal: params.loggedMeal } : {}),
+        ...(params.loggedSleep ? { loggedSleep: params.loggedSleep } : {}),
         ...(params.actionLink ? { actionLink: params.actionLink } : {}),
         ...(params.suggestions?.length ? { suggestions: params.suggestions } : {}),
       }),

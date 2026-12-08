@@ -1,3 +1,5 @@
+import { MealAnalysisResult, MealType } from './meal';
+
 export type TabType = 'home' | 'plan' | 'coach' | 'progress' | 'profile';
 
 export type ModalType =
@@ -200,6 +202,55 @@ export interface ActivitySession {
   steps: ActivitySessionStep[];
 }
 
+export interface MealClarificationPortionOption {
+  label: string;
+  grams: number;
+}
+
+export interface MealClarificationItem {
+  id: string;
+  name: string;
+  unitLabel: string;
+  needsCount: boolean;
+  defaultCount: number;
+  gramsPerUnit: number;
+  presetCounts?: number[];
+  portionOptions?: MealClarificationPortionOption[];
+  per100g: {
+    calories: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+    fiber: number;
+  };
+}
+
+export interface MealClarificationData {
+  id: string;
+  mealCategory: MealType;
+  title: string;
+  promptQuestion: string;
+  originalText: string;
+  items: MealClarificationItem[];
+  loggedMealId?: string;
+  status: 'pending' | 'logged';
+}
+
+export interface LoggedSleepPayload {
+  id: string;
+  date: string;
+  bedtimeIso: string;
+  wakeTimeIso: string;
+  bedtimeFormatted: string;
+  wakeTimeFormatted: string;
+  durationMinutes: number;
+  recoveryScore: number;
+  qualityLabel: string;
+  deepSleepMinutes: number;
+  remSleepMinutes: number;
+  lightSleepMinutes: number;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'coach';
@@ -209,6 +260,9 @@ export interface ChatMessage {
   isQuickReply?: boolean;
   suggestions?: string[];
   workoutActivity?: WorkoutActivityData;
+  mealClarification?: MealClarificationData;
+  loggedMeal?: MealAnalysisResult;
+  loggedSleep?: LoggedSleepPayload;
   actionLink?: {
     type: 'open_plan' | 'open_checkin' | 'open_labs' | 'open_workout';
     label: string;

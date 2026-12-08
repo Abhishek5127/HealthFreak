@@ -56,6 +56,7 @@ export class VoiceClientService {
   private timer: any = null;
   private durationSeconds: number = 0;
   private listeners: Set<(state: VoiceSessionState) => void> = new Set();
+  private loggedDataListeners: Set<(payload: { loggedMeal?: any; loggedSleep?: any }) => void> = new Set();
   private coachTranscript: string = '';
   private userTranscript: string = '';
   private errorMessage: string | null = null;
@@ -173,6 +174,22 @@ export class VoiceClientService {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  public subscribeLoggedData(listener: (payload: { loggedMeal?: any; loggedSleep?: any }) => void) {
+    this.loggedDataListeners.add(listener);
+    return () => {
+      this.loggedDataListeners.delete(listener);
+    };
+  }
+
+  private emitLoggedData(payload: { loggedMeal?: any; loggedSleep?: any }) {
+    if (!payload.loggedMeal && !payload.loggedSleep) return;
+    this.loggedDataListeners.forEach((l) => {
+      try {
+        l(payload);
+      } catch {}
+    });
   }
 
   private notify() {
@@ -944,6 +961,7 @@ export class VoiceClientService {
       this.coachTranscript = cleanReply;
       this.status = 'speaking';
       this.isProcessingTurn = false;
+      this.emitLoggedData({ loggedMeal: result.loggedMeal, loggedSleep: result.loggedSleep });
       this.notify();
 
       if (result.audioUrl || result.audioBase64) {
@@ -1344,6 +1362,7 @@ export class VoiceClientService {
           }
           this.lastCoachReply = result.fullText;
           this.coachTranscript = result.fullText;
+          this.emitLoggedData({ loggedMeal: result.loggedMeal, loggedSleep: result.loggedSleep });
           this.notify();
           this.finishTurnSpeaking();
         },
