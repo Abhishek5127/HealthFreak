@@ -35,6 +35,11 @@ class StepTrackingService : Service(), SensorEventListener {
       private set
     private var instance: StepTrackingService? = null
 
+    fun getCanonicalStepSensor(sensorManager: SensorManager?): Sensor? {
+      return sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
+        ?: sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+    }
+
     fun flush() {
       try {
         instance?.let { s ->
@@ -50,8 +55,7 @@ class StepTrackingService : Service(), SensorEventListener {
      */
     fun syncHardwareSensor(context: Context, onComplete: ((Long) -> Unit)? = null) {
       val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-      val stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
-        ?: sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+      val stepSensor = getCanonicalStepSensor(sensorManager)
 
       if (sensorManager == null || stepSensor == null) {
         onComplete?.invoke(StepStorage.getTodaySteps(context))
@@ -144,9 +148,8 @@ class StepTrackingService : Service(), SensorEventListener {
     isRunning = true
     notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-    // Prioritize wake-up sensor variant so steps count reliably 24/7 even in deep Doze mode
-    stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER, true)
-      ?: sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+    // Prioritize canonical sensor variant consistently across tracking and resets
+    stepSensor = getCanonicalStepSensor(sensorManager)
 
     createNotificationChannel()
 

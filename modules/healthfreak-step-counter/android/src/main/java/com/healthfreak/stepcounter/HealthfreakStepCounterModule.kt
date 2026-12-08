@@ -91,7 +91,7 @@ class HealthfreakStepCounterModule : Module() {
       }
 
       val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-      val stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+      val stepSensor = StepTrackingService.getCanonicalStepSensor(sensorManager)
 
       if (sensorManager == null || stepSensor == null) {
         StepStorage.resetTodaySteps(context, StepStorage.getLastRawReading(context))

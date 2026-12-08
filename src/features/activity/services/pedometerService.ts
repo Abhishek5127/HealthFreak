@@ -853,6 +853,10 @@ export class PedometerService {
     this.foregroundSyncTimer = setInterval(async () => {
       if (AppState.currentState === 'active' && this.isTrackingActive && Platform.OS === 'android') {
         try {
+          const today = getLocalDateString();
+          if (this.currentSession && this.currentSession.date !== today) {
+            await this.handleMidnightRollover();
+          }
           const liveSteps = await NativeStepCounter.getTodaySteps();
           if (liveSteps > 0 && this.currentSession && liveSteps > this.maxStepsSeenToday) {
             this.maxStepsSeenToday = liveSteps;
