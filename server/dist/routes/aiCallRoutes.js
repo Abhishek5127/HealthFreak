@@ -216,6 +216,7 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
                 mode: tokenResult.data.callMode,
                 signupProfile: resolution.signupProfile,
                 state,
+                preferredLanguage: lang,
             });
         }
         else if (lang === 'Hinglish') {

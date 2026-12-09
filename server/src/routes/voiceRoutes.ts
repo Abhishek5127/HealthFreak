@@ -462,13 +462,15 @@ voiceRouter.post('/greeting', async (req: Request, res: Response) => {
     let pool = SupabaseDb.getPool();
     let userTz = 'Asia/Kolkata';
     let dbName = '';
+    let dbPreferredLang = '';
     const lookupUserId = verifiedAuthUserId || userId;
     if (pool && lookupUserId) {
       try {
-        const pRes = await pool.query('SELECT name, timezone FROM profiles WHERE id = $1 LIMIT 1;', [lookupUserId]);
+        const pRes = await pool.query('SELECT name, timezone, preferred_language FROM profiles WHERE id = $1 LIMIT 1;', [lookupUserId]);
         if (pRes.rows[0]) {
           if (pRes.rows[0].timezone) userTz = pRes.rows[0].timezone;
           if (pRes.rows[0].name) dbName = pRes.rows[0].name.split(' ')[0];
+          if (pRes.rows[0].preferred_language) dbPreferredLang = pRes.rows[0].preferred_language;
         }
       } catch { }
     }
@@ -495,6 +497,7 @@ voiceRouter.post('/greeting', async (req: Request, res: Response) => {
           mode: resolution.mode,
           signupProfile: resolution.signupProfile,
           state,
+          preferredLanguage: dbPreferredLang || user?.languagePreference,
         });
         let audioBase64Onb: string | undefined;
         if (SarvamService.isConfigured()) {

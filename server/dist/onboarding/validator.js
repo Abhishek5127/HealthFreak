@@ -316,7 +316,7 @@ function validateQuestionAnswer(params) {
             verdict: 'unclear',
             needsConfirmation: false,
             normalizedValue: null,
-            reason: 'I did not hear a clear answer there—noise, silence, or "pata nahi" cannot be saved.',
+            reason: 'I did not catch a clear answer there—could you please share that again?',
         };
     }
     if (/\b(pata nahi|pata nhi|nahi pata|maloom nahi|don'?t know|idk)\b/i.test(raw)) {

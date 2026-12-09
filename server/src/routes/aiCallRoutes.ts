@@ -242,6 +242,7 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
         mode: tokenResult.data.callMode,
         signupProfile: resolution.signupProfile,
         state,
+        preferredLanguage: lang,
       });
     } else if (lang === 'Hinglish') {
       greeting = `Namaste ${firstName}! Coach Mack here. Aaj aap kaisa feel kar rahe hain?`;

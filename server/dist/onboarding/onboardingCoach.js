@@ -9,6 +9,7 @@ const zod_1 = require("zod");
 const index_js_1 = require("../config/index.js");
 const promptFragments_js_1 = require("../coach/promptFragments.js");
 const sarvamService_js_1 = require("../services/sarvamService.js");
+const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const questions_config_js_1 = require("./questions.config.js");
 const sessionService_js_1 = require("./sessionService.js");
 const validator_js_1 = require("./validator.js");
@@ -23,11 +24,264 @@ function getGeminiClient() {
 }
 const TurnExtractionEnvelopeSchema = zod_1.z.object({
     confirmation_decision: zod_1.z.enum(['yes', 'no', 'none']).default('none'),
+    intent_kind: zod_1.z
+        .enum(['answer', 'language_request', 'clarification', 'off_topic', 'refusal'])
+        .optional()
+        .default('answer'),
     extractions: zod_1.z.array(validator_js_1.LlmExtractionResultSchema).default([]),
     off_topic_note: zod_1.z.string().optional().default(''),
     coach_spoken_reply: zod_1.z.string().optional().default(''),
-    user_language: zod_1.z.enum(['en', 'hinglish']).optional(),
+    user_language: zod_1.z.enum(['en', 'hinglish', 'hi']).optional(),
 });
+const callLanguagePref = new Map();
+const ACK_INDEX_BY_CALL = new Map();
+const NATURAL_ACKS_EN = [
+    'Got it.',
+    'Understood.',
+    'Makes sense.',
+    'Okay, thanks.',
+    'Sounds good.',
+];
+const NATURAL_ACKS_HI = [
+    'Samajh gaya.',
+    'Theek hai.',
+    'Achha, bilkul.',
+    'Badhiya.',
+    'Ji, samjha.',
+];
+const HINDI_QUESTION_PROMPTS = {
+    q01: [
+        'Sabse pehle, aap apni fitness ya health mein kya main badlaav laana chahte hain?',
+        'Aasaan shabdon mein batayein—aapko weight kam karna hai, muscle banana hai, stamina badhana hai, ya zyada energetic feel karna hai?',
+        'Bas ek simple goal bata dijiye, jaise weight loss, strength, ya daily fitness.',
+    ],
+    q02: [
+        'Kya aapne apne is goal ke liye koi timeline ya target date sochi hai, ya bina kisi fixed deadline ke chalna chahenge?',
+        'Kya aap 2 se 3 mahine ya 6 mahine ka milestone rakhna chahenge, ya koi fixed deadline nahi hai?',
+        'Bas bol dijiye "3 mahine", "6 mahine", ya "koi fixed target nahi"—hum us hisaab se safe pace banayenge.',
+    ],
+    q05: [
+        'Kya aapko koi diagnosed medical condition hai—jaise diabetes, high BP, thyroid, PCOS, asthma, ya kuch aur?',
+        'Kya aapko sugar, blood pressure, thyroid, saans ki dikkat hai, ya inmein se koi nahi?',
+        'Agar koi medical condition nahi hai toh bas "none" ya "koi nahi" bol dein, ya condition ka naam bata dein.',
+    ],
+    q06: [
+        'Kya aapko abhi kisi joint mein dard ya purani chot hai—jaise ghutne, kamar, gardan, kandhe ya ankle mein?',
+        'Chalne, jhukne ya weight uthate waqt kisi hisse mein dard hota hai—jaise knee pain ya lower back ache?',
+        'Bas "koi dard nahi" bol dein, ya jis body part mein dard hai woh bata dein.',
+    ],
+    q07: [
+        'Do chhoti safety baatein: kya kabhi doctor ne aapko exercise karne se mana kiya hai, aur kya exercise karte waqt kabhi chest pain, chakkar ya zyada saans phoolti hai?',
+        'Pehle yeh batayein ki doctor ne exercise mana toh nahi ki? Aur doosra, kya kabhi seene mein dard, chakkar ya ajeeb saans phoolna hota hai?',
+        'Dono ke liye haan ya naa batayein: koi doctor restriction hai, aur kya chest pain ya chakkar aata hai?',
+    ],
+    q09: [
+        'Kya pichhle kuch samay mein aapki koi surgery ya koi badi bimaari hui hai?',
+        'Pichhle 1-2 saal mein koi operation ya hospitalisation hua tha kya?',
+        'Bas "nahi" bol dein, ya agar hui ho toh kya hua aur kab hua tha yeh bata dein.',
+    ],
+    q11: [
+        'Kya aapko kisi khane se allergy hai, ya koi food intolerance jaise doodh/lactose ya gluten se dikkat hoti hai?',
+        'Koi aisa khana jisse allergy hoti ho ya pet kharab hota ho—jaise doodh, nuts, anda, ya gehun?',
+        'Dono batayein: koi food allergy hai kya, aur kisi cheez se pet mein dikkat hoti hai—ya "dono mein kuch nahi" bol dein.',
+    ],
+    q13: [
+        'Kya koi aisi sabzi ya khana hai jo aapko bilkul pasand nahi ya aap avoid karte hain?',
+        'Jaise karela, mushroom, seafood ya soy—koi cheez jo meal plan mein bilkul nahi chahiye?',
+        'Bas "sab chalta hai" bol dein, ya jo pasand nahi woh cheezein ginwa dein.',
+    ],
+    q14: [
+        'Aapka roz ka khana kaun banata hai—aap khud, ghar par family, mess/tiffin se aata hai, ya bahar se mangwate hain?',
+        'Zyadatar din khana kaise milta hai: khud banate hain, ghar ka khana, PG/tiffin, ya outside food?',
+        'Ek option chun lein: khud, family, mess/tiffin, ya bahar ka khana.',
+    ],
+    q16: [
+        'Aap rozana lagbhag kis time apna breakfast, lunch aur dinner karte hain?',
+        'Apne khane ka rough schedule batayein—jaise nashta 9 baje, lunch 1:30 baje, dinner 8:30 baje, aur koi meal skip karte hain toh woh bhi batayein.',
+        'Subah, dopahar aur raat ke khane ka lagbhag time bata dein (agar koi meal skip hota hai toh woh bhi bol dein).',
+    ],
+    q18: [
+        'Aap din bhar mein lagbhag kitne cup chai ya coffee peete hain, aur aapka meetha ya sugary drinks lena kaisa hai—none, low, moderate ya high?',
+        'Do cheezein batayein: roz kitne cup chai ya coffee (jaise 2 cup), aur meetha kitna lete hain (bilkul nahi, kam, medium ya zyada)?',
+        'Pehle daily chai/coffee ke cups ka number batayein, aur doosra meetha: none, low, moderate, ya high.',
+    ],
+    q19: [
+        'Mahine ya hafte ke khane aur groceries ke liye aapka comfortable budget kitna rehta hai, ya koi fixed limit nahi hai?',
+        'Lagbhag kitne rupaye comfortable hain—jaise 2,000 hafte ke, 8,000 mahine ke, ya "no limit"?',
+        'Koi rough amount rupayon mein bata dein jaise "6,000 per month", ya "no limit" bol dein.',
+    ],
+    q21: [
+        'Aap hafte mein kitne din aaram se workout ke liye nikaal sakte hain, 1 se 7 ke beech ek number batayein?',
+        'Hafte ke liye koi ek fixed number chun lein—jaise 3, 4 ya 5 din.',
+        '1 se 7 ke beech koi ek number bata dein, jaise 3 din ya 4 din.',
+    ],
+    q23: [
+        'Aap ghar par workout karte hain, gym jaate hain, ya dono—aur aapke paas kya equipment hai (ya koi nahi) aur ghar mein space kitna hai (small, medium ya large)?',
+        'Batayein ki aap gym jaate hain ya ghar par workout karte hain, dumbbells/bands jaisa kuch hai ya bina equipment, aur jagah small, medium ya large hai?',
+        'Ghar par ya gym, equipment hai ya nahi, aur workout ki jagah small, medium ya large hai?',
+    ],
+    q24: [
+        'Aapko kis tarah ka workout zyada pasand aata hai—yoga, strength training, cardio, ya sabka mix?',
+        'Inmein se kya accha lagta hai: yoga/stretching, strength exercises, cardio, ya mixed?',
+        'Bas ek ya zyada chun lein: yoga, strength, cardio, ya mixed.',
+    ],
+    q25: [
+        'Din mein workout karne ka kaunsa time aapko sabse zyada suit karta hai—morning, afternoon, evening, night, ya flexible?',
+        'Aap subah, dopahar, shaam, raat ya flexible time mein workout karna pasand karenge?',
+        'Ek chun lein: morning, afternoon, evening, night, ya flexible.',
+    ],
+    q27: [
+        'Aap aam taur par raat ko kitne baje sote hain, subah kitne baje uthte hain, aur aapki neend ki quality kaisi rehti hai—good, average, ya poor?',
+        'Apna sone aur uthne ka time batayein (jaise 11 PM se 7 AM) aur batayein neend good, average, ya poor lagti hai.',
+        'Bas sone ka time, uthne ka time, aur quality (good, average ya poor) bata dein.',
+    ],
+    q28: [
+        'Aapka din bhar ka kaam kaisa rehta hai—zyadatar desk job, field work, student, homemaker, mehnat wala kaam, ya kuch aur?',
+        'Din ka zyada time kaise beet-ta hai: baithkar desk par, ghoom-phir kar field mein, padhai, ghar ka kaam, ya kuch aur?',
+        'Ek bata dein: desk job, field work, student, homemaker, physical labour, ya kya karte hain.',
+    ],
+    q30: [
+        'Aakhiri sawaal, bilkul bina kisi judge kiye: kya aap smoking, alcohol, ya tobacco lete hain—har ek ke liye none, occasional, ya regular batayein?',
+        'Teeno ke baare mein batayein—smoking, alcohol aur tobacco: bilkul nahi, kabhi-kabhi, ya rozana?',
+        'Teeno ke liye none, occasional ya regular bol dein (ya "teeno mein kuch nahi").',
+    ],
+};
+function detectLanguageSwitchRequest(utterance) {
+    const lower = utterance.toLowerCase();
+    if (/[\u0900-\u097F]/.test(utterance) ||
+        /\b(hindi\s+(?:mein|me|mai|m)|in\s+hindi|talk(?:\s+to\s+me)?\s+in\s+hindi|speak(?:\s+in)?\s+hindi|hindi\s+(?:bolo|baat|samjhao|batao|bataiye)|hinglish)\b/i.test(lower)) {
+        return 'hinglish';
+    }
+    if (/\b(in\s+english|talk(?:\s+to\s+me)?\s+in\s+english|speak(?:\s+in)?\s+english|switch\s+to\s+english|english\s+(?:mein|me|please|only))\b/i.test(lower)) {
+        return 'en';
+    }
+    return null;
+}
+function isPureLanguageRequest(utterance) {
+    const lower = utterance.toLowerCase().trim();
+    const switches = /\b(hindi\s+(?:mein|me|mai|m)|in\s+hindi|talk(?:\s+to\s+me)?\s+in\s+hindi|speak(?:\s+in)?\s+hindi|hindi\s+(?:bolo|baat|samjhao|batao|bataiye)|in\s+english|talk(?:\s+to\s+me)?\s+in\s+english|speak(?:\s+in)?\s+english|switch\s+to\s+(?:hindi|english|hinglish))\b/i.test(lower);
+    if (!switches)
+        return false;
+    // Check if utterance has fewer than 16 words and is basically asking to switch language
+    return lower.split(/\s+/).length <= 16;
+}
+function pickLocalizedPrompt(questionId, attemptIdx, lang) {
+    if (!questionId)
+        return '';
+    const idx = Math.max(0, Math.min(2, attemptIdx));
+    if (lang === 'hinglish' && HINDI_QUESTION_PROMPTS[questionId]) {
+        return HINDI_QUESTION_PROMPTS[questionId][idx];
+    }
+    return questions_config_js_1.QUESTION_BY_ID[questionId]?.simplificationPrompts[idx] || '';
+}
+function getNextAck(sessionKey, lang) {
+    const idx = ACK_INDEX_BY_CALL.get(sessionKey) || 0;
+    ACK_INDEX_BY_CALL.set(sessionKey, idx + 1);
+    const pool = lang === 'hinglish' ? NATURAL_ACKS_HI : NATURAL_ACKS_EN;
+    return pool[idx % pool.length];
+}
+function normalizePrefLang(raw) {
+    if (!raw)
+        return null;
+    const l = raw.toLowerCase();
+    if (l.includes('hi'))
+        return 'hinglish';
+    if (l.includes('en'))
+        return 'en';
+    return null;
+}
+function sanitizeSpokenOnboardingReply(text, fallbackReply) {
+    const clean = (text || '').trim();
+    if (!clean)
+        return fallbackReply;
+    const hasForbiddenLeak = /\bthe\s+user\b/i.test(clean) ||
+        /\buser\s+(?:states|says|wants|did\s+not|didn'?t|mentioned)\b/i.test(clean) ||
+        /\brather\s+than\s+answering\b/i.test(clean) ||
+        /\b(?:question\s+)?q0?\d{1,2}\b/i.test(clean) ||
+        /\b(?:got\s+it,\s*saved|already\s+saved|cannot\s+be\s+saved|stored\s+as\s+"none")\b/i.test(clean);
+    if (hasForbiddenLeak) {
+        return fallbackReply;
+    }
+    return clean;
+}
+async function composeNaturalOnboardingReply(params) {
+    const { lang, userTranscript, scenario, questionId, nextPrompt, rejectionReason, confirmationPrompt, userName, skipLlm, } = params;
+    const qCfg = questionId ? questions_config_js_1.QUESTION_BY_ID[questionId] : undefined;
+    const deterministicFallback = (() => {
+        if (scenario === 'language_switched') {
+            const prefix = lang === 'hinglish'
+                ? 'Bilkul! Ab hum Hindi mein baat karenge.'
+                : 'Sure! Let us switch to English.';
+            return `${prefix} ${nextPrompt}`.trim();
+        }
+        if (scenario === 'needs_confirm') {
+            return confirmationPrompt || nextPrompt;
+        }
+        if (scenario === 'deferred') {
+            const prefix = lang === 'hinglish'
+                ? 'Koi baat nahi, is par hum baad mein baat kar lenge.'
+                : 'No worries, we can come back to that later.';
+            return `${prefix} ${nextPrompt}`.trim();
+        }
+        if (scenario === 'clarification' || scenario === 'rejected_invalid') {
+            if (lang === 'hinglish') {
+                return `${nextPrompt}`.trim();
+            }
+            return `${rejectionReason ? rejectionReason.replace(/\bcannot be saved\b/gi, '') + ' ' : ''}${nextPrompt}`.trim();
+        }
+        return nextPrompt;
+    })();
+    if (skipLlm || (!sarvamService_js_1.SarvamService.isConfigured() && !index_js_1.config.gemini.apiKey)) {
+        return sanitizeSpokenOnboardingReply(deterministicFallback, deterministicFallback);
+    }
+    const targetLangDesc = lang === 'hinglish'
+        ? 'natural conversational Hindi/Hinglish in Roman script (e.g., "Bilkul! Ab hum Hindi mein baat karenge..."). Keep medical/fitness terms simple and everyday.'
+        : 'warm, natural conversational English.';
+    const systemInstruction = `You are Coach Mack speaking live on an onboarding phone call with ${userName || 'the member'}.
+Write ONLY a valid JSON object: { "spoken_reply": "..." }.
+
+Strict rules for "spoken_reply":
+1. Speak DIRECTLY to the user in first/second person ("you" / "aap"). NEVER refer to them in the third person ("The user...", "He wants...").
+2. Language MUST be ${targetLangDesc}.
+3. NEVER say "saved", "Got it, saved", "recorded in database", question IDs (like Q02, Q05), JSON fields, or technical jargon.
+4. Keep it concise: 1 to 3 short spoken sentences total, friendly and human, no markdown/asterisks/emojis.
+5. Situation context:
+- Scenario: ${scenario}
+- What the user just said: ${JSON.stringify(userTranscript)}
+${rejectionReason ? `- Why their answer needed adjustment: ${rejectionReason}` : ''}
+${qCfg ? `- Current question goal: ${qCfg.intent}` : ''}
+${confirmationPrompt ? `- Exact value that MUST be read back accurately for yes/no confirmation: ${confirmationPrompt}` : ''}
+- Question you should naturally ask or guide toward: ${nextPrompt}
+6. If scenario is "rejected_invalid" or "clarification": warmly acknowledge what they just said, clearly explain in simple words what we need or why an adjustment helps, and suggest 1-2 easy example answers they can say right now!`;
+    if (sarvamService_js_1.SarvamService.isConfigured()) {
+        try {
+            const rawJson = await sarvamService_js_1.SarvamService.generateStructuredJson(systemInstruction, 'Generate spoken_reply JSON now.');
+            const parsed = rawJson ? extractJsonObject(rawJson) : null;
+            const candidate = typeof parsed?.spoken_reply === 'string' ? parsed.spoken_reply.trim() : '';
+            if (candidate) {
+                return sanitizeSpokenOnboardingReply(sarvamService_js_1.SarvamService.normalizeForSpokenTTS(candidate), deterministicFallback);
+            }
+        }
+        catch { }
+    }
+    const ai = getGeminiClient();
+    if (ai) {
+        try {
+            const resp = await ai.models.generateContent({
+                model: index_js_1.config.gemini.model || 'gemini-3.5-flash-lite',
+                contents: [{ role: 'user', parts: [{ text: systemInstruction }] }],
+                config: { responseMimeType: 'application/json', maxOutputTokens: 250 },
+            });
+            const parsed = extractJsonObject(resp.text || '');
+            const candidate = typeof parsed?.spoken_reply === 'string' ? parsed.spoken_reply.trim() : '';
+            if (candidate) {
+                return sanitizeSpokenOnboardingReply(sarvamService_js_1.SarvamService.normalizeForSpokenTTS(candidate), deterministicFallback);
+            }
+        }
+        catch { }
+    }
+    return sanitizeSpokenOnboardingReply(deterministicFallback, deterministicFallback);
+}
 function extractJsonObject(raw) {
     if (!raw || typeof raw !== 'string')
         return null;
@@ -97,17 +351,28 @@ ${signupContextLines}
 - Safety overrides (higher priority than questionnaire): chest pain/fainting/severe breathlessness right now -> advise calling 112 immediately and pause; self-harm/suicide -> stop questions, give Tele-MANAS 14416 and 112 and advise contacting someone close; disordered eating -> reject extreme target and gently suggest a doctor; pregnancy/recent delivery -> confirm recording in medical_conditions and flag doctor clearance.`;
 }
 function buildOnboardingGreeting(params) {
-    const { name, mode, signupProfile, state } = params;
+    const { name, mode, signupProfile, state, preferredLanguage } = params;
     const firstName = name?.trim() && name.trim().toLowerCase() !== 'friend' ? name.trim().split(' ')[0] : '';
     const hiName = firstName ? ` ${firstName}` : '';
+    const lang = normalizePrefLang(preferredLanguage) || 'en';
     if (mode === 'onboarding_resume') {
-        const resumeTarget = state.pendingConfirmation?.prompt ||
-            state.currentQuestion?.suggested_prompt ||
+        const resumeQId = state.pendingConfirmation?.question_id || state.currentQuestion?.id;
+        const localizedPrompt = state.pendingConfirmation?.prompt ||
+            pickLocalizedPrompt(resumeQId, state.currentQuestion?.attempts || 0, lang) ||
             'Let us continue with the next quick question.';
-        return `Welcome back${hiName}! Let us pick up right where we left off. ${resumeTarget}`;
+        if (lang === 'hinglish') {
+            return `Wapas aane ke liye shukriya${hiName}! Chaliye wahin se aage badhte hain jahan chhoda tha. ${localizedPrompt}`;
+        }
+        return `Welcome back${hiName}! Let us pick up right where we left off. ${localizedPrompt}`;
     }
     const goal = signupProfile?.primary_goal;
     const isNoneGoal = !goal || goal.toLowerCase() === 'none' || goal.toLowerCase().includes('none of the above');
+    if (lang === 'hinglish') {
+        const firstQPrompt = isNoneGoal
+            ? 'Aap apni health ya fitness mein sabse pehle kis cheez par kaam karna chahenge?'
+            : `Aapne signup mein ${goal} chuna tha—ismein aap sabse pehle kya improve karna chahenge?`;
+        return `Namaste${hiName}, main Coach Mack hoon! Bas kuch minute ki yeh call aapka safe aur personalized plan banane ke liye hai. ${firstQPrompt}`;
+    }
     const firstQPrompt = isNoneGoal
         ? 'Since you picked no specific goal at signup, what main health or fitness outcome would you love to work on first?'
         : `You picked ${goal} at signup—what specifically would you like to change or improve first?`;
@@ -171,6 +436,7 @@ function buildExtractionPrompt(params) {
 Return STRICT JSON matching this exact envelope:
 {
   "confirmation_decision": "yes" | "no" | "none",
+  "intent_kind": "answer" | "language_request" | "clarification" | "off_topic" | "refusal",
   "extractions": [
     {
       "question_id": "q02",
@@ -182,7 +448,8 @@ Return STRICT JSON matching this exact envelope:
     }
   ],
   "off_topic_note": "",
-  "user_language": "en" | "hinglish"
+  "coach_spoken_reply": "",
+  "user_language": "en" | "hinglish" | "hi"
 }
 
 Context:
@@ -201,10 +468,12 @@ Extraction rules:
 3. One utterance may answer multiple questions (emit one extraction object per answered question_id).
 4. Handle English, Hinglish, and Hindi Devanagari speech seamlessly (e.g., "मुझे वजन कम करना है" or "pet kam karna hai" for q01 -> verdict="valid", value="Lose weight / reduce belly fat").
 5. Accept concise honest goal answers for q01 (e.g., "lose weight", "fat loss", "muscle gain", "stay fit", "more stamina", "weight loss") as verdict="valid" rather than marking them incomplete!
-6. NEVER turn "pata nahi", silence, noise, or jokes into "none"/[]. Mark verdict="unclear".
-7. NEVER emit lactose intolerance inside "allergies"; put "lactose" in "intolerances".
-8. Leave verdict="valid" when the candidate value fits; deterministic server rules will double-check ranges and realism.
-9. Include verbatim user words in raw_utterance for each extraction.
+6. If the user is asking to switch language (e.g., "talk to me in Hindi", "Hindi mein baat karo") without answering, set intent_kind="language_request", leave "extractions": [], and set "user_language" to the requested language ("hinglish" or "en").
+7. If the user is asking what the question means or seems confused (e.g., "what do you mean?", "samajh nahi aaya", "example do"), set intent_kind="clarification" and leave "extractions": [].
+8. NEVER write third-person commentary in "reason", "off_topic_note", or "coach_spoken_reply" (NEVER say "The user wants..." or mention "Q02"). Any "coach_spoken_reply" must be written directly to the user in first/second person in their active language, never saying "saved".
+9. NEVER turn "pata nahi", silence, noise, or jokes into "none"/[]. Mark verdict="unclear".
+10. NEVER emit lactose intolerance inside "allergies"; put "lactose" in "intolerances".
+11. Include verbatim user words in raw_utterance for each extraction.
 
 Latest user utterance:
 ${JSON.stringify(userTranscript)}`;
@@ -273,9 +542,74 @@ async function runOnboardingVoiceTurn(params) {
             state: await sessionService_js_1.OnboardingSessionService.getPublicState(userId),
         };
     }
+    // Resolve active language preference for this call/user (respecting explicit language requests immediately)
+    const explicitSwitch = detectLanguageSwitchRequest(userTranscript);
+    const storedCallLang = callLanguagePref.get(callId) || callLanguagePref.get(userId);
+    let activeLang = explicitSwitch || storedCallLang || 'en';
+    if (!explicitSwitch && !storedCallLang) {
+        // Check recent turns or stored profile preference if available
+        const priorTurnHit = stateBefore.recentTurns.find((t) => t.role === 'user' && detectLanguageSwitchRequest(t.text));
+        const priorDetected = priorTurnHit ? detectLanguageSwitchRequest(priorTurnHit.text) : null;
+        if (priorDetected) {
+            activeLang = priorDetected;
+        }
+        else if (supabaseClient_js_1.SupabaseDb.getPool()) {
+            try {
+                const pRes = await supabaseClient_js_1.SupabaseDb.getPool().query('SELECT preferred_language FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
+                const dbLang = normalizePrefLang(pRes.rows[0]?.preferred_language);
+                if (dbLang)
+                    activeLang = dbLang;
+            }
+            catch { }
+        }
+    }
+    if (explicitSwitch) {
+        callLanguagePref.set(callId, explicitSwitch);
+        callLanguagePref.set(userId, explicitSwitch);
+        if (supabaseClient_js_1.SupabaseDb.getPool()) {
+            supabaseClient_js_1.SupabaseDb.getPool()
+                .query('UPDATE profiles SET preferred_language = $1, updated_at = NOW() WHERE id = $2;', [
+                explicitSwitch === 'hinglish' ? 'hinglish' : 'en',
+                userId,
+            ])
+                .catch(() => { });
+        }
+    }
+    // Handle pure language-switch request immediately without burning a wrong-answer attempt!
+    if (isPureLanguageRequest(userTranscript) && !stateBefore.completed) {
+        const activeQ = stateBefore.pendingConfirmation
+            ? stateBefore.pendingConfirmation.question_id
+            : stateBefore.currentQuestion?.id;
+        const nextPrompt = stateBefore.pendingConfirmation?.prompt ||
+            pickLocalizedPrompt(activeQ, stateBefore.currentQuestion?.attempts || 0, activeLang) ||
+            '';
+        const langReply = await composeNaturalOnboardingReply({
+            lang: activeLang,
+            userTranscript,
+            scenario: 'language_switched',
+            questionId: activeQ,
+            nextPrompt,
+            confirmationPrompt: stateBefore.pendingConfirmation?.prompt,
+            userName: signupProfile?.name || undefined,
+            skipLlm: Boolean(customExtractor),
+        });
+        const trimmedLangReply = promptFragments_js_1.SentenceLimiter.limitSentences(langReply, 4);
+        await sessionService_js_1.OnboardingSessionService.appendTurn(userId, callId, [
+            { role: 'assistant', text: trimmedLangReply, question_id: activeQ, timestamp: new Date().toISOString() },
+        ]);
+        return {
+            coachReply: trimmedLangReply,
+            end: false,
+            wrap_up: limitDecision.wrap_up,
+            completed: false,
+            state: await sessionService_js_1.OnboardingSessionService.getPublicState(userId),
+        };
+    }
     // Hard 12-minute limit on onboarding call
     if (limitDecision.end) {
-        const endMsg = 'We have hit our 12-minute call limit for now, and every answer you gave is already saved. On your next call we will pick up from the exact same spot!';
+        const endMsg = activeLang === 'hinglish'
+            ? 'Abhi hamari 12 minute ki call ka time poora ho gaya hai. Agli call par hum bilkul yahin se aage shuru karenge!'
+            : 'We have hit our 12-minute call limit for now. On your next call we will pick up from this exact spot!';
         await sessionService_js_1.OnboardingSessionService.appendTurn(userId, callId, [
             { role: 'assistant', text: endMsg, timestamp: new Date().toISOString() },
         ]);
@@ -309,9 +643,17 @@ async function runOnboardingVoiceTurn(params) {
             return { coachReply: '', end: true, wrap_up: true, completed: false, staleCall: true, state: subRes.state };
         }
         const qNext = subRes.state.currentQuestion;
-        const reply = subRes.deferred
-            ? `No problem, we can circle back to that later. ${qNext?.suggested_prompt || ''}`
-            : `Sorry, I could not hear your answer clearly there. ${qNext?.suggested_prompt || ''}`;
+        const nextPrompt = pickLocalizedPrompt(qNext?.id, qNext?.attempts || 0, activeLang) || qNext?.suggested_prompt || '';
+        const reply = await composeNaturalOnboardingReply({
+            lang: activeLang,
+            userTranscript,
+            scenario: subRes.deferred ? 'deferred' : 'clarification',
+            questionId: qNext?.id,
+            nextPrompt,
+            rejectionReason: subRes.deferred ? undefined : 'Audio was unclear or user was unsure.',
+            userName: signupProfile?.name || undefined,
+            skipLlm: Boolean(customExtractor),
+        });
         const trimmed = promptFragments_js_1.SentenceLimiter.limitSentences(reply.trim(), 4);
         await sessionService_js_1.OnboardingSessionService.appendTurn(userId, callId, [
             { role: 'assistant', text: trimmed, question_id: qNext?.id, timestamp: new Date().toISOString() },
@@ -333,7 +675,9 @@ async function runOnboardingVoiceTurn(params) {
     const envelope = await runExtractionWithProviders(extractionPrompt, customExtractor);
     // Provider failure rule (Section 7): if both LLMs fail or return invalid JSON, save nothing and do not count an attempt
     if (!envelope) {
-        const retrySpeech = 'Sorry, I had a quick connection glitch and missed that. Could you please repeat your last answer?';
+        const retrySpeech = activeLang === 'hinglish'
+            ? 'Maaf kijiye, network mein thodi dikkat aa gayi thi. Kya aap apna aakhiri jawaab dobara bol sakte hain?'
+            : 'Sorry, I had a quick connection glitch and missed that. Could you please repeat your last answer?';
         return {
             coachReply: retrySpeech,
             end: false,
@@ -342,6 +686,12 @@ async function runOnboardingVoiceTurn(params) {
             providerFailed: true,
             state: stateBefore,
         };
+    }
+    if (envelope.user_language) {
+        const envLang = envelope.user_language === 'hi' || envelope.user_language === 'hinglish' ? 'hinglish' : 'en';
+        activeLang = explicitSwitch || envLang;
+        callLanguagePref.set(callId, activeLang);
+        callLanguagePref.set(userId, activeLang);
     }
     let latestResponse = null;
     // Step F1: Handle pending confirmation decision first
@@ -394,6 +744,34 @@ async function runOnboardingVoiceTurn(params) {
             confidence: 0.95,
         });
     }
+    // If LLM detected a language switch or clarifying question without an answer, clarify gently WITHOUT burning an attempt!
+    if (extractions.length === 0 &&
+        !latestResponse &&
+        stateBefore.currentQuestion &&
+        (envelope.intent_kind === 'language_request' || envelope.intent_kind === 'clarification')) {
+        const activeQ = stateBefore.currentQuestion;
+        const nextPrompt = pickLocalizedPrompt(activeQ.id, activeQ.attempts, activeLang) || activeQ.suggested_prompt || '';
+        const clarifyReply = await composeNaturalOnboardingReply({
+            lang: activeLang,
+            userTranscript,
+            scenario: envelope.intent_kind === 'language_request' ? 'language_switched' : 'clarification',
+            questionId: activeQ.id,
+            nextPrompt,
+            userName: signupProfile?.name || undefined,
+            skipLlm: Boolean(customExtractor),
+        });
+        const trimmedClarify = promptFragments_js_1.SentenceLimiter.limitSentences(clarifyReply, 4);
+        await sessionService_js_1.OnboardingSessionService.appendTurn(userId, callId, [
+            { role: 'assistant', text: trimmedClarify, question_id: activeQ.id, timestamp: new Date().toISOString() },
+        ]);
+        return {
+            coachReply: trimmedClarify,
+            end: false,
+            wrap_up: limitDecision.wrap_up,
+            completed: false,
+            state: await sessionService_js_1.OnboardingSessionService.getPublicState(userId),
+        };
+    }
     if (extractions.length === 0 && !latestResponse && stateBefore.currentQuestion) {
         // User spoke something off-topic or unmapped against current question
         extractions.push({
@@ -401,7 +779,7 @@ async function runOnboardingVoiceTurn(params) {
             verdict: 'off_topic',
             value: {},
             raw_utterance: userTranscript,
-            reason: envelope.off_topic_note || 'Did not answer the current question yet.',
+            reason: 'Could not extract a clear answer to this question.',
             confidence: 0.5,
         });
     }
@@ -434,36 +812,76 @@ async function runOnboardingVoiceTurn(params) {
             break;
     }
     const finalState = latestResponse?.state || stateBefore;
-    // Step G: Compose concise spoken reply (max 3-4 short sentences)
+    // Step G: Compose natural, human spoken reply (never raw internal diagnosis, never "saved")
     let coachReply = '';
     let shouldEnd = false;
     if (latestResponse?.completed) {
-        const clearanceNote = finalState.exerciseClearanceRequired
-            ? ' Since exercise clearance is flagged, please get your doctor’s okay before workouts while your meal plan gets ready.'
-            : '';
-        coachReply = `Thank you, that completes your health profile! I am preparing your personalised plan right now.${clearanceNote} Talk soon!`;
+        if (activeLang === 'hinglish') {
+            const clearanceNote = finalState.exerciseClearanceRequired
+                ? ' Exercise safety ke liye workouts shuru karne se pehle apne doctor ki salaah zaroor lein, tab tak aapka meal plan ready ho raha hai.'
+                : '';
+            coachReply = `Bahut badhiya, aapki saari details mil gayi hain! Main abhi aapka personalized plan taiyaar kar raha hoon.${clearanceNote} Jaldi baat hoti hai!`;
+        }
+        else {
+            const clearanceNote = finalState.exerciseClearanceRequired
+                ? ' Since exercise clearance is flagged, please get your doctor’s okay before workouts while your meal plan gets ready.'
+                : '';
+            coachReply = `Thank you, that completes your health profile! I am preparing your personalised plan right now.${clearanceNote} Talk soon!`;
+        }
         shouldEnd = true;
     }
     else if (limitDecision.wrap_up) {
-        coachReply =
-            'I have saved everything we covered so far. Since our 12-minute window is almost up, we will continue from this exact question on your next call!';
+        coachReply = activeLang === 'hinglish'
+            ? 'Hamari 12 minute ki call almost poori hone wali hai, isliye agli call par hum bilkul yahin se aage continue karenge!'
+            : 'Since our 12-minute window is almost up, we will continue from this exact question on your next call!';
     }
     else if (needsConfirmationPrompt || finalState.pendingConfirmation) {
-        coachReply = needsConfirmationPrompt || finalState.pendingConfirmation.prompt;
+        const rawConfirm = needsConfirmationPrompt || finalState.pendingConfirmation.prompt;
+        coachReply =
+            activeLang === 'hinglish' && !customExtractor
+                ? await composeNaturalOnboardingReply({
+                    lang: activeLang,
+                    userTranscript,
+                    scenario: 'needs_confirm',
+                    questionId: finalState.pendingConfirmation?.question_id,
+                    nextPrompt: rawConfirm,
+                    confirmationPrompt: rawConfirm,
+                    userName: signupProfile?.name || undefined,
+                })
+                : rawConfirm;
     }
     else if (rejectedReason) {
-        const qPrompt = finalState.currentQuestion?.suggested_prompt || '';
-        const sideNote = envelope.off_topic_note ? `${envelope.off_topic_note} Your plan comes right after these questions. ` : '';
-        coachReply = wasDeferred
-            ? `${rejectedReason} ${qPrompt}`.trim()
-            : `${sideNote}${rejectedReason} ${qPrompt}`.trim();
+        const qNext = finalState.currentQuestion;
+        const nextPrompt = pickLocalizedPrompt(qNext?.id, qNext?.attempts || 0, activeLang) || qNext?.suggested_prompt || '';
+        coachReply = await composeNaturalOnboardingReply({
+            lang: activeLang,
+            userTranscript,
+            scenario: wasDeferred ? 'deferred' : 'rejected_invalid',
+            questionId: qNext?.id,
+            nextPrompt,
+            rejectionReason: rejectedReason,
+            userName: signupProfile?.name || undefined,
+            skipLlm: Boolean(customExtractor),
+        });
     }
     else {
-        const qPrompt = finalState.currentQuestion?.suggested_prompt || '';
-        const ack = safety.triggered && safety.type === 'pregnancy_postpartum' ? safety.responseMessage : 'Got it, saved.';
-        coachReply = `${ack} ${qPrompt}`.trim();
+        const qNext = finalState.currentQuestion;
+        const nextPrompt = pickLocalizedPrompt(qNext?.id, qNext?.attempts || 0, activeLang) || qNext?.suggested_prompt || '';
+        if (safety.triggered && safety.type === 'pregnancy_postpartum') {
+            coachReply = `${safety.responseMessage} ${nextPrompt}`.trim();
+        }
+        else {
+            const ack = getNextAck(callId || userId, activeLang);
+            const rawCandidate = envelope.coach_spoken_reply?.trim();
+            const safeCandidate = rawCandidate && rawCandidate.length > 4 && !rawCandidate.includes('?')
+                ? sanitizeSpokenOnboardingReply(`${rawCandidate} ${nextPrompt}`.trim(), `${ack} ${nextPrompt}`.trim())
+                : `${ack} ${nextPrompt}`.trim();
+            coachReply = safeCandidate;
+        }
     }
-    coachReply = promptFragments_js_1.SentenceLimiter.limitSentences(coachReply, 4);
+    coachReply = sanitizeSpokenOnboardingReply(promptFragments_js_1.SentenceLimiter.limitSentences(coachReply, 4), pickLocalizedPrompt(finalState.currentQuestion?.id, finalState.currentQuestion?.attempts || 0, activeLang) ||
+        finalState.currentQuestion?.suggested_prompt ||
+        'Could you please share that once more?');
     await sessionService_js_1.OnboardingSessionService.appendTurn(userId, callId, [
         {
             role: 'assistant',
