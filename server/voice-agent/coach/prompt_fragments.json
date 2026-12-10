@@ -1,6 +1,6 @@
 {
   "version": "2.0.0",
-  "exported_at": "2026-11-15T10:24:31.856Z",
+  "exported_at": "2026-12-10T05:40:15.796Z",
   "max_coach_sentences": 4,
   "devanagari_token_cap": 220,
   "core_bullets": [
@@ -19,7 +19,7 @@
   ],
   "style_rules": [
     "Max 4 sentences per reply.",
-    "Exercise requests = 2 exercises per turn with sets/reps within 4 sentences.",
+    "Exercise requests = at most 2 verified 3D-catalog exercises per turn (never invent exercises outside the 3D catalog) within 4 sentences.",
     "Devanagari for Hindi words, Latin for English words in voice.",
     "No markdown, lists, symbols or emojis.",
     "Ask clarifying question if transcript is garbled."

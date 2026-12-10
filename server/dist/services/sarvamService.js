@@ -101,42 +101,11 @@ class SarvamService {
         const apiKey = this.getApiKey();
         if (!apiKey)
             return null;
-        const { message, userName = 'friend', conditions = [], memorySnippet = '', activitySnippet = '', synthesizeVoice = true, sessionId, history, hasWorkoutCard = false, } = params;
+        const { message, userName = 'friend', conditions = [], memorySnippet = '', activitySnippet = '', synthesizeVoice = true, sessionId, history, hasWorkoutCard = false, contextPack, pastSessionNotes, openLoops, labReportsSummary, exerciseCatalog, wrapUpRequired, uiCardMode, customStyleRule, extraDirective, channel = 'chat', } = params;
         const sessionKey = sessionId || 'default';
         const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
         const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
         const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
-        const nameHint = openerAllowed && userName && userName.toLowerCase() !== 'friend'
-            ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
-            : '';
-        const basePrompt = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt({
-            profile: {
-                first_name: userName && userName.toLowerCase() !== 'friend' ? userName : 'Friend',
-                primary_goal: 'weight_loss_fat_reduction',
-                conditions,
-                allergies: [],
-            },
-            metrics: {
-                today: {
-                    steps: 0,
-                    step_goal: 8000,
-                    calories_in: 0,
-                    calorie_target: 1800,
-                    protein_g: 0,
-                    water_ml: 1500,
-                },
-            },
-            last_user_turn: history && history.length > 0 ? (history[history.length - 1].content || history[history.length - 1].text) : undefined,
-        }, {
-            channel: 'chat',
-            lang: 'hinglish',
-            userMessage: message,
-            openerAllowed,
-            recentOpener: recentOpeners,
-            hasWorkoutCard,
-        });
-        const extraContext = [memorySnippet?.trim(), activitySnippet?.trim()].filter(Boolean).join('\n');
-        const systemPrompt = extraContext ? `${basePrompt}\n\n${extraContext}` : basePrompt;
         const cleanHistory = history && history.length > 0
             ? openerBudget_js_1.OpenerBudget.sanitizeHistory(history.slice(-10), userName)
                 .map((h) => ({
@@ -145,6 +114,49 @@ class SarvamService {
             }))
                 .filter((h) => h.content.length > 0)
             : [];
+        const lastUserEntry = [...cleanHistory].reverse().find((h) => h.role === 'user');
+        const lastUserTurn = lastUserEntry?.content;
+        const packInput = contextPack
+            ? promptFragments_js_1.PromptFragmentsBuilder.fromCoachContextPack(contextPack, {
+                pastSessionNotes,
+                openLoops,
+                labReportsSummary,
+                exerciseCatalog,
+                wrapUpRequired,
+                lastUserTurn,
+                conditions,
+            })
+            : {
+                profile: {
+                    first_name: userName && userName.toLowerCase() !== 'friend' ? userName : undefined,
+                    primary_goal: 'general_wellness',
+                    conditions,
+                    allergies: [],
+                },
+                past_session_notes: pastSessionNotes,
+                open_loops: openLoops,
+                lab_reports_summary: labReportsSummary,
+                exercise_catalog: exerciseCatalog,
+                wrap_up_required: wrapUpRequired,
+                last_user_turn: lastUserTurn,
+            };
+        const legacyNotes = !contextPack
+            ? [memorySnippet?.trim(), activitySnippet?.trim()].filter(Boolean).join('\n')
+            : '';
+        const combinedDirective = [extraDirective?.trim(), legacyNotes].filter(Boolean).join('\n\n') || undefined;
+        const systemPrompt = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt(packInput, {
+            channel,
+            lang: packInput.profile.language || 'hinglish',
+            userMessage: message,
+            openerAllowed,
+            recentOpener: recentOpeners,
+            hasWorkoutCard,
+            uiCardMode,
+            customStyleRule,
+            extraDirective: combinedDirective,
+            exerciseCatalog,
+        });
+        const isWeeklySummary = (0, promptFragments_js_1.isWeeklySummaryRequest)(message);
         try {
             const response = await fetch('https://api.sarvam.ai/v1/chat/completions', {
                 method: 'POST',
@@ -160,7 +172,7 @@ class SarvamService {
                         { role: 'user', content: message },
                     ],
                     temperature: 0.6,
-                    max_tokens: hasWorkoutCard ? 60 : 160,
+                    max_tokens: hasWorkoutCard || Boolean(uiCardMode) ? 65 : isWeeklySummary ? 260 : 180,
                 }),
             });
             if (!response.ok) {
@@ -177,10 +189,11 @@ class SarvamService {
                 sessionId: sessionKey,
                 text: normalizedReply,
                 userName,
-                path: '/chat',
+                path: channel === 'voice' ? '/audio-turn' : '/chat',
                 lang: 'hi',
             });
-            const cleanReply = promptFragments_js_1.SentenceLimiter.limitSentences(processed.cleanedText, promptFragments_js_1.MAX_COACH_SENTENCES);
+            const maxSentences = isWeeklySummary ? promptFragments_js_1.MAX_SUMMARY_SENTENCES : promptFragments_js_1.MAX_COACH_SENTENCES;
+            const cleanReply = promptFragments_js_1.SentenceLimiter.limitSentences(processed.cleanedText, maxSentences);
             const suggestions = this.generateSuggestions(message);
             let audioBase64;
             if (synthesizeVoice) {

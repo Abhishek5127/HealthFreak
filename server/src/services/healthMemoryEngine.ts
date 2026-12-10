@@ -4,7 +4,7 @@ import { db } from '../db/index.js';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { MemoryPurgeService } from '../coach/memory/purgeService.js';
 import { OnboardingSessionService, isExerciseClearancePending } from '../onboarding/sessionService.js';
-import { CoachContextService } from './coachContextService.js';
+import { CoachContextPack, CoachContextService } from './coachContextService.js';
 
 export interface RetrievedHealthContext {
   activeIssues: Array<{
@@ -25,6 +25,10 @@ export interface RetrievedHealthContext {
     durationDays?: number;
   }>;
   commitments: string[];
+  pastSessionNotes: string[];
+  openLoops: string[];
+  labReportsSummary?: string;
+  contextPack?: CoachContextPack;
   relevantDietaryPreferences: string[];
   todayActivity?: {
     todaySteps?: number;
@@ -149,11 +153,14 @@ export class HealthMemoryEngine {
     // Format concise prompt snippet (guaranteed compact & grounded in committed health profile + daily snapshots + mood)
     const promptLines: string[] = [];
     const committedHealthProfile = await OnboardingSessionService.getHealthProfile(userId);
-    if (committedHealthProfile) {
-      try {
-        const pack = await CoachContextService.buildContextPack(userId);
-        promptLines.push(CoachContextService.renderInstructionBlock(pack));
-      } catch {
+    let builtPack: CoachContextPack | undefined;
+    try {
+      builtPack = await CoachContextService.buildContextPack(userId);
+      if (committedHealthProfile) {
+        promptLines.push(CoachContextService.renderInstructionBlock(builtPack));
+      }
+    } catch {
+      if (committedHealthProfile) {
         if (committedHealthProfile.allergies?.length) {
           promptLines.push(`ALLERGIES (NEVER SUGGEST): ${committedHealthProfile.allergies.join(', ')}`);
         }
@@ -167,11 +174,24 @@ export class HealthMemoryEngine {
           promptLines.push('SAFETY GATE: exercise_clearance_required=true (withhold workouts until cleared).');
         }
       }
+    }
+
+    if (committedHealthProfile) {
       // TODO: Implement explicit confirmed profile-update flow if a normal call introduces a new allergy, injury, or medical condition.
       promptLines.push(
         '[NORMAL CALL BOUNDARY]: Onboarding is complete—never restart onboarding. If user mentions a new allergy, injury, or condition, respect it for this call only without silently overwriting health_profiles.'
       );
     }
+
+    const pastSessionNotes: string[] = [];
+    if (builtPack?.last_call?.topics_covered?.length) {
+      pastSessionNotes.push(
+        `Last call (${builtPack.last_call.date || 'recent'}): discussed ${builtPack.last_call.topics_covered.join(', ')}`
+      );
+    }
+    const openLoops: string[] = Array.from(
+      new Set([...(builtPack?.last_call?.commitments || []), ...commitments].filter(Boolean))
+    );
 
     if (activeIssues.length > 0) {
       promptLines.push('ACTIVE HEALTH ISSUES (Remember & show continuity):');
@@ -193,6 +213,7 @@ export class HealthMemoryEngine {
     }
 
     // Include stored medical/lab reports (DB + client fallback) so the AI coach can explain values, normal ranges & precautions
+    const labSummaryParts: string[] = [];
     try {
       let savedReports =
         userId && userId !== 'default'
@@ -218,9 +239,9 @@ export class HealthMemoryEngine {
       if (savedReports.length > 0) {
         promptLines.push('STORED MEDICAL & LAB REPORTS (latest first):');
         savedReports.forEach((rep, rIdx) => {
-          promptLines.push(
-            `${rIdx + 1}. "${rep.title}" (${rep.labName || 'Uploaded Report'}, Date: ${rep.date}): Summary: ${rep.summary || 'N/A'} | Precautions/Advice: ${rep.coachRecommendation || 'N/A'}`
-          );
+          const summaryLine = `${rIdx + 1}. "${rep.title}" (${rep.labName || 'Uploaded Report'}, Date: ${rep.date}): Summary: ${rep.summary || 'N/A'} | Precautions/Advice: ${rep.coachRecommendation || 'N/A'}`;
+          promptLines.push(summaryLine);
+          let fullReportStr = summaryLine;
           if (Array.isArray(rep.biomarkers) && rep.biomarkers.length > 0) {
             const markerText = rep.biomarkers
               .slice(0, 20)
@@ -230,7 +251,9 @@ export class HealthMemoryEngine {
               )
               .join(' | ');
             promptLines.push(`   Findings: ${markerText}`);
+            fullReportStr += ` Findings: ${markerText}`;
           }
+          labSummaryParts.push(fullReportStr);
         });
       }
     } catch (repErr: any) {
@@ -241,6 +264,10 @@ export class HealthMemoryEngine {
       activeIssues,
       historicalIssues,
       commitments,
+      pastSessionNotes,
+      openLoops,
+      labReportsSummary: labSummaryParts.length > 0 ? labSummaryParts.join(' || ') : undefined,
+      contextPack: builtPack,
       relevantDietaryPreferences: committedHealthProfile
         ? [
             ...(committedHealthProfile.allergies || []).map((a) => `no_${a}`),

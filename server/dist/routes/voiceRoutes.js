@@ -38,6 +38,65 @@ function getGeminiClient() {
     return geminiClient;
 }
 exports.voiceRouter = (0, express_1.Router)();
+function buildVoiceRouteCoachInput(params) {
+    const { healthContext, userName, conditions = [], activityContext, cleanHistory, exerciseCatalog, wrapUpRequired, } = params;
+    const lastUserTurn = [...cleanHistory].reverse().find((h) => h.role === 'user')?.content;
+    if (healthContext.contextPack) {
+        const packInput = promptFragments_js_1.PromptFragmentsBuilder.fromCoachContextPack(healthContext.contextPack, {
+            pastSessionNotes: healthContext.pastSessionNotes,
+            openLoops: healthContext.openLoops,
+            labReportsSummary: healthContext.labReportsSummary,
+            exerciseCatalog,
+            wrapUpRequired,
+            lastUserTurn,
+            conditions,
+        });
+        if (activityContext) {
+            packInput.metrics = packInput.metrics || {};
+            packInput.metrics.today = {
+                steps: activityContext.todaySteps ?? packInput.metrics.today?.steps ?? 0,
+                step_goal: activityContext.stepGoal ?? packInput.metrics.today?.step_goal ?? 10000,
+                calories_in: packInput.metrics.today?.calories_in ?? 0,
+                calorie_target: packInput.metrics.today?.calorie_target ?? 0,
+                protein_g: packInput.metrics.today?.protein_g ?? 0,
+                water_ml: packInput.metrics.today?.water_ml ?? 0,
+                workouts_done: packInput.metrics.today?.workouts_done ?? 0,
+            };
+            if (typeof activityContext.mood === 'string' && activityContext.mood.trim()) {
+                packInput.metrics.today_mood = activityContext.mood.trim();
+            }
+        }
+        return packInput;
+    }
+    return {
+        profile: {
+            first_name: userName && userName !== 'Friend' ? userName : undefined,
+            primary_goal: 'general_wellness',
+            conditions,
+            allergies: [],
+            step_goal: activityContext?.stepGoal || undefined,
+        },
+        metrics: activityContext
+            ? {
+                today: {
+                    steps: activityContext.todaySteps ?? 0,
+                    step_goal: activityContext.stepGoal ?? 10000,
+                    calories_in: 0,
+                    calorie_target: 0,
+                    protein_g: 0,
+                    water_ml: 0,
+                },
+                today_mood: typeof activityContext.mood === 'string' ? activityContext.mood : undefined,
+            }
+            : undefined,
+        past_session_notes: healthContext.pastSessionNotes,
+        open_loops: healthContext.openLoops,
+        lab_reports_summary: healthContext.labReportsSummary,
+        exercise_catalog: exerciseCatalog,
+        wrap_up_required: wrapUpRequired,
+        last_user_turn: lastUserTurn,
+    };
+}
 // Ephemeral in-memory cache for streamable synthesized neural audio files
 const generatedAudioCache = new Map();
 setInterval(() => {
@@ -816,7 +875,7 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const healthContext = await healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(effectiveUserId, message, activityContext);
     // 3. Asynchronously ingest symptoms without blocking the response path
     healthMemoryEngine_js_1.HealthMemoryEngine.scheduleSymptomIngestion(effectiveUserId, message);
-    const cleanHistory = history && Array.isArray(history) && history.length > 0
+    let cleanHistory = history && Array.isArray(history) && history.length > 0
         ? openerBudget_js_1.OpenerBudget.sanitizeHistory(history.slice(-10), userName)
             .map((h) => ({
             role: h.role === 'coach' ? 'assistant' : h.role,
@@ -824,6 +883,37 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         }))
             .filter((h) => h.content.length > 0)
         : [];
+    // Recover recent voice call transcript turns when a live call stream omits client history
+    if (cleanHistory.length === 0 && effectiveVoiceCallId) {
+        const memTurns = index_js_1.db.getCallSession(effectiveVoiceCallId)?.transcript || [];
+        if (memTurns.length > 0) {
+            cleanHistory = memTurns
+                .slice(-8)
+                .map((t) => ({
+                role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
+                content: String(t.text || '').trim(),
+            }))
+                .filter((t) => t.content.length > 0);
+        }
+        else if (pool) {
+            try {
+                const tRes = await pool.query(`SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 8;`, [effectiveVoiceCallId]);
+                const rows = [...tRes.rows].reverse();
+                cleanHistory = rows
+                    .map((r) => ({
+                    role: r.role === 'agent' ? 'assistant' : 'user',
+                    content: String(r.text || '').trim(),
+                }))
+                    .filter((t) => t.content.length > 0);
+            }
+            catch { }
+        }
+        if (cleanHistory.length > 0 &&
+            cleanHistory[cleanHistory.length - 1].role === 'user' &&
+            cleanHistory[cleanHistory.length - 1].content === message.trim()) {
+            cleanHistory.pop();
+        }
+    }
     // 3b. If user asked Coach to recommend exercises / create a workout plan, build a real Workout Activity
     let generatedWorkout = null;
     if (effectiveUserId && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message)) {
@@ -862,26 +952,33 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
     const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
     const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
-    const nameHint = openerAllowed && userName
-        ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
-        : '';
     const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
-    const effectiveStyleRule = customStyleRule || convLog.customStyleRule || null;
-    const styleRule = effectiveStyleRule
-        ? effectiveStyleRule
-        : `2. Length & style: Keep replies warm, friendly, and concise (1 to 2 short sentences, maximum 3 sentences). Do NOT write long paragraphs or dump exercise sequences, sets, or reps in chat text (if an exercise is mentioned, strictly keep it inside the verified 3D catalog listed above). For medical or lab report questions (blood count, test values, normal range, precautions), explain their stored values clearly with precautions and when to consult a doctor.`;
-    // 4. Construct System Prompt with contextual memory snippet
-    const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
-${healthContext.promptSnippet}${workoutDirective}${convLog.promptDirective}
-
-Core Coaching Instructions:
-1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-${styleRule}
-3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
-4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
-5. Show continuity naturally: If user mentions pain, reference their earlier reports without reciting bullet lists.
-6. Language: Mirror the user. Hindi or mixed speech gets warm, natural Hinglish. English gets friendly English.
-7. Do NOT use emojis, asterisks, hashtags, or markdown. Output plain spoken conversational text only.`;
+    const effectiveStyleRule = customStyleRule || convLog.customStyleRule || undefined;
+    const uiCardMode = workoutForCard ? 'workout' : convLog.mealClarification ? 'meal_clarification' : undefined;
+    const exerciseCatalog = (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(message);
+    const extraDirective = [workoutDirective, convLog.promptDirective].filter(Boolean).join('\n') || undefined;
+    const packInput = buildVoiceRouteCoachInput({
+        healthContext,
+        userName,
+        conditions: user?.knownConditions || [],
+        activityContext,
+        cleanHistory,
+        exerciseCatalog,
+    });
+    // 4. Construct Coach Mack System Prompt v2 with live user_context + memory
+    const systemPrompt = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt(packInput, {
+        channel: effectiveVoiceCallId ? 'voice' : 'chat',
+        lang: packInput.profile.language || 'hinglish',
+        userMessage: message,
+        openerAllowed,
+        recentOpener: recentOpeners,
+        hasWorkoutCard: Boolean(workoutForCard),
+        uiCardMode,
+        customStyleRule: effectiveStyleRule,
+        extraDirective,
+        exerciseCatalog,
+    });
+    const isWeeklySummary = (0, promptFragments_js_1.isWeeklySummaryRequest)(message);
     let totalAudioChunks = 0;
     const ttsBuffer = new sarvamService_js_1.SentenceTTSBuffer((chunk) => {
         totalAudioChunks++;
@@ -909,7 +1006,7 @@ ${styleRule}
                     ...cleanHistory,
                     { role: 'user', content: message },
                 ],
-                maxTokens: workoutForCard || convLog.mealClarification ? 65 : undefined,
+                maxTokens: workoutForCard || convLog.mealClarification ? 65 : isWeeklySummary ? 260 : undefined,
                 abortSignal: abortController.signal,
                 onToken: (token) => {
                     streamFilter.push(token);
@@ -942,9 +1039,13 @@ ${styleRule}
                         })),
                         {
                             role: 'user',
-                            parts: [{ text: `${systemPrompt}\n\nUser says: ${message}` }],
+                            parts: [{ text: message }],
                         },
                     ],
+                    config: {
+                        systemInstruction: systemPrompt,
+                        maxOutputTokens: workoutForCard || convLog.mealClarification ? 80 : isWeeklySummary ? 280 : 220,
+                    },
                 });
                 for await (const chunk of geminiStream) {
                     if (abortController.signal.aborted)
@@ -1224,28 +1325,41 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             }
         }
         const activeFacts = user ? healthMemoryStore_js_1.healthMemoryStore.getActiveProfileFacts(user.id) : [];
-        const memorySnippet = (healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')) + memoryDirective + workoutDirective + convLog.promptDirective;
+        const fallbackMemorySnippet = (!healthContext.contextPack
+            ? healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')
+            : '') || '';
+        const extraDirective = [memoryDirective, workoutDirective, convLog.promptDirective].filter(Boolean).join('\n') || undefined;
+        const exerciseCatalog = (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(message);
+        const uiCardMode = workoutForCard ? 'workout' : convLog.mealClarification ? 'meal_clarification' : undefined;
+        const effectiveStyleRule = customStyleRule || convLog.customStyleRule || undefined;
+        const isWeeklySummary = (0, promptFragments_js_1.isWeeklySummaryRequest)(message);
         const activitySnippet = activityContext
             ? `Today steps: ${activityContext.todaySteps || 0} / ${activityContext.stepGoal || 10000}, active calories: ${activityContext.caloriesBurned || 0} kcal`
             : '';
         const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
         const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
         const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
-        const nameHint = openerAllowed && userName
-            ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
-            : '';
         // PRIMARY: Generate conversational reply and neural voice directly via Sarvam AI
         if (sarvamService_js_1.SarvamService.isConfigured()) {
             const sarvamResult = await sarvamService_js_1.SarvamService.generateChatReply({
                 message,
                 userName,
                 conditions: user?.knownConditions || [],
-                memorySnippet,
+                memorySnippet: fallbackMemorySnippet,
                 activitySnippet,
                 synthesizeVoice: true,
                 sessionId: sessionKey,
                 history: cleanHistory,
                 hasWorkoutCard: Boolean(workoutForCard || convLog.mealClarification),
+                contextPack: healthContext.contextPack,
+                pastSessionNotes: healthContext.pastSessionNotes,
+                openLoops: healthContext.openLoops,
+                labReportsSummary: healthContext.labReportsSummary,
+                exerciseCatalog,
+                uiCardMode,
+                customStyleRule: effectiveStyleRule,
+                extraDirective,
+                channel: callId ? 'voice' : 'chat',
             });
             if (sarvamResult) {
                 const finalSuggestions = [];
@@ -1293,19 +1407,27 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         let replyText = '';
         let suggestions = [];
         if (index_js_2.config.gemini.apiKey) {
-            const chatStyleRule = (customStyleRule || convLog.customStyleRule)
-                ? (customStyleRule || convLog.customStyleRule)
-                : `2. Length & style: Keep replies warm, friendly, and concise (1 to 2 short sentences, maximum 3 sentences). Do NOT write long paragraphs or dump exercise sequences, sets, or reps in chat text (if an exercise is mentioned, strictly keep it inside the verified 3D catalog listed above). For medical or lab report questions (blood count, test values, normal range, precautions), explain their stored values clearly with precautions and when to consult a doctor.`;
-            const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
-${healthContext.promptSnippet}${workoutDirective}${convLog.promptDirective}
-
-Rules:
-1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-${chatStyleRule}
-3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
-4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
-5. Provide 3 short relevant follow-up suggestions (under 4 words each).
-6. Return strict JSON: { "text": "...", "suggestions": ["...", "...", "..."] }`;
+            const packInput = buildVoiceRouteCoachInput({
+                healthContext,
+                userName,
+                conditions: user?.knownConditions || [],
+                activityContext,
+                cleanHistory,
+                exerciseCatalog,
+            });
+            const systemPrompt = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt(packInput, {
+                channel: callId ? 'voice' : 'chat',
+                lang: packInput.profile.language || 'hinglish',
+                userMessage: message,
+                openerAllowed,
+                recentOpener: recentOpeners,
+                hasWorkoutCard: Boolean(workoutForCard),
+                uiCardMode,
+                customStyleRule: effectiveStyleRule,
+                extraDirective,
+                exerciseCatalog,
+                jsonResponseFormat: true,
+            });
             const modelsToTry = [
                 index_js_2.config.gemini.model || 'gemini-3.5-flash-lite',
                 'gemini-3.8-flash',
@@ -1324,10 +1446,11 @@ ${chatStyleRule}
                             })),
                             {
                                 role: 'user',
-                                parts: [{ text: `${systemPrompt}\n\nUser says: ${message}` }],
+                                parts: [{ text: message }],
                             },
                         ],
                         config: {
+                            systemInstruction: systemPrompt,
                             responseMimeType: 'application/json',
                             maxOutputTokens: 400,
                         },
@@ -1338,7 +1461,7 @@ ${chatStyleRule}
                         if (parsed.text) {
                             const processed = openerBudget_js_1.OpenerBudget.processReply({
                                 sessionId: sessionKey,
-                                text: promptFragments_js_1.SentenceLimiter.limitSentences(parsed.text, 4),
+                                text: promptFragments_js_1.SentenceLimiter.limitSentences(parsed.text, isWeeklySummary ? promptFragments_js_1.MAX_SUMMARY_SENTENCES : promptFragments_js_1.MAX_COACH_SENTENCES),
                                 userName,
                                 path: '/chat',
                                 lang: 'hi',
@@ -1698,9 +1821,6 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
         const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
         const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
         const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
-        const nameHint = openerAllowed && userName
-            ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
-            : '';
         let cleanHistory = history && Array.isArray(history) && history.length > 0
             ? openerBudget_js_1.OpenerBudget.sanitizeHistory(history.slice(-10), userName)
                 .map((h) => ({
@@ -1751,20 +1871,29 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
         }
         // 6. Primary LLM Generation: Sarvam 105B Conversations
         let coachReply = '';
+        const audioExerciseCatalog = (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(userTranscript);
+        const audioUiCardMode = convLog.mealClarification ? 'meal_clarification' : undefined;
+        const isWeeklySummaryAudio = (0, promptFragments_js_1.isWeeklySummaryRequest)(userTranscript);
         if (sarvamService_js_1.SarvamService.isConfigured()) {
-            const memorySnippetWithLimits = [
-                healthContext.promptSnippet,
-                convLog.promptDirective,
-                limitDecision.promptInstruction,
-            ].filter(Boolean).join('\n');
             const sarvamResult = await sarvamService_js_1.SarvamService.generateChatReply({
                 message: userTranscript,
                 userName,
                 conditions: user?.knownConditions || [],
-                memorySnippet: memorySnippetWithLimits,
+                memorySnippet: !healthContext.contextPack ? healthContext.promptSnippet : '',
                 synthesizeVoice: false,
                 sessionId: sessionKey,
                 history: cleanHistory,
+                hasWorkoutCard: Boolean(convLog.mealClarification),
+                contextPack: healthContext.contextPack,
+                pastSessionNotes: healthContext.pastSessionNotes,
+                openLoops: healthContext.openLoops,
+                labReportsSummary: healthContext.labReportsSummary,
+                exerciseCatalog: audioExerciseCatalog,
+                wrapUpRequired: limitDecision.promptInstruction || undefined,
+                uiCardMode: audioUiCardMode,
+                customStyleRule: convLog.customStyleRule || undefined,
+                extraDirective: convLog.promptDirective || undefined,
+                channel: 'voice',
             });
             if (sarvamResult?.text) {
                 coachReply = sarvamResult.text;
@@ -1772,20 +1901,27 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
         }
         // 7. Secondary Fallback: Google Gemini
         if (!coachReply && index_js_2.config.gemini.apiKey) {
-            const audioStyleRule = convLog.customStyleRule
-                ? convLog.customStyleRule
-                : `2. Length & style: Keep ordinary conversation short (1 to 2 sentences, maximum 4 sentences strictly). When user asks for an exercise, a routine, or what to do, give a concrete prescription immediately: deliver at most 2 exercises per turn with sets and reps, then ask 'aage bataun?'. When the user asks about their medical or lab report (blood count, test values, normal range, precautions), explain their exact stored values compared to the normal reference range, highlight any abnormal/borderline items, and give clear precautions and when to consult a doctor (you may use up to 6 to 8 sentences for lab report explanations).`;
             try {
                 const ai = getGeminiClient();
-                const systemPrompt = `You are Coach Mack, an AI Health and Wellness Coach created by HealthFreak.
-${healthContext.promptSnippet}${convLog.promptDirective}
-${limitDecision.promptInstruction ? `\n[CALL DURATION INSTRUCTION]: ${limitDecision.promptInstruction}` : ''}
-Rules:
-1. Start directly with the answer. A very short natural interjection or the user's first name may open a reply only rarely, and never in two replies in a row. Recently used openers (vary, reuse rarely): ${recentOpeners}.${nameHint}
-${audioStyleRule}
-3. Safety: Urgent-care advice ONLY for red flags (chest pain, breathlessness, fainting, numbness or tingling spreading down an arm or leg, sudden severe pain, trauma). For mild muscle strain or soreness, give safe mobility and strengthening guidance. Strictly never diagnose medical conditions or alter medications.
-4. Accuracy & grounded data: Quote logged numbers accurately. If user has not logged data yet today, say so honestly without inventing numbers.
-5. Plain spoken conversational text only. No markdown, asterisks, or emoji.`;
+                const packInput = buildVoiceRouteCoachInput({
+                    healthContext,
+                    userName,
+                    conditions: user?.knownConditions || [],
+                    cleanHistory,
+                    exerciseCatalog: audioExerciseCatalog,
+                    wrapUpRequired: limitDecision.promptInstruction || undefined,
+                });
+                const systemPrompt = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt(packInput, {
+                    channel: 'voice',
+                    lang: packInput.profile.language || 'hinglish',
+                    userMessage: userTranscript,
+                    openerAllowed,
+                    recentOpener: recentOpeners,
+                    uiCardMode: audioUiCardMode,
+                    customStyleRule: convLog.customStyleRule || undefined,
+                    extraDirective: convLog.promptDirective || undefined,
+                    exerciseCatalog: audioExerciseCatalog,
+                });
                 const resp = await ai.models.generateContent({
                     model: index_js_2.config.gemini.model || 'gemini-3.5-flash-lite',
                     contents: [
@@ -1795,16 +1931,17 @@ ${audioStyleRule}
                         })),
                         {
                             role: 'user',
-                            parts: [{ text: `${systemPrompt}\n\nUser says: ${userTranscript}` }],
+                            parts: [{ text: userTranscript }],
                         },
                     ],
                     config: {
+                        systemInstruction: systemPrompt,
                         maxOutputTokens: 400,
                     },
                 });
                 const geminiText = resp.text?.trim();
                 if (geminiText) {
-                    const limitedText = promptFragments_js_1.SentenceLimiter.limitSentences(geminiText, 4);
+                    const limitedText = promptFragments_js_1.SentenceLimiter.limitSentences(geminiText, isWeeklySummaryAudio ? promptFragments_js_1.MAX_SUMMARY_SENTENCES : promptFragments_js_1.MAX_COACH_SENTENCES);
                     const processed = openerBudget_js_1.OpenerBudget.processReply({
                         sessionId: sessionKey,
                         text: sarvamService_js_1.SarvamService.normalizeForSpokenTTS(limitedText),

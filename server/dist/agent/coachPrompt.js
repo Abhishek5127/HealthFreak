@@ -56,19 +56,15 @@ function buildCoachSystemPrompt(user, memoryFacts) {
         },
         open_issues: [],
         commitments: [],
+        past_session_notes: Object.keys(combinedFacts).length > 0
+            ? Object.entries(combinedFacts).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
+            : [],
+        exercise_catalog: (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(),
     };
-    const factsList = Object.keys(combinedFacts).length > 0
-        ? Object.entries(combinedFacts)
-            .map(([k, v]) => `- ${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
-            .join('\n')
-        : '';
-    const shared = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt(canonicalPack, {
+    return promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt(canonicalPack, {
         channel: 'voice',
         lang: lang,
         openerAllowed: true,
+        exerciseCatalog: (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(),
     });
-    const strict3dRule = `\n\n### STRICT 3D EXERCISE WHITELIST (NEVER RECOMMEND OUTSIDE THIS LIST)\nOnly recommend or suggest exercises that exist in this verified 3D catalog: ${(0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)()}`;
-    return factsList
-        ? `${shared}${strict3dRule}\n\n### PERSISTENT USER MEMORY (FROM PREVIOUS SESSIONS)\n${factsList}`
-        : `${shared}${strict3dRule}`;
 }

@@ -1,6 +1,14 @@
 import { config } from '../config/index.js';
 import { OpenerBudget, detectLeadingOpener } from '../coach/style/openerBudget.js';
-import { PromptFragmentsBuilder, SentenceLimiter, MAX_COACH_SENTENCES } from '../coach/promptFragments.js';
+import {
+  PromptFragmentsBuilder,
+  SentenceLimiter,
+  MAX_COACH_SENTENCES,
+  MAX_SUMMARY_SENTENCES,
+  isWeeklySummaryRequest,
+  ContextPackInput,
+} from '../coach/promptFragments.js';
+import type { CoachContextPack } from './coachContextService.js';
 
 export interface SarvamChatResult {
   text: string;
@@ -122,6 +130,16 @@ export class SarvamService {
     sessionId?: string;
     history?: Array<{ role: string; content?: string; text?: string }>;
     hasWorkoutCard?: boolean;
+    contextPack?: CoachContextPack;
+    pastSessionNotes?: string[];
+    openLoops?: string[];
+    labReportsSummary?: string;
+    exerciseCatalog?: string;
+    wrapUpRequired?: string;
+    uiCardMode?: 'workout' | 'meal_clarification';
+    customStyleRule?: string;
+    extraDirective?: string;
+    channel?: 'voice' | 'chat';
   }): Promise<SarvamChatResult | null> {
     const apiKey = this.getApiKey();
     if (!apiKey) return null;
@@ -136,48 +154,22 @@ export class SarvamService {
       sessionId,
       history,
       hasWorkoutCard = false,
+      contextPack,
+      pastSessionNotes,
+      openLoops,
+      labReportsSummary,
+      exerciseCatalog,
+      wrapUpRequired,
+      uiCardMode,
+      customStyleRule,
+      extraDirective,
+      channel = 'chat',
     } = params;
 
     const sessionKey = sessionId || 'default';
     const state = OpenerBudget.getState(sessionKey);
     const openerAllowed = OpenerBudget.isOpenerAllowed(sessionKey);
     const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
-    const nameHint = openerAllowed && userName && userName.toLowerCase() !== 'friend'
-      ? `\nThis turn you may open with the user's first name (${userName}) or a very short interjection if natural.`
-      : '';
-
-    const basePrompt = PromptFragmentsBuilder.buildSharedPrompt(
-      {
-        profile: {
-          first_name: userName && userName.toLowerCase() !== 'friend' ? userName : 'Friend',
-          primary_goal: 'weight_loss_fat_reduction',
-          conditions,
-          allergies: [],
-        },
-        metrics: {
-          today: {
-            steps: 0,
-            step_goal: 8000,
-            calories_in: 0,
-            calorie_target: 1800,
-            protein_g: 0,
-            water_ml: 1500,
-          },
-        },
-        last_user_turn: history && history.length > 0 ? (history[history.length - 1].content || (history[history.length - 1] as any).text) : undefined,
-      },
-      {
-        channel: 'chat',
-        lang: 'hinglish',
-        userMessage: message,
-        openerAllowed,
-        recentOpener: recentOpeners,
-        hasWorkoutCard,
-      }
-    );
-
-    const extraContext = [memorySnippet?.trim(), activitySnippet?.trim()].filter(Boolean).join('\n');
-    const systemPrompt = extraContext ? `${basePrompt}\n\n${extraContext}` : basePrompt;
 
     const cleanHistory = history && history.length > 0
       ? OpenerBudget.sanitizeHistory(history.slice(-10), userName)
@@ -187,6 +179,54 @@ export class SarvamService {
           }))
           .filter((h) => h.content.length > 0)
       : [];
+
+    const lastUserEntry = [...cleanHistory].reverse().find((h) => h.role === 'user');
+    const lastUserTurn = lastUserEntry?.content;
+
+    const packInput: ContextPackInput = contextPack
+      ? PromptFragmentsBuilder.fromCoachContextPack(contextPack, {
+          pastSessionNotes,
+          openLoops,
+          labReportsSummary,
+          exerciseCatalog,
+          wrapUpRequired,
+          lastUserTurn,
+          conditions,
+        })
+      : {
+          profile: {
+            first_name: userName && userName.toLowerCase() !== 'friend' ? userName : undefined,
+            primary_goal: 'general_wellness',
+            conditions,
+            allergies: [],
+          },
+          past_session_notes: pastSessionNotes,
+          open_loops: openLoops,
+          lab_reports_summary: labReportsSummary,
+          exercise_catalog: exerciseCatalog,
+          wrap_up_required: wrapUpRequired,
+          last_user_turn: lastUserTurn,
+        };
+
+    const legacyNotes = !contextPack
+      ? [memorySnippet?.trim(), activitySnippet?.trim()].filter(Boolean).join('\n')
+      : '';
+    const combinedDirective = [extraDirective?.trim(), legacyNotes].filter(Boolean).join('\n\n') || undefined;
+
+    const systemPrompt = PromptFragmentsBuilder.buildSharedPrompt(packInput, {
+      channel,
+      lang: packInput.profile.language || 'hinglish',
+      userMessage: message,
+      openerAllowed,
+      recentOpener: recentOpeners,
+      hasWorkoutCard,
+      uiCardMode,
+      customStyleRule,
+      extraDirective: combinedDirective,
+      exerciseCatalog,
+    });
+
+    const isWeeklySummary = isWeeklySummaryRequest(message);
 
     try {
       const response = await fetch('https://api.sarvam.ai/v1/chat/completions', {
@@ -203,7 +243,7 @@ export class SarvamService {
             { role: 'user', content: message },
           ],
           temperature: 0.6,
-          max_tokens: hasWorkoutCard ? 60 : 160,
+          max_tokens: hasWorkoutCard || Boolean(uiCardMode) ? 65 : isWeeklySummary ? 260 : 180,
         }),
       });
 
@@ -222,10 +262,11 @@ export class SarvamService {
         sessionId: sessionKey,
         text: normalizedReply,
         userName,
-        path: '/chat',
+        path: channel === 'voice' ? '/audio-turn' : '/chat',
         lang: 'hi',
       });
-      const cleanReply = SentenceLimiter.limitSentences(processed.cleanedText, MAX_COACH_SENTENCES);
+      const maxSentences = isWeeklySummary ? MAX_SUMMARY_SENTENCES : MAX_COACH_SENTENCES;
+      const cleanReply = SentenceLimiter.limitSentences(processed.cleanedText, maxSentences);
       const suggestions = this.generateSuggestions(message);
 
       let audioBase64: string | undefined;
