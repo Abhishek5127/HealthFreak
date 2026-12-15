@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Phone, PhoneOff, Sparkles, ShieldCheck } from 'lucide-react-native';
@@ -14,7 +14,7 @@ import Animated, {
 import { Image } from 'expo-image';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
-import { ScheduledAICall, AICallService } from '../../services/aiCallService';
+import { ScheduledAICall } from '../../services/aiCallService';
 import { ringtoneService } from '../../services/ringtoneService';
 
 const CALLING_LOGO = require('../../../assets/callLogo/callingLogo.png');
@@ -31,6 +31,7 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
   onDecline,
 }) => {
   const insets = useSafeAreaInsets();
+  const [isAccepting, setIsAccepting] = useState(false);
 
   const pulseScale = useSharedValue(1);
   const ringOpacity1 = useSharedValue(0.6);
@@ -96,19 +97,25 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
   }));
 
   const handleAcceptPress = async () => {
+    if (isAccepting) return;
+    setIsAccepting(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     } catch {}
     await ringtoneService.stop();
-    onAccept(call);
+    try {
+      await onAccept(call);
+    } catch {
+      setIsAccepting(false);
+    }
   };
 
   const handleDeclinePress = async () => {
+    if (isAccepting) return;
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {}
     await ringtoneService.stop();
-    await AICallService.declineCall(call.id);
     onDecline(call.id);
   };
 
@@ -141,13 +148,15 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
 
         <View style={styles.aiTag}>
           <Sparkles size={14} color="#0E1610" />
-          <Text style={styles.aiTagText}>OpenAI Realtime</Text>
+          <Text style={styles.aiTagText}>Coach Mack Voice</Text>
         </View>
       </View>
 
       {/* Bottom Actions: Decline & Accept */}
       <View style={styles.actionsContainer}>
-        <Text style={styles.instructionsText}>Tap to answer without cellular mobile number</Text>
+        <Text style={styles.instructionsText}>
+          {isAccepting ? 'Setting up your Coach Mack session...' : 'Tap Accept to connect inside the app'}
+        </Text>
 
         <View style={styles.buttonRow}>
           {/* Decline Button */}
@@ -157,7 +166,9 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
                 styles.actionBtn,
                 styles.declineBtn,
                 pressed && styles.btnPressed,
+                isAccepting && { opacity: 0.45 },
               ]}
+              disabled={isAccepting}
               onPress={handleDeclinePress}
             >
               <PhoneOff size={30} color="#FFFFFF" />
@@ -172,12 +183,14 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
                 styles.actionBtn,
                 styles.acceptBtn,
                 pressed && styles.btnPressed,
+                isAccepting && { opacity: 0.7 },
               ]}
+              disabled={isAccepting}
               onPress={handleAcceptPress}
             >
               <Phone size={30} color="#FFFFFF" />
             </Pressable>
-            <Text style={styles.actionLabel}>Accept</Text>
+            <Text style={styles.actionLabel}>{isAccepting ? 'Connecting...' : 'Accept'}</Text>
           </View>
         </View>
       </View>

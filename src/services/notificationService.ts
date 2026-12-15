@@ -75,14 +75,20 @@ export class NotificationService {
   /**
    * Subscribes to notification taps to launch incoming call screen.
    */
-  public static listenForIncomingCalls(onIncomingCall: (callData: { callId: string; roomName: string }) => void) {
+  public static listenForIncomingCalls(
+    onIncomingCall: (callData: { callId: string; roomName: string; topic?: string; language?: string }) => void
+  ) {
+    const isIncomingType = (t: unknown) => t === 'incoming_ai_call' || t === 'incoming_call';
+
     // 1. Notification arrived while app is foreground
     const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
       const data = notification.request.content.data as any;
-      if (data && data.type === 'incoming_ai_call' && data.callId) {
+      if (data && isIncomingType(data.type) && data.callId) {
         onIncomingCall({
           callId: String(data.callId),
           roomName: String(data.roomName || ''),
+          topic: data.topic ? String(data.topic) : undefined,
+          language: data.language ? String(data.language) : undefined,
         });
       }
     });
@@ -90,10 +96,12 @@ export class NotificationService {
     // 2. User tapped on notification banner
     const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data as any;
-      if (data && data.type === 'incoming_ai_call' && data.callId) {
+      if (data && isIncomingType(data.type) && data.callId) {
         onIncomingCall({
           callId: String(data.callId),
           roomName: String(data.roomName || ''),
+          topic: data.topic ? String(data.topic) : undefined,
+          language: data.language ? String(data.language) : undefined,
         });
       }
     });

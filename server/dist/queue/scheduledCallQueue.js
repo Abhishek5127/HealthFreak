@@ -8,7 +8,7 @@ const bullmq_1 = require("bullmq");
 const ioredis_1 = __importDefault(require("ioredis"));
 const index_js_1 = require("../config/index.js");
 const index_js_2 = require("../db/index.js");
-const exotelSipService_js_1 = require("../sip/exotelSipService.js");
+const aiCallScheduler_js_1 = require("./aiCallScheduler.js");
 const quietHoursGuard_js_1 = require("./quietHoursGuard.js");
 class ScheduledCallQueue {
     static queue = null;
@@ -94,32 +94,32 @@ class ScheduledCallQueue {
         };
     }
     /**
-     * Processes a scheduled call job.
+     * Processes a scheduled in-app call job (triggers incoming ring inside the HealthFreak app).
      */
     static async processJob(payload) {
         const user = index_js_2.db.getUser(payload.userId);
-        if (!user || !user.callingConsent || user.optedOut) {
-            return { executed: false, status: 'revoked', error: 'User opted out or revoked consent before call execution.' };
+        if (user && user.optedOut) {
+            return { executed: false, status: 'revoked', error: 'User opted out of automated calls.' };
         }
-        // Double check quiet hours right before dialing
-        const quietCheck = quietHoursGuard_js_1.QuietHoursGuard.isQuietHours();
-        if (quietCheck.isQuiet) {
-            return {
-                executed: false,
-                status: 'deferred_quiet_hours',
-                error: 'Current time is within Indian quiet hours. Call deferred.',
-            };
-        }
-        const result = await exotelSipService_js_1.ExotelSipService.initiateOutboundCall({
+        const callId = `call_${payload.userId}_${Date.now()}`;
+        const roomName = `room_${payload.userId}_${Date.now()}`;
+        index_js_2.db.createCallSession({
+            id: callId,
+            roomName,
             userId: payload.userId,
-            phone: payload.phone,
+            type: 'in_app',
+            status: 'scheduled',
+            provider: index_js_1.config.voiceProvider,
+            transcript: [],
             idempotencyKey: payload.idempotencyKey,
             attemptNumber: payload.attemptNumber,
+            summary: payload.topic || 'Scheduled Wellness Check-in',
         });
+        const triggered = await aiCallScheduler_js_1.AICallScheduler.triggerIncomingCall(callId);
         return {
-            executed: result.success,
-            status: result.status,
-            error: result.error,
+            executed: triggered,
+            status: triggered ? 'ringing' : 'failed',
+            callId,
         };
     }
 }

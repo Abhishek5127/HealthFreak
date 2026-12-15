@@ -28,7 +28,6 @@ exports.config = {
         url: process.env.LIVEKIT_URL || (isProduction ? '' : 'wss://healthfreak-demo.livekit.cloud'),
         apiKey: process.env.LIVEKIT_API_KEY || (isProduction ? '' : 'devkey_healthfreak'),
         apiSecret: process.env.LIVEKIT_API_SECRET || (isProduction ? '' : 'secret_healthfreak_livekit_agent_2026'),
-        sipTrunkId: process.env.LIVEKIT_SIP_TRUNK_ID || 'ST_EXOTEL_INDIA_01',
     },
     voiceProvider: (process.env.VOICE_PROVIDER === 'openai'
         ? 'openai'
@@ -49,12 +48,6 @@ exports.config = {
     openai: {
         apiKey: process.env.OPENAI_API_KEY || '',
         model: process.env.OPENAI_MODEL || 'gpt-4o-realtime-preview',
-    },
-    exotel: {
-        accountSid: process.env.EXOTEL_SID || (isProduction ? '' : 'exotel_sid_healthfreak'),
-        apiKey: process.env.EXOTEL_API_KEY || (isProduction ? '' : 'exotel_api_key_mock'),
-        apiToken: process.env.EXOTEL_API_TOKEN || (isProduction ? '' : 'exotel_token_mock'),
-        callerId: process.env.EXOTEL_CALLER_ID || '+918047100000',
     },
     redis: {
         url: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
@@ -78,7 +71,6 @@ exports.config = {
         planEnabled: process.env.COACH_PLAN_ENABLED !== 'false',
         schedulingEnabled: process.env.COACH_SCHEDULING_ENABLED !== 'false',
         proactiveMessagesEnabled: process.env.COACH_PROACTIVE_MESSAGES_ENABLED === 'true',
-        phoneCallsEnabled: process.env.COACH_PHONE_CALLS_ENABLED === 'true',
         agentName: process.env.LIVEKIT_AGENT_NAME || 'healthfreak-coach',
         explicitDispatchEnabled: process.env.COACH_EXPLICIT_DISPATCH_ENABLED !== 'false',
         livekitEnabled: process.env.COACH_LIVEKIT_ENABLED === 'true',

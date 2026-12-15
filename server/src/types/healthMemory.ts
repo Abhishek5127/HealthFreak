@@ -532,7 +532,7 @@ export interface ExerciseFeedbackEntity {
 export interface ConversationSessionEntity {
   id: string;
   userId: string;
-  type: 'in_app_voice' | 'pstn_outbound' | 'chat';
+  type: 'in_app_voice' | 'chat';
   status: 'active' | 'completed' | 'abandoned';
   startedAt: string;
   endedAt?: string;

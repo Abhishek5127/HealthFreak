@@ -27,7 +27,7 @@ class CallService {
                 id: callId,
                 roomName: `room_${userId}_${Date.now()}`,
                 userId,
-                type: channel === 'phone' ? 'pstn_outbound' : 'in_app',
+                type: 'in_app',
                 status: 'initiating',
                 provider: 'gemini',
                 startedAt: new Date().toISOString(),

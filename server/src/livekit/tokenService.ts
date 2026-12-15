@@ -7,7 +7,7 @@ import { OnboardingSessionService } from '../onboarding/sessionService.js';
 
 export interface TokenRequestParams {
   userId: string;
-  callType: 'in_app' | 'pstn_outbound';
+  callType?: 'in_app';
   providerOverride?: 'sarvam' | 'gemini' | 'openai';
   roomNameOverride?: string;
   callIdOverride?: string;
@@ -117,16 +117,7 @@ export class LiveKitTokenService {
       };
     }
 
-    // 3. For PSTN calls, ensure explicit calling consent
-    if (params.callType === 'pstn_outbound') {
-      if (!user.callingConsent || user.optedOut) {
-        return {
-          success: false,
-          errorCode: 'NO_CONSENT',
-          errorMessage: 'User has not given active consent or has opted out of outbound PSTN phone calls.',
-        };
-      }
-    }
+    // 3. In-app calls never dial cellular phone numbers (NO_CONSENT retained only if explicitly opted out of app calls)
 
     // 4. Generate or use specified room name and call ID
     const callId = params.callIdOverride || `call_${params.userId}_${Date.now()}`;
@@ -159,7 +150,7 @@ export class LiveKitTokenService {
         metadata: JSON.stringify({
           userId: user.id,
           callId,
-          callType: params.callType,
+          callType: params.callType || 'in_app',
           purpose: params.purpose || 'checkin',
           scheduledCallId: params.scheduledCallId || null,
           provider,
@@ -206,7 +197,7 @@ export class LiveKitTokenService {
         id: callId,
         roomName,
         userId: user.id,
-        type: params.callType,
+        type: 'in_app',
         status: 'initiating',
         provider: provider as 'gemini' | 'openai',
         startedAt: new Date().toISOString(),
@@ -219,7 +210,7 @@ export class LiveKitTokenService {
     const callRes = await CallService.createOrGetCall({
       callId,
       userId: user.id,
-      channel: params.callType === 'pstn_outbound' ? 'phone' : 'app',
+      channel: 'app',
       purpose: effectivePurpose,
       callMode: resolvedMode,
       scheduledCallId: params.scheduledCallId || null,

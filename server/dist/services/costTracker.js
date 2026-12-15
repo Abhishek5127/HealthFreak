@@ -6,17 +6,13 @@ const index_js_2 = require("../db/index.js");
 class CostAndPrivacyTracker {
     static geminiMinutes = 0;
     static openaiMinutes = 0;
-    static exotelCalls = 0;
-    static recordCallCompleted(provider, durationSeconds, isPstn) {
+    static recordCallCompleted(provider, durationSeconds, _unusedFlag = false) {
         const mins = Math.ceil(durationSeconds / 60);
         if (provider === 'gemini') {
             this.geminiMinutes += mins;
         }
         else {
             this.openaiMinutes += mins;
-        }
-        if (isPstn) {
-            this.exotelCalls++;
         }
     }
     static getMetrics() {
@@ -39,8 +35,7 @@ class CostAndPrivacyTracker {
                 },
             },
             telecom: {
-                exotelPstnCalls: this.exotelCalls,
-                estimatedCostINR: Number((this.exotelCalls * 0.85).toFixed(2)), // Approx ₹0.85/min
+                inAppVoiceOnly: true,
             },
             livekit: {
                 cloudMinutes: this.geminiMinutes + this.openaiMinutes,

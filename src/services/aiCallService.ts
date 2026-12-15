@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { getBackendBaseUrl } from './aiChatService';
+import { fetchWithAuth } from './apiClient';
 
 export interface ScheduledAICall {
   id: string;
@@ -30,6 +31,22 @@ export interface LiveKitTokenData {
 
 export class AICallService {
   private static readonly STORAGE_KEY = '@healthfreak_scheduled_calls_v1';
+  private static scheduleListeners: Set<() => void> = new Set();
+
+  public static subscribeScheduleUpdates(listener: () => void): () => void {
+    AICallService.scheduleListeners.add(listener);
+    return () => {
+      AICallService.scheduleListeners.delete(listener);
+    };
+  }
+
+  private static notifyScheduleUpdated(): void {
+    for (const listener of AICallService.scheduleListeners) {
+      try {
+        listener();
+      } catch {}
+    }
+  }
 
   private static async getLocalCalls(): Promise<ScheduledAICall[]> {
     try {
@@ -67,7 +84,7 @@ export class AICallService {
     language?: string;
   }): Promise<{ success: boolean; call?: ScheduledAICall; error?: string }> {
     const callId = `call_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const localCall: ScheduledAICall = {
+    let resolvedCall: ScheduledAICall = {
       id: callId,
       roomName: `healthfreak-room-${Date.now()}`,
       userId: params.userId || '',
@@ -78,7 +95,7 @@ export class AICallService {
       language: params.language || 'English + Hinglish',
     };
 
-    // 1. Try remote backend if running in web or remote LAN
+    // 1. Sync schedule to backend server & Postgres if reachable
     const baseUrl = getBackendBaseUrl();
     const isLocalhostOnNative =
       Platform.OS !== 'web' &&
@@ -87,19 +104,18 @@ export class AICallService {
     if (!isLocalhostOnNative) {
       try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 4000);
-        const res = await fetch(`${baseUrl}/api/ai-calls/schedule`, {
+        const timeout = setTimeout(() => controller.abort(), 6000);
+        const res = await fetchWithAuth(`${baseUrl}/api/ai-calls/schedule`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(params),
+          body: JSON.stringify({ ...params, callId }),
           signal: controller.signal,
         });
         clearTimeout(timeout);
         if (res.ok) {
           const data = await res.json();
           if (data.call) {
-            await AICallService.upsertLocalCall(data.call);
-            return { success: true, call: data.call };
+            resolvedCall = data.call;
           }
         }
       } catch {
@@ -107,30 +123,45 @@ export class AICallService {
       }
     }
 
-    // 2. Local standalone scheduling (guarantees call schedules immediately on APK)
-    await AICallService.upsertLocalCall(localCall);
+    // 2. Always persist locally AND schedule local ring notification so device rings reliably
+    await AICallService.upsertLocalCall(resolvedCall);
+    AICallService.notifyScheduleUpdated();
 
-    // Schedule local system notification trigger if scheduled for future
     try {
-      const triggerTime = new Date(params.scheduledTime).getTime();
+      const triggerTime = new Date(resolvedCall.scheduledTime).getTime();
       const diffMs = triggerTime - Date.now();
       if (diffMs > 1000) {
+        const triggerConfig: Notifications.NotificationTriggerInput =
+          Platform.OS === 'android'
+            ? {
+                type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+                seconds: Math.max(1, Math.round(diffMs / 1000)),
+                channelId: 'incoming-calls',
+              }
+            : {
+                type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+                seconds: Math.max(1, Math.round(diffMs / 1000)),
+              };
+
         await Notifications.scheduleNotificationAsync({
           content: {
-            title: '📞 Incoming Call from Coach Mack',
-            body: `HealthFreak AI Coach: ${localCall.topic}`,
-            data: { callId: localCall.id, roomName: localCall.roomName, type: 'incoming_call' },
-            sound: true,
+            title: 'Incoming Call from Coach Mack',
+            body: resolvedCall.topic || 'Tap to answer your scheduled HealthFreak call',
+            data: {
+              type: 'incoming_ai_call',
+              callId: resolvedCall.id,
+              roomName: resolvedCall.roomName,
+              topic: resolvedCall.topic,
+              language: resolvedCall.language,
+            },
+            sound: 'default',
           },
-          trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-            seconds: Math.max(1, Math.round(diffMs / 1000)),
-          },
+          trigger: triggerConfig,
         }).catch(() => {});
       }
     } catch {}
 
-    return { success: true, call: localCall };
+    return { success: true, call: resolvedCall };
   }
 
   /**
@@ -156,7 +187,7 @@ export class AICallService {
       try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 3000);
-        const res = await fetch(`${baseUrl}/api/ai-calls/upcoming?userId=${encodeURIComponent(userId)}`, {
+        const res = await fetchWithAuth(`${baseUrl}/api/ai-calls/upcoming?userId=${encodeURIComponent(userId)}`, {
           signal: controller.signal,
         });
         clearTimeout(timeout);
@@ -187,24 +218,39 @@ export class AICallService {
     const localCalls = await AICallService.getLocalCalls();
     const now = Date.now();
 
-    // Check if any call is currently ringing (within last 45s)
+    // Check if any call is currently ringing (within last 90s); expire older rings
+    let updatedStale = false;
+    for (const c of localCalls) {
+      if (
+        (!c.userId || c.userId === userId) &&
+        c.status === 'ringing' &&
+        now - new Date(c.scheduledTime).getTime() >= 90000
+      ) {
+        c.status = 'unanswered';
+        updatedStale = true;
+      }
+    }
+    if (updatedStale) {
+      await AICallService.saveLocalCalls(localCalls);
+    }
+
     const existingRinging = localCalls.find(
       (c) =>
         (!c.userId || c.userId === userId) &&
         c.status === 'ringing' &&
-        now - new Date(c.scheduledTime).getTime() < 45000
+        now - new Date(c.scheduledTime).getTime() < 90000
     );
     if (existingRinging) {
       return { hasIncomingCall: true, call: existingRinging };
     }
 
-    // Check if any scheduled call has hit its scheduled timestamp
+    // Check if any scheduled call has hit its scheduled timestamp (within 5-minute arrival window)
     const dueCall = localCalls.find(
       (c) =>
         (!c.userId || c.userId === userId) &&
         c.status === 'scheduled' &&
         new Date(c.scheduledTime).getTime() <= now &&
-        now - new Date(c.scheduledTime).getTime() < 90000 // Within 90-second arrival window
+        now - new Date(c.scheduledTime).getTime() < 300000
     );
 
     if (dueCall) {
@@ -222,13 +268,16 @@ export class AICallService {
     if (!isLocalhostOnNative) {
       try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 3000);
-        const res = await fetch(`${baseUrl}/api/ai-calls/active-incoming?userId=${encodeURIComponent(userId)}`, {
+        const timeout = setTimeout(() => controller.abort(), 3500);
+        const res = await fetchWithAuth(`${baseUrl}/api/ai-calls/active-incoming?userId=${encodeURIComponent(userId)}`, {
           signal: controller.signal,
         });
         clearTimeout(timeout);
         if (res.ok) {
           const data = await res.json();
+          if (data.hasIncomingCall && data.call) {
+            await AICallService.upsertLocalCall(data.call);
+          }
           return {
             hasIncomingCall: !!data.hasIncomingCall,
             call: data.call,
@@ -268,9 +317,9 @@ export class AICallService {
   }
 
   /**
-   * Accepts an incoming call.
+   * Accepts an incoming call and sets up backend session/tokens/greeting before connecting.
    */
-  public static async acceptCall(callId: string): Promise<{
+  public static async acceptCall(callId: string, userId?: string): Promise<{
     success: boolean;
     call?: ScheduledAICall;
     livekit?: LiveKitTokenData;
@@ -294,15 +343,19 @@ export class AICallService {
       try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 25000);
-        const res = await fetch(`${baseUrl}/api/ai-calls/${callId}/accept`, {
+        const res = await fetchWithAuth(`${baseUrl}/api/ai-calls/${callId}/accept`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: userId || call?.userId }),
           signal: controller.signal,
         });
         clearTimeout(timeout);
 
         if (res.ok) {
           const data = await res.json();
+          if (data.call) {
+            await AICallService.upsertLocalCall(data.call);
+          }
           return {
             success: true,
             call: data.call || call,
@@ -372,7 +425,7 @@ export class AICallService {
 
     if (!isLocalhostOnNative) {
       try {
-        await fetch(`${baseUrl}/api/ai-calls/${callId}/decline`, {
+        await fetchWithAuth(`${baseUrl}/api/ai-calls/${callId}/decline`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
         });
@@ -400,7 +453,7 @@ export class AICallService {
 
     if (!isLocalhostOnNative) {
       try {
-        await fetch(`${baseUrl}/api/ai-calls/${callId}/end`, {
+        await fetchWithAuth(`${baseUrl}/api/ai-calls/${callId}/end`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
         });
@@ -467,7 +520,7 @@ export class AICallService {
   public static async triggerTestCall(
     userId = '',
     delaySeconds = 0
-  ): Promise<{ success: boolean; callId?: string; error?: string }> {
+  ): Promise<{ success: boolean; callId?: string; call?: ScheduledAICall; error?: string }> {
     const callId = `call_test_${Date.now()}`;
     const scheduledTime = new Date(Date.now() + (delaySeconds || 0) * 1000).toISOString();
     const testCall: ScheduledAICall = {
@@ -482,6 +535,7 @@ export class AICallService {
     };
 
     await AICallService.upsertLocalCall(testCall);
+    AICallService.notifyScheduleUpdated();
 
     const baseUrl = getBackendBaseUrl();
     const isLocalhostOnNative =
@@ -490,14 +544,14 @@ export class AICallService {
 
     if (!isLocalhostOnNative) {
       try {
-        await fetch(`${baseUrl}/api/ai-calls/trigger-test`, {
+        await fetchWithAuth(`${baseUrl}/api/ai-calls/trigger-test`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, delaySeconds }),
+          body: JSON.stringify({ userId, callId, delaySeconds, topic: testCall.topic, language: testCall.language }),
         });
       } catch {}
     }
 
-    return { success: true, callId };
+    return { success: true, callId, call: testCall };
   }
 }

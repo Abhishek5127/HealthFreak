@@ -19,8 +19,7 @@ export interface UsageMetrics {
     };
   };
   telecom: {
-    exotelPstnCalls: number;
-    estimatedCostINR: number;
+    inAppVoiceOnly: boolean;
   };
   livekit: {
     cloudMinutes: number;
@@ -34,17 +33,13 @@ export interface UsageMetrics {
 export class CostAndPrivacyTracker {
   private static geminiMinutes = 0;
   private static openaiMinutes = 0;
-  private static exotelCalls = 0;
 
-  public static recordCallCompleted(provider: 'sarvam' | 'gemini' | 'openai', durationSeconds: number, isPstn: boolean) {
+  public static recordCallCompleted(provider: 'sarvam' | 'gemini' | 'openai', durationSeconds: number, _unusedFlag = false) {
     const mins = Math.ceil(durationSeconds / 60);
     if (provider === 'gemini') {
       this.geminiMinutes += mins;
     } else {
       this.openaiMinutes += mins;
-    }
-    if (isPstn) {
-      this.exotelCalls++;
     }
   }
 
@@ -69,8 +64,7 @@ export class CostAndPrivacyTracker {
         },
       },
       telecom: {
-        exotelPstnCalls: this.exotelCalls,
-        estimatedCostINR: Number((this.exotelCalls * 0.85).toFixed(2)), // Approx ₹0.85/min
+        inAppVoiceOnly: true,
       },
       livekit: {
         cloudMinutes: this.geminiMinutes + this.openaiMinutes,

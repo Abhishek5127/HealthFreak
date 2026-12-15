@@ -117,6 +117,9 @@ export const ScheduleCallModal: React.FC<ScheduleCallModalProps> = ({
     setIsLoading(false);
     if (res.success) {
       onClose();
+      if (res.call && onCallTriggered) {
+        onCallTriggered(res.call);
+      }
     }
   };
 

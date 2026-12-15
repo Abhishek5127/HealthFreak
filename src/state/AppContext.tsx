@@ -2044,10 +2044,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const acceptIncomingCall = async (call: ScheduledAICall) => {
     voiceClient.unlockAudio();
-    const res = await AICallService.acceptCall(call.id);
+    const res = await AICallService.acceptCall(call.id, userProfile.id || call.userId);
+    const resolvedCall = res.call || { ...call, status: 'connected' as const };
     setActiveIncomingCall(null);
     navManagerRef.current.removeModalFromStack('incoming_call');
-    setActiveLiveKitCall({ call, livekit: res.livekit, greeting: res.greeting });
+    setActiveLiveKitCall({ call: resolvedCall, livekit: res.livekit, greeting: res.greeting });
     setActiveModal('livekit_call');
   };
 
@@ -2061,8 +2062,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const endActiveLiveKitCall = () => {
+    const endingCallId = activeLiveKitCall?.call?.id;
     voiceClient.endSession();
     livekitVoiceClient.disconnect();
+    if (endingCallId) {
+      AICallService.endCall(endingCallId).catch(() => {});
+    }
     try {
       Speech.stop().catch(() => {});
     } catch {}
@@ -2106,7 +2111,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const effectiveUserId = userProfile.id || '';
     NotificationService.init(effectiveUserId);
 
-    const unsubscribe = NotificationService.listenForIncomingCalls(async ({ callId, roomName }) => {
+    const unsubscribe = NotificationService.listenForIncomingCalls(async ({ callId, roomName, topic, language }) => {
+      if (activeIncomingCall || activeLiveKitCall) return;
       const incoming: ScheduledAICall = {
         id: callId,
         roomName,
@@ -2114,6 +2120,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         type: 'in_app',
         status: 'ringing',
         scheduledTime: new Date().toISOString(),
+        topic,
+        language,
       };
       triggerIncomingCallScreen(incoming);
     });
@@ -2142,20 +2150,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     });
 
-    // 3. Windowed polling: 10s short poll in [-2m, +3m], 30s slow poll in [-10m, -2m], zero in background/idle
+    // 3. Smart timer + windowed polling so scheduled calls ring precisely on time without wasting battery
     let activePollTimer: any = null;
+    let disposed = false;
+
+    const scheduleNextPoll = (delayMs: number) => {
+      if (disposed) return;
+      if (activePollTimer) clearTimeout(activePollTimer);
+      activePollTimer = setTimeout(runScheduledPollLoop, delayMs);
+    };
 
     const runScheduledPollLoop = async () => {
-      if (activeIncomingCall || activeLiveKitCall || !effectiveUserId) return;
+      if (disposed || activeIncomingCall || activeLiveKitCall || !effectiveUserId) return;
 
       let nextCallTime: string | null = null;
       try {
         const scheduledCalls = await AICallService.getUpcomingCalls(effectiveUserId);
+        const ringingNow = scheduledCalls.find((c: ScheduledAICall) => c.status === 'ringing');
+        if (ringingNow) {
+          triggerIncomingCallScreen(ringingNow);
+          return;
+        }
         const upcoming = scheduledCalls.find((c: ScheduledAICall) => c.status === 'scheduled');
         if (upcoming?.scheduledTime) {
           nextCallTime = upcoming.scheduledTime;
         }
       } catch {}
+
+      if (nextCallTime) {
+        const msUntil = new Date(nextCallTime).getTime() - Date.now();
+        // Due now or within past 5 minutes: check & trigger immediately
+        if (msUntil <= 500) {
+          await checkIncomingCallNow();
+          scheduleNextPoll(4000);
+          return;
+        }
+        // Within 60 seconds: wake up right at the exact scheduled timestamp (+250ms)
+        if (msUntil <= 60000) {
+          scheduleNextPoll(Math.max(400, Math.min(msUntil + 250, 5000)));
+          return;
+        }
+      }
 
       const decision = PollingScheduler.evaluate({
         appState: AppState.currentState as 'active' | 'background' | 'inactive',
@@ -2164,17 +2199,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (decision.shouldPoll && decision.intervalMs) {
         await checkIncomingCallNow();
-        activePollTimer = setTimeout(runScheduledPollLoop, decision.intervalMs);
+        scheduleNextPoll(decision.intervalMs);
       } else {
-        // Check schedule periodically every 60s while foregrounded to see if call entered window
-        activePollTimer = setTimeout(runScheduledPollLoop, 60000);
+        // Re-check periodically while foregrounded to pick up remote/distant schedules
+        scheduleNextPoll(30000);
       }
     };
+
+    const unsubSchedule = AICallService.subscribeScheduleUpdates(() => {
+      scheduleNextPoll(250);
+    });
 
     runScheduledPollLoop();
 
     return () => {
+      disposed = true;
       unsubscribe();
+      unsubSchedule();
       appStateSub.remove();
       if (activePollTimer) {
         clearTimeout(activePollTimer);

@@ -131,7 +131,7 @@ class HealthFreakVoiceAgentWorker {
         // Run progressive memory synthesis
         memoryService_js_1.MemoryService.processSessionTranscript(callId);
         // Track usage
-        costTracker_js_1.CostAndPrivacyTracker.recordCallCompleted(session.provider, durationSeconds, session.type === 'pstn_outbound');
+        costTracker_js_1.CostAndPrivacyTracker.recordCallCompleted(session.provider, durationSeconds, false);
         // Remove from active worker sessions
         for (const [key, ws] of this.activeSessions.entries()) {
             if (ws.sessionId.includes(callId)) {

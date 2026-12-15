@@ -4,8 +4,9 @@ import { LiveKitTokenService } from '../livekit/tokenService.js';
 import { OpenAIRealtimeBridge } from '../agent/openaiRealtimeBridge.js';
 import { AICallScheduler } from '../queue/aiCallScheduler.js';
 import { config } from '../config/index.js';
-import { buildCoachSystemPrompt } from '../agent/coachPrompt.js';
 import { SarvamService } from '../services/sarvamService.js';
+import { CallService } from '../services/callService.js';
+import { HealthMemoryEngine } from '../services/healthMemoryEngine.js';
 import { OnboardingSessionService } from '../onboarding/sessionService.js';
 import { buildOnboardingGreeting } from '../onboarding/onboardingCoach.js';
 
@@ -19,6 +20,7 @@ aiCallRouter.post('/schedule', async (req: Request, res: Response): Promise<void
   try {
     const {
       userId = (req as any).userId,
+      callId: requestedCallId,
       scheduledTime, // ISO string or unix ms
       topic = 'General Wellness & Nutrition Check-in',
       language = 'English',
@@ -40,7 +42,9 @@ aiCallRouter.post('/schedule', async (req: Request, res: Response): Promise<void
       return;
     }
 
-    const callId = `call_${userId}_${Date.now()}`;
+    const callId = typeof requestedCallId === 'string' && requestedCallId.trim()
+      ? requestedCallId.trim()
+      : `call_${userId}_${Date.now()}`;
     const roomName = `room_${userId}_${Date.now()}`;
 
     const session: CallSession = {
@@ -49,7 +53,7 @@ aiCallRouter.post('/schedule', async (req: Request, res: Response): Promise<void
       userId,
       type: 'in_app',
       status: 'scheduled',
-      provider: config.voiceProvider as 'gemini' | 'openai',
+      provider: config.voiceProvider as 'sarvam' | 'gemini' | 'openai',
       transcript: [],
       attemptNumber: 0,
       summary: `Scheduled call: ${topic} (${language})`,
@@ -61,7 +65,18 @@ aiCallRouter.post('/schedule', async (req: Request, res: Response): Promise<void
     (session as any).language = language;
 
     db.createCallSession(session);
-    console.log(`[AICallRoutes] Scheduled call ${callId} for ${scheduledDate.toISOString()}`);
+    const dbId = await AICallScheduler.persistScheduledCall({
+      callId,
+      roomName,
+      userId,
+      scheduledTime: scheduledDate.toISOString(),
+      topic,
+      language,
+    });
+    if (dbId) {
+      (session as any).scheduledCallDbId = dbId;
+    }
+    console.log(`[AICallRoutes] Scheduled in-app call ${callId} for ${scheduledDate.toISOString()}`);
 
     res.json({
       success: true,
@@ -77,24 +92,14 @@ aiCallRouter.post('/schedule', async (req: Request, res: Response): Promise<void
  * 2. GET /api/ai-calls/upcoming
  * Fetches upcoming scheduled calls for the user.
  */
-aiCallRouter.get('/upcoming', (req: Request, res: Response): void => {
+aiCallRouter.get('/upcoming', async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req.query.userId as string) || (req as any).userId;
     if (!userId) {
       res.status(400).json({ error: 'userId is required' });
       return;
     }
-    const list: any[] = [];
-
-    for (const session of (db as any).callSessions.values()) {
-      if (session.userId === userId && (session.status === 'scheduled' || session.status === 'ringing')) {
-        list.push(session);
-      }
-    }
-
-    // Sort by scheduledTime ascending
-    list.sort((a, b) => new Date(a.scheduledTime || 0).getTime() - new Date(b.scheduledTime || 0).getTime());
-
+    const list = await AICallScheduler.getUpcomingCallsForUser(userId);
     res.json({ success: true, upcoming: list });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -105,14 +110,14 @@ aiCallRouter.get('/upcoming', (req: Request, res: Response): void => {
  * 3. GET /api/ai-calls/active-incoming
  * Checks if there is an active ringing incoming call for the user.
  */
-aiCallRouter.get('/active-incoming', (req: Request, res: Response): void => {
+aiCallRouter.get('/active-incoming', async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req.query.userId as string) || (req as any).userId;
     if (!userId) {
       res.status(400).json({ error: 'userId is required' });
       return;
     }
-    const ringingCall = AICallScheduler.getActiveRingingCall(userId);
+    const ringingCall = await AICallScheduler.getActiveRingingCall(userId);
 
     if (ringingCall) {
       res.json({ success: true, hasIncomingCall: true, call: ringingCall });
@@ -162,32 +167,38 @@ aiCallRouter.post('/token', async (req: Request, res: Response): Promise<void> =
 
 /**
  * 5. POST /api/ai-calls/:id/accept
- * Accepts a call, marks it connected, and spins up the OpenAI Realtime AI session.
+ * Called when user answers an incoming/scheduled call:
+ * Sets up the call record, connects session/LiveKit tokens, preloads context, and returns personalized greeting.
  */
 aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<void> => {
   try {
     const callId = req.params.id;
     let session = db.getCallSession(callId);
+    const dbMeta = await AICallScheduler.resolveScheduledMetadata(callId);
 
     if (!session) {
-      // Auto-create in-app direct call session for immediate connection
-      const userId = (req.body?.userId as string) || (req.query?.userId as string) || (req as any).userId;
+      const userId = dbMeta?.userId || (req.body?.userId as string) || (req.query?.userId as string) || (req as any).userId;
       if (!userId) {
         res.status(400).json({ error: 'userId is required' });
         return;
       }
-      const roomName = `room_${userId}_${Date.now()}`;
+      const roomName = dbMeta?.roomName || `room_${userId}_${Date.now()}`;
       session = {
         id: callId,
         roomName,
         userId,
         type: 'in_app',
         status: 'connected',
-        provider: config.voiceProvider as 'gemini' | 'openai',
+        provider: config.voiceProvider as 'sarvam' | 'gemini' | 'openai',
         transcript: [],
         attemptNumber: 0,
-        summary: 'Direct Coaching Call',
+        summary: dbMeta ? `Scheduled call: ${dbMeta.topic}` : 'Direct Coaching Call',
       };
+      if (dbMeta) {
+        (session as any).topic = dbMeta.topic;
+        (session as any).language = dbMeta.language;
+        (session as any).scheduledCallDbId = dbMeta.dbId;
+      }
       db.createCallSession(session);
     }
 
@@ -199,7 +210,18 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
       startedAt,
     });
 
-    // Start OpenAI Realtime session for this room
+    const scheduledCallDbId = (session as any).scheduledCallDbId || dbMeta?.dbId || null;
+    await CallService.createOrGetCall({
+      callId: session.id,
+      userId: session.userId,
+      channel: 'app',
+      purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
+      scheduledCallId: scheduledCallDbId,
+    });
+    if (scheduledCallDbId || dbMeta) {
+      await AICallScheduler.updateScheduledCallOutcome(callId, 'completed', session.id);
+    }
+
     if (config.voiceProvider === 'openai' && config.openai.apiKey) {
       await OpenAIRealtimeBridge.startSession({
         callId: session.id,
@@ -211,13 +233,14 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
       });
     }
 
-    // Also get the LiveKit token for the accepting user
+    // Set up session tokens & resolve authoritative call mode once answered
     const tokenResult = await LiveKitTokenService.createCallSessionAndToken({
       userId: session.userId,
       callType: 'in_app',
-      providerOverride: 'gemini',
       callIdOverride: session.id,
       roomNameOverride: session.roomName,
+      purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
+      scheduledCallId: scheduledCallDbId || undefined,
     });
 
     if (!tokenResult.success && tokenResult.errorCode === 'SIGNUP_INCOMPLETE') {
@@ -229,9 +252,13 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
       return;
     }
 
+    // Preload health context in parallel so first spoken user turn has full memory immediately ready
+    const contextPromise = HealthMemoryEngine.getRelevantContext(session.userId, '').catch(() => null);
     const user = db.getUser(session.userId) || { name: 'there' };
-    const firstName = user.name ? user.name.split(' ')[0] : 'there';
-    const lang = (session as any).language || 'English';
+    const resolvedCtx = await contextPromise;
+    const contextFirstName = resolvedCtx?.contextPack?.profile?.first_name?.trim();
+    const firstName = contextFirstName || (user.name ? user.name.split(' ')[0] : 'there');
+    const lang = (session as any).language || dbMeta?.language || 'English';
 
     let greeting = `Hello ${firstName}! Coach Mack here. How is your energy and body feeling today?`;
     if (tokenResult.data?.callMode === 'onboarding_new' || tokenResult.data?.callMode === 'onboarding_resume') {
@@ -250,11 +277,16 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
       greeting = `नमस्ते ${firstName}! मैं Coach Mack हूँ। आज आप कैसा महसूस कर रहे हैं?`;
     }
 
-    db.appendTranscript(callId, 'coach', greeting);
+    await CallService.recordTurn({
+      callId: session.id,
+      userId: session.userId,
+      role: 'agent',
+      text: greeting,
+    });
 
     res.json({
       success: true,
-      message: 'Call accepted',
+      message: 'Call accepted and connected',
       call: db.getCallSession(callId),
       livekit: tokenResult.data,
       greeting,
@@ -359,7 +391,7 @@ aiCallRouter.post('/:id/user-message', async (req: Request, res: Response): Prom
  * 6. POST /api/ai-calls/:id/decline
  * Declines an incoming call.
  */
-aiCallRouter.post('/:id/decline', (req: Request, res: Response): void => {
+aiCallRouter.post('/:id/decline', async (req: Request, res: Response): Promise<void> => {
   try {
     const callId = req.params.id;
     AICallScheduler.clearRinging(callId);
@@ -369,6 +401,7 @@ aiCallRouter.post('/:id/decline', (req: Request, res: Response): void => {
       status: 'rejected',
       endedAt: new Date().toISOString(),
     });
+    await AICallScheduler.updateScheduledCallOutcome(callId, 'cancelled');
 
     res.json({ success: true, message: 'Call declined', call: updated });
   } catch (err: any) {
@@ -378,17 +411,23 @@ aiCallRouter.post('/:id/decline', (req: Request, res: Response): void => {
 
 /**
  * 7. POST /api/ai-calls/:id/end
- * Gracefully terminates an active call and records duration.
+ * Gracefully terminates an active call, records duration, and triggers post-call extraction.
  */
-aiCallRouter.post('/:id/end', (req: Request, res: Response): void => {
+aiCallRouter.post('/:id/end', async (req: Request, res: Response): Promise<void> => {
   try {
     const callId = req.params.id;
     AICallScheduler.clearRinging(callId);
     OpenAIRealtimeBridge.closeSession(callId);
 
     const session = db.getCallSession(callId);
+    await CallService.endCall({
+      callId,
+      userId: session?.userId,
+      reason: 'client_ended',
+    });
+
     if (!session) {
-      res.status(404).json({ error: 'Call session not found' });
+      res.json({ success: true, message: 'Call ended cleanly' });
       return;
     }
 
@@ -470,12 +509,12 @@ aiCallRouter.post('/push-token', (req: Request, res: Response): void => {
  */
 aiCallRouter.post('/trigger-test', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { userId = (req as any).userId, delaySeconds = 0 } = req.body;
+    const { userId = (req as any).userId, callId: reqCallId, delaySeconds = 0, topic, language } = req.body;
     if (!userId) {
       res.status(400).json({ error: 'userId is required' });
       return;
     }
-    const callId = `call_${userId}_${Date.now()}`;
+    const callId = typeof reqCallId === 'string' && reqCallId.trim() ? reqCallId.trim() : `call_${userId}_${Date.now()}`;
     const roomName = `room_${userId}_${Date.now()}`;
 
     const session: CallSession = {
@@ -484,12 +523,14 @@ aiCallRouter.post('/trigger-test', async (req: Request, res: Response): Promise<
       userId,
       type: 'in_app',
       status: 'scheduled',
-      provider: config.voiceProvider as 'gemini' | 'openai',
+      provider: config.voiceProvider as 'sarvam' | 'gemini' | 'openai',
       transcript: [],
       attemptNumber: 0,
-      summary: 'Immediate Test Incoming Call',
+      summary: topic || 'Immediate Test Incoming Call',
     };
     (session as any).scheduledTime = new Date(Date.now() + delaySeconds * 1000).toISOString();
+    if (topic) (session as any).topic = topic;
+    if (language) (session as any).language = language;
 
     db.createCallSession(session);
 

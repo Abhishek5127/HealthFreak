@@ -2,13 +2,15 @@ import { Queue, Worker, Job } from 'bullmq';
 import IORedis from 'ioredis';
 import { config } from '../config/index.js';
 import { db } from '../db/index.js';
-import { ExotelSipService } from '../sip/exotelSipService.js';
+import { AICallScheduler } from './aiCallScheduler.js';
 import { QuietHoursGuard } from './quietHoursGuard.js';
 
 export interface ScheduledCallPayload {
   userId: string;
-  phone?: string;
   preferredHourIST?: number;
+  scheduledTime?: string;
+  topic?: string;
+  language?: string;
   idempotencyKey: string;
   attemptNumber: number;
   maxAttempts: number;
@@ -120,39 +122,40 @@ export class ScheduledCallQueue {
   }
 
   /**
-   * Processes a scheduled call job.
+   * Processes a scheduled in-app call job (triggers incoming ring inside the HealthFreak app).
    */
   public static async processJob(payload: ScheduledCallPayload): Promise<{
     executed: boolean;
     status: string;
+    callId?: string;
     error?: string;
   }> {
     const user = db.getUser(payload.userId);
-    if (!user || !user.callingConsent || user.optedOut) {
-      return { executed: false, status: 'revoked', error: 'User opted out or revoked consent before call execution.' };
+    if (user && user.optedOut) {
+      return { executed: false, status: 'revoked', error: 'User opted out of automated calls.' };
     }
 
-    // Double check quiet hours right before dialing
-    const quietCheck = QuietHoursGuard.isQuietHours();
-    if (quietCheck.isQuiet) {
-      return {
-        executed: false,
-        status: 'deferred_quiet_hours',
-        error: 'Current time is within Indian quiet hours. Call deferred.',
-      };
-    }
+    const callId = `call_${payload.userId}_${Date.now()}`;
+    const roomName = `room_${payload.userId}_${Date.now()}`;
 
-    const result = await ExotelSipService.initiateOutboundCall({
+    db.createCallSession({
+      id: callId,
+      roomName,
       userId: payload.userId,
-      phone: payload.phone,
+      type: 'in_app',
+      status: 'scheduled',
+      provider: config.voiceProvider as 'sarvam' | 'gemini' | 'openai',
+      transcript: [],
       idempotencyKey: payload.idempotencyKey,
       attemptNumber: payload.attemptNumber,
+      summary: payload.topic || 'Scheduled Wellness Check-in',
     });
 
+    const triggered = await AICallScheduler.triggerIncomingCall(callId);
     return {
-      executed: result.success,
-      status: result.status,
-      error: result.error,
+      executed: triggered,
+      status: triggered ? 'ringing' : 'failed',
+      callId,
     };
   }
 }

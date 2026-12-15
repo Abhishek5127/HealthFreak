@@ -8,6 +8,8 @@ const openaiRealtimeBridge_js_1 = require("../agent/openaiRealtimeBridge.js");
 const aiCallScheduler_js_1 = require("../queue/aiCallScheduler.js");
 const index_js_2 = require("../config/index.js");
 const sarvamService_js_1 = require("../services/sarvamService.js");
+const callService_js_1 = require("../services/callService.js");
+const healthMemoryEngine_js_1 = require("../services/healthMemoryEngine.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
 exports.aiCallRouter = (0, express_1.Router)();
@@ -17,7 +19,7 @@ exports.aiCallRouter = (0, express_1.Router)();
  */
 exports.aiCallRouter.post('/schedule', async (req, res) => {
     try {
-        const { userId = req.userId, scheduledTime, // ISO string or unix ms
+        const { userId = req.userId, callId: requestedCallId, scheduledTime, // ISO string or unix ms
         topic = 'General Wellness & Nutrition Check-in', language = 'English', } = req.body;
         if (!userId) {
             res.status(400).json({ error: 'userId is required' });
@@ -32,7 +34,9 @@ exports.aiCallRouter.post('/schedule', async (req, res) => {
             res.status(400).json({ error: 'Invalid scheduledTime format' });
             return;
         }
-        const callId = `call_${userId}_${Date.now()}`;
+        const callId = typeof requestedCallId === 'string' && requestedCallId.trim()
+            ? requestedCallId.trim()
+            : `call_${userId}_${Date.now()}`;
         const roomName = `room_${userId}_${Date.now()}`;
         const session = {
             id: callId,
@@ -50,7 +54,18 @@ exports.aiCallRouter.post('/schedule', async (req, res) => {
         session.topic = topic;
         session.language = language;
         index_js_1.db.createCallSession(session);
-        console.log(`[AICallRoutes] Scheduled call ${callId} for ${scheduledDate.toISOString()}`);
+        const dbId = await aiCallScheduler_js_1.AICallScheduler.persistScheduledCall({
+            callId,
+            roomName,
+            userId,
+            scheduledTime: scheduledDate.toISOString(),
+            topic,
+            language,
+        });
+        if (dbId) {
+            session.scheduledCallDbId = dbId;
+        }
+        console.log(`[AICallRoutes] Scheduled in-app call ${callId} for ${scheduledDate.toISOString()}`);
         res.json({
             success: true,
             message: 'AI call scheduled successfully',
@@ -65,21 +80,14 @@ exports.aiCallRouter.post('/schedule', async (req, res) => {
  * 2. GET /api/ai-calls/upcoming
  * Fetches upcoming scheduled calls for the user.
  */
-exports.aiCallRouter.get('/upcoming', (req, res) => {
+exports.aiCallRouter.get('/upcoming', async (req, res) => {
     try {
         const userId = req.query.userId || req.userId;
         if (!userId) {
             res.status(400).json({ error: 'userId is required' });
             return;
         }
-        const list = [];
-        for (const session of index_js_1.db.callSessions.values()) {
-            if (session.userId === userId && (session.status === 'scheduled' || session.status === 'ringing')) {
-                list.push(session);
-            }
-        }
-        // Sort by scheduledTime ascending
-        list.sort((a, b) => new Date(a.scheduledTime || 0).getTime() - new Date(b.scheduledTime || 0).getTime());
+        const list = await aiCallScheduler_js_1.AICallScheduler.getUpcomingCallsForUser(userId);
         res.json({ success: true, upcoming: list });
     }
     catch (err) {
@@ -90,14 +98,14 @@ exports.aiCallRouter.get('/upcoming', (req, res) => {
  * 3. GET /api/ai-calls/active-incoming
  * Checks if there is an active ringing incoming call for the user.
  */
-exports.aiCallRouter.get('/active-incoming', (req, res) => {
+exports.aiCallRouter.get('/active-incoming', async (req, res) => {
     try {
         const userId = req.query.userId || req.userId;
         if (!userId) {
             res.status(400).json({ error: 'userId is required' });
             return;
         }
-        const ringingCall = aiCallScheduler_js_1.AICallScheduler.getActiveRingingCall(userId);
+        const ringingCall = await aiCallScheduler_js_1.AICallScheduler.getActiveRingingCall(userId);
         if (ringingCall) {
             res.json({ success: true, hasIncomingCall: true, call: ringingCall });
         }
@@ -144,20 +152,21 @@ exports.aiCallRouter.post('/token', async (req, res) => {
 });
 /**
  * 5. POST /api/ai-calls/:id/accept
- * Accepts a call, marks it connected, and spins up the OpenAI Realtime AI session.
+ * Called when user answers an incoming/scheduled call:
+ * Sets up the call record, connects session/LiveKit tokens, preloads context, and returns personalized greeting.
  */
 exports.aiCallRouter.post('/:id/accept', async (req, res) => {
     try {
         const callId = req.params.id;
         let session = index_js_1.db.getCallSession(callId);
+        const dbMeta = await aiCallScheduler_js_1.AICallScheduler.resolveScheduledMetadata(callId);
         if (!session) {
-            // Auto-create in-app direct call session for immediate connection
-            const userId = req.body?.userId || req.query?.userId || req.userId;
+            const userId = dbMeta?.userId || req.body?.userId || req.query?.userId || req.userId;
             if (!userId) {
                 res.status(400).json({ error: 'userId is required' });
                 return;
             }
-            const roomName = `room_${userId}_${Date.now()}`;
+            const roomName = dbMeta?.roomName || `room_${userId}_${Date.now()}`;
             session = {
                 id: callId,
                 roomName,
@@ -167,8 +176,13 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
                 provider: index_js_2.config.voiceProvider,
                 transcript: [],
                 attemptNumber: 0,
-                summary: 'Direct Coaching Call',
+                summary: dbMeta ? `Scheduled call: ${dbMeta.topic}` : 'Direct Coaching Call',
             };
+            if (dbMeta) {
+                session.topic = dbMeta.topic;
+                session.language = dbMeta.language;
+                session.scheduledCallDbId = dbMeta.dbId;
+            }
             index_js_1.db.createCallSession(session);
         }
         aiCallScheduler_js_1.AICallScheduler.clearRinging(callId);
@@ -177,7 +191,17 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
             status: 'connected',
             startedAt,
         });
-        // Start OpenAI Realtime session for this room
+        const scheduledCallDbId = session.scheduledCallDbId || dbMeta?.dbId || null;
+        await callService_js_1.CallService.createOrGetCall({
+            callId: session.id,
+            userId: session.userId,
+            channel: 'app',
+            purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
+            scheduledCallId: scheduledCallDbId,
+        });
+        if (scheduledCallDbId || dbMeta) {
+            await aiCallScheduler_js_1.AICallScheduler.updateScheduledCallOutcome(callId, 'completed', session.id);
+        }
         if (index_js_2.config.voiceProvider === 'openai' && index_js_2.config.openai.apiKey) {
             await openaiRealtimeBridge_js_1.OpenAIRealtimeBridge.startSession({
                 callId: session.id,
@@ -188,13 +212,14 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
                 },
             });
         }
-        // Also get the LiveKit token for the accepting user
+        // Set up session tokens & resolve authoritative call mode once answered
         const tokenResult = await tokenService_js_1.LiveKitTokenService.createCallSessionAndToken({
             userId: session.userId,
             callType: 'in_app',
-            providerOverride: 'gemini',
             callIdOverride: session.id,
             roomNameOverride: session.roomName,
+            purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
+            scheduledCallId: scheduledCallDbId || undefined,
         });
         if (!tokenResult.success && tokenResult.errorCode === 'SIGNUP_INCOMPLETE') {
             res.status(428).json({
@@ -204,9 +229,13 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
             });
             return;
         }
+        // Preload health context in parallel so first spoken user turn has full memory immediately ready
+        const contextPromise = healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(session.userId, '').catch(() => null);
         const user = index_js_1.db.getUser(session.userId) || { name: 'there' };
-        const firstName = user.name ? user.name.split(' ')[0] : 'there';
-        const lang = session.language || 'English';
+        const resolvedCtx = await contextPromise;
+        const contextFirstName = resolvedCtx?.contextPack?.profile?.first_name?.trim();
+        const firstName = contextFirstName || (user.name ? user.name.split(' ')[0] : 'there');
+        const lang = session.language || dbMeta?.language || 'English';
         let greeting = `Hello ${firstName}! Coach Mack here. How is your energy and body feeling today?`;
         if (tokenResult.data?.callMode === 'onboarding_new' || tokenResult.data?.callMode === 'onboarding_resume') {
             const resolution = await sessionService_js_1.OnboardingSessionService.resolveCallMode(session.userId);
@@ -225,10 +254,15 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
         else if (lang === 'Hindi') {
             greeting = `नमस्ते ${firstName}! मैं Coach Mack हूँ। आज आप कैसा महसूस कर रहे हैं?`;
         }
-        index_js_1.db.appendTranscript(callId, 'coach', greeting);
+        await callService_js_1.CallService.recordTurn({
+            callId: session.id,
+            userId: session.userId,
+            role: 'agent',
+            text: greeting,
+        });
         res.json({
             success: true,
-            message: 'Call accepted',
+            message: 'Call accepted and connected',
             call: index_js_1.db.getCallSession(callId),
             livekit: tokenResult.data,
             greeting,
@@ -320,7 +354,7 @@ exports.aiCallRouter.post('/:id/user-message', async (req, res) => {
  * 6. POST /api/ai-calls/:id/decline
  * Declines an incoming call.
  */
-exports.aiCallRouter.post('/:id/decline', (req, res) => {
+exports.aiCallRouter.post('/:id/decline', async (req, res) => {
     try {
         const callId = req.params.id;
         aiCallScheduler_js_1.AICallScheduler.clearRinging(callId);
@@ -329,6 +363,7 @@ exports.aiCallRouter.post('/:id/decline', (req, res) => {
             status: 'rejected',
             endedAt: new Date().toISOString(),
         });
+        await aiCallScheduler_js_1.AICallScheduler.updateScheduledCallOutcome(callId, 'cancelled');
         res.json({ success: true, message: 'Call declined', call: updated });
     }
     catch (err) {
@@ -337,16 +372,21 @@ exports.aiCallRouter.post('/:id/decline', (req, res) => {
 });
 /**
  * 7. POST /api/ai-calls/:id/end
- * Gracefully terminates an active call and records duration.
+ * Gracefully terminates an active call, records duration, and triggers post-call extraction.
  */
-exports.aiCallRouter.post('/:id/end', (req, res) => {
+exports.aiCallRouter.post('/:id/end', async (req, res) => {
     try {
         const callId = req.params.id;
         aiCallScheduler_js_1.AICallScheduler.clearRinging(callId);
         openaiRealtimeBridge_js_1.OpenAIRealtimeBridge.closeSession(callId);
         const session = index_js_1.db.getCallSession(callId);
+        await callService_js_1.CallService.endCall({
+            callId,
+            userId: session?.userId,
+            reason: 'client_ended',
+        });
         if (!session) {
-            res.status(404).json({ error: 'Call session not found' });
+            res.json({ success: true, message: 'Call ended cleanly' });
             return;
         }
         const endedAt = new Date().toISOString();
@@ -421,12 +461,12 @@ exports.aiCallRouter.post('/push-token', (req, res) => {
  */
 exports.aiCallRouter.post('/trigger-test', async (req, res) => {
     try {
-        const { userId = req.userId, delaySeconds = 0 } = req.body;
+        const { userId = req.userId, callId: reqCallId, delaySeconds = 0, topic, language } = req.body;
         if (!userId) {
             res.status(400).json({ error: 'userId is required' });
             return;
         }
-        const callId = `call_${userId}_${Date.now()}`;
+        const callId = typeof reqCallId === 'string' && reqCallId.trim() ? reqCallId.trim() : `call_${userId}_${Date.now()}`;
         const roomName = `room_${userId}_${Date.now()}`;
         const session = {
             id: callId,
@@ -437,9 +477,13 @@ exports.aiCallRouter.post('/trigger-test', async (req, res) => {
             provider: index_js_2.config.voiceProvider,
             transcript: [],
             attemptNumber: 0,
-            summary: 'Immediate Test Incoming Call',
+            summary: topic || 'Immediate Test Incoming Call',
         };
         session.scheduledTime = new Date(Date.now() + delaySeconds * 1000).toISOString();
+        if (topic)
+            session.topic = topic;
+        if (language)
+            session.language = language;
         index_js_1.db.createCallSession(session);
         if (delaySeconds <= 0) {
             await aiCallScheduler_js_1.AICallScheduler.triggerIncomingCall(callId);

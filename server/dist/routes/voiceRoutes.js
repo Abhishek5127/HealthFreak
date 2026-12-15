@@ -5,7 +5,6 @@ exports.isSelfEcho = isSelfEcho;
 const express_1 = require("express");
 const genai_1 = require("@google/genai");
 const tokenService_js_1 = require("../livekit/tokenService.js");
-const exotelSipService_js_1 = require("../sip/exotelSipService.js");
 const scheduledCallQueue_js_1 = require("../queue/scheduledCallQueue.js");
 const index_js_1 = require("../db/index.js");
 const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
@@ -256,33 +255,10 @@ exports.voiceRouter.get('/console/events', requireDevConsoleEndpoints, (req, res
     const status = voiceAgentProcess_js_1.VoiceAgentProcess.getStatus();
     res.json({ success: true, events, status });
 });
-// 2. Outbound PSTN Call (Direct)
-exports.voiceRouter.post('/call/outbound', async (req, res) => {
-    try {
-        const { userId, phone, idempotencyKey } = req.body;
-        if (!userId) {
-            res.status(400).json({ error: 'userId is required' });
-            return;
-        }
-        const result = await exotelSipService_js_1.ExotelSipService.initiateOutboundCall({
-            userId,
-            phone,
-            idempotencyKey,
-        });
-        if (!result.success) {
-            res.status(400).json({ error: result.error, status: result.status });
-            return;
-        }
-        res.json(result);
-    }
-    catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-// 3. Schedule Outbound PSTN Call via BullMQ
+// 2. Schedule In-App Ringing Call via BullMQ
 exports.voiceRouter.post('/call/schedule', async (req, res) => {
     try {
-        const { userId, phone, preferredHourIST, idempotencyKey } = req.body;
+        const { userId, preferredHourIST, idempotencyKey, scheduledTime, topic, language } = req.body;
         if (!userId) {
             res.status(400).json({ error: 'userId is required' });
             return;
@@ -290,8 +266,10 @@ exports.voiceRouter.post('/call/schedule', async (req, res) => {
         const key = idempotencyKey || `sched_${userId}_${new Date().toISOString().slice(0, 10)}`;
         const result = await scheduledCallQueue_js_1.ScheduledCallQueue.scheduleCall({
             userId,
-            phone,
             preferredHourIST,
+            scheduledTime,
+            topic,
+            language,
             idempotencyKey: key,
             attemptNumber: 1,
             maxAttempts: 3,
@@ -333,11 +311,6 @@ exports.voiceRouter.post('/consent', (req, res) => {
         return;
     }
     res.json({ success: true, consent, timestamp: new Date().toISOString() });
-});
-// 6. Exotel / LiveKit SIP Webhook Handler
-exports.voiceRouter.post('/sip/webhook', (req, res) => {
-    const result = exotelSipService_js_1.ExotelSipService.handleStatusWebhook(req.body);
-    res.json(result);
 });
 // 7. Get Call Session Details & Transcript
 exports.voiceRouter.get('/call/:callId', (req, res) => {

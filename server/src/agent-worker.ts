@@ -180,11 +180,7 @@ export class HealthFreakVoiceAgentWorker {
     MemoryService.processSessionTranscript(callId);
 
     // Track usage
-    CostAndPrivacyTracker.recordCallCompleted(
-      session.provider,
-      durationSeconds,
-      session.type === 'pstn_outbound'
-    );
+    CostAndPrivacyTracker.recordCallCompleted(session.provider, durationSeconds, false);
 
     // Remove from active worker sessions
     for (const [key, ws] of this.activeSessions.entries()) {

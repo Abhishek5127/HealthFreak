@@ -55,7 +55,7 @@ export interface CallSession {
   id: string;
   roomName: string;
   userId: string;
-  type: 'in_app' | 'pstn_outbound';
+  type: 'in_app';
   status: 'scheduled' | 'initiating' | 'ringing' | 'connected' | 'completed' | 'busy' | 'rejected' | 'failed' | 'unanswered';
   provider: 'sarvam' | 'gemini' | 'openai';
   startedAt?: string;
@@ -67,7 +67,6 @@ export interface CallSession {
   idempotencyKey?: string;
   attemptNumber: number;
   failureReason?: string;
-  sipCallSid?: string;
 }
 
 import { seedSyntheticUsersForDb } from '../fixtures/syntheticUsers.js';
