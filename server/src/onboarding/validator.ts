@@ -69,11 +69,15 @@ const REFUSAL_RE =
   /\b(refuse|won'?t tell|will not tell|don'?t want to (tell|answer|share)|none of your business|skip this|not telling|nahi batana|nahi bataunga|nahi bataungi)\b/i;
 
 const EXPLICIT_NONE_RE =
-  /^(none|no|nothing|nil|na|n\/a|nope|nahi|nai|kuch nahi|koi nahi|no conditions|no pain|no injury|no injuries|no allergies|no food exclusions|no exclusions|no equipment|nothing like that|none of these|no surgery|no major illness|नहीं|कोई नहीं|कुछ नहीं|कोई बीमारी नहीं|कोई दर्द नहीं|कोई चोट नहीं)$/i;
+  /^(none|no|nothing|nil|na|n\/a|nope|nah|nahi|nai|kuch nahi|koi nahi|not really|nothing much|nothing too much|nothing serious|nothing major|no conditions|no pain|no injury|no injuries|no allergies|no food exclusions|no exclusions|no equipment|nothing like that|none of these|no surgery|no major illness|all good|sab theek|नहीं|कोई नहीं|कुछ नहीं|कोई बीमारी नहीं|कोई दर्द नहीं|कोई चोट नहीं)$/i;
 
 function hasExplicitNone(raw: string): boolean {
   if (EXPLICIT_NONE_RE.test(raw.trim())) return true;
-  if (/\b(no|none|nothing|nil|nope|nahi|nai|koi nahi|kuch nahi|none for both|neither|no conditions|no pain|no injury|no allergies|no exclusions)\b/i.test(raw)) {
+  if (
+    /\b(no|none|nothing|nil|nope|nah|nahi|nai|koi nahi|kuch nahi|kuch khaas nahi|zyada kuch nahi|koi dikkat nahi|koi problem nahi|not really|nothing too much|nothing much|nothing serious|nothing major|not at all|hardly anything|barely anything|all good|sab theek|none for both|neither|no conditions|no pain|no injury|no allergies|no exclusions)\b/i.test(
+      raw
+    )
+  ) {
     return true;
   }
   return /(नहीं|कोई\s*नहीं|कुछ\s*नहीं|बिल्कुल\s*नहीं|कोई\s+[\p{L}\p{M}]+\s*नहीं)/u.test(raw);
@@ -626,7 +630,7 @@ export function validateQuestionAnswer(params: {
     }
 
     case 'q05': {
-      const explicitNone = EXPLICIT_NONE_RE.test(raw) || ((Array.isArray(val) || Array.isArray(val?.medical_conditions)) && ((val?.medical_conditions || val)?.length === 0) && hasExplicitNone(raw));
+      const explicitNone = hasExplicitNone(raw) && cleanStringList(Array.isArray(val) ? val : val?.medical_conditions).length === 0;
       const list = explicitNone ? [] : cleanStringList(Array.isArray(val) ? val : val?.medical_conditions);
       if (!explicitNone && list.length === 0) {
         return {
@@ -634,10 +638,10 @@ export function validateQuestionAnswer(params: {
           verdict: 'incomplete',
           needsConfirmation: false,
           normalizedValue: null,
-          reason: 'Please say "none" explicitly if you have no medical conditions, or name any condition.',
+          reason: 'Please let me know if you have any medical conditions, or say none if you do not.',
         };
       }
-      const needsConfirm = !alreadyConfirmed;
+      const needsConfirm = !alreadyConfirmed && !explicitNone && (extraction.confidence ?? 1) < 0.7;
       return {
         accepted: true,
         verdict: 'valid',
@@ -649,37 +653,35 @@ export function validateQuestionAnswer(params: {
     }
 
     case 'q06': {
-      const explicitNone = EXPLICIT_NONE_RE.test(raw) || ((Array.isArray(val) || Array.isArray(val?.injuries)) && ((val?.injuries || val)?.length === 0) && hasExplicitNone(raw));
-      let injuries: Array<{ body_part: string; note: string }> = [];
-      if (!explicitNone) {
-        const rawArr = Array.isArray(val) ? val : Array.isArray(val?.injuries) ? val.injuries : [];
-        injuries = rawArr
-          .map((item: any) => {
-            if (typeof item === 'string') {
-              const bp = item.trim();
-              return bp && !EXPLICIT_NONE_RE.test(bp) ? { body_part: bp.toLowerCase(), note: raw || bp } : null;
-            }
-            if (item && typeof item === 'object') {
-              const bp = normalizeText(item.body_part).toLowerCase();
-              const note = normalizeText(item.note) || bp;
-              return bp && !EXPLICIT_NONE_RE.test(bp) ? { body_part: bp, note } : null;
-            }
-            return null;
-          })
-          .filter(Boolean) as Array<{ body_part: string; note: string }>;
+      const rawArr = Array.isArray(val) ? val : Array.isArray(val?.injuries) ? val.injuries : [];
+      const parsedInjuries = rawArr
+        .map((item: any) => {
+          if (typeof item === 'string') {
+            const bp = item.trim();
+            return bp && !EXPLICIT_NONE_RE.test(bp) && !hasExplicitNone(bp) ? { body_part: bp.toLowerCase(), note: raw || bp } : null;
+          }
+          if (item && typeof item === 'object') {
+            const bp = normalizeText(item.body_part).toLowerCase();
+            const note = normalizeText(item.note) || bp;
+            return bp && !EXPLICIT_NONE_RE.test(bp) && !hasExplicitNone(bp) ? { body_part: bp, note } : null;
+          }
+          return null;
+        })
+        .filter(Boolean) as Array<{ body_part: string; note: string }>;
 
-        if (injuries.length === 0) {
-          return {
-            accepted: false,
-            verdict: 'incomplete',
-            needsConfirmation: false,
-            normalizedValue: null,
-            reason: 'Please name the injured/painful body part (or say "none" if you have no pain or injury).',
-          };
-        }
+      const explicitNone = hasExplicitNone(raw) && parsedInjuries.length === 0;
+      const injuries = explicitNone ? [] : parsedInjuries;
+      if (!explicitNone && injuries.length === 0) {
+        return {
+          accepted: false,
+          verdict: 'incomplete',
+          needsConfirmation: false,
+          normalizedValue: null,
+          reason: 'Please name the injured/painful body part (or say "none" if you have no pain or injury).',
+        };
       }
 
-      const needsConfirm = !alreadyConfirmed;
+      const needsConfirm = !alreadyConfirmed && !explicitNone && (extraction.confidence ?? 1) < 0.7;
       return {
         accepted: true,
         verdict: 'valid',
@@ -732,7 +734,7 @@ export function validateQuestionAnswer(params: {
         symptoms,
         note: normalizeText(obj.note) || (doctorRestricted || symptoms.length > 0 ? raw : 'none'),
       };
-      const needsConfirm = !alreadyConfirmed;
+      const needsConfirm = !alreadyConfirmed && (doctorRestricted || symptoms.length > 0);
       return {
         accepted: true,
         verdict: 'valid',
@@ -775,7 +777,7 @@ export function validateQuestionAnswer(params: {
           };
         }
         const normalized = { has: true, what, when };
-        const needsConfirm = !alreadyConfirmed;
+        const needsConfirm = !alreadyConfirmed && (extraction.confidence ?? 1) < 0.7;
         return {
           accepted: true,
           verdict: 'valid',
@@ -787,12 +789,10 @@ export function validateQuestionAnswer(params: {
       }
 
       const normalized = { has: false };
-      const needsConfirm = !alreadyConfirmed;
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q09', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -856,7 +856,8 @@ export function validateQuestionAnswer(params: {
         allergies: allergiesOut,
         intolerances: Array.from(new Set(intolerancesOut)),
       };
-      const needsConfirm = !alreadyConfirmed;
+      const needsConfirm =
+        !alreadyConfirmed && (normalized.allergies.length > 0 || normalized.intolerances.length > 0);
       return {
         accepted: true,
         verdict: 'valid',

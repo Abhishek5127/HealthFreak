@@ -102,7 +102,7 @@ export const ONBOARDING_QUESTIONS: QuestionConfigEntry[] = [
     intent: 'Any diagnosed medical conditions such as diabetes, BP, thyroid, PCOS, asthma, pregnancy, or others? Explicit "none" gives [].',
     schema: { type: 'array', items: 'string' },
     validators: ['explicitNoneOrStringArray'],
-    confirm: 'always',
+    confirm: 'conditional',
     simplificationPrompts: [
       'Do you have any ongoing medical conditions like diabetes, high BP, thyroid, PCOS, asthma, or anything else?',
       'Have you been diagnosed with sugar, blood pressure, thyroid, breathing issues, or none of these?',
@@ -121,7 +121,7 @@ export const ONBOARDING_QUESTIONS: QuestionConfigEntry[] = [
       items: { body_part: 'string', note: 'string' },
     },
     validators: ['explicitNoneOrInjuryList'],
-    confirm: 'always',
+    confirm: 'conditional',
     simplificationPrompts: [
       'Do you have any joint pain or injury right now—like in your knee, back, neck, shoulder, or anywhere else?',
       'Does any body part hurt when you walk, bend, or lift—for example knee pain, lower back ache, or shoulder stiffness?',
@@ -145,7 +145,7 @@ export const ONBOARDING_QUESTIONS: QuestionConfigEntry[] = [
       required: ['doctor_restricted', 'symptoms', 'note'],
     },
     validators: ['bothPartsRequired'],
-    confirm: 'always',
+    confirm: 'conditional',
     simplificationPrompts: [
       'Two quick safety checks: has a doctor asked you to avoid exercise, and do you ever get chest pain, dizziness, or unusual breathlessness?',
       'First, any doctor restriction on exercise? Second, any chest pain, dizziness, or unusual breathlessness?',
@@ -169,7 +169,7 @@ export const ONBOARDING_QUESTIONS: QuestionConfigEntry[] = [
       required: ['has'],
     },
     validators: ['surgeryDetailsRequiredIfYes'],
-    confirm: 'always',
+    confirm: 'conditional',
     simplificationPrompts: [
       'Have you had any surgery or major illness recently? If yes, what was it and when?',
       'Any operations, hospitalisations, or major illnesses in the last year or two?',
@@ -192,7 +192,7 @@ export const ONBOARDING_QUESTIONS: QuestionConfigEntry[] = [
       required: ['allergies', 'intolerances'],
     },
     validators: ['bothAllergiesAndIntolerancesKnown', 'lactoseIsIntolerance'],
-    confirm: 'always',
+    confirm: 'conditional',
     simplificationPrompts: [
       'Do you have any food allergies, or any food intolerances like milk/lactose or gluten?',
       'Does any food trigger an allergic reaction or stomach trouble like milk, nuts, eggs, wheat, or anything else?',

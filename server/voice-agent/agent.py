@@ -122,9 +122,8 @@ def _build_instructions(context_pack: Optional[ContextPack] = None, is_anonymous
         "Use suggest_workout to retrieve safe exercises matched to the requested body part and filtered against open issues. "
         "Use create_plan_draft when the user has no active plan and agrees to create a draft.\n"
         "Wrap-up: Before ending the call, recap commitments made, confirm the next call time (if any), then end the call with the end_call tool.\n"
-        "Transcripts may contain mishearings or spelling variants. Before saving any meal, workout or health detail "
-        "with a tool, read back food names and quantities and get a yes. If unsure, ask instead of guessing.\n"
-        "Before calling update_issue_status to resolve or update an issue, read back a confirmation like 'Shoulder ab theek hai, main ise close kar doon?' and get a yes from the user.\n"
+        "Understand natural conversational phrasing directly — if you ask 'do you have any pain?' and the user says 'not really, nothing too much', 'nothing serious', 'nah', or 'kuch khaas nahi', accept it as no pain/issue and move right on without confirming back.\n"
+        "Save clearly stated meals, workouts, or health details directly with tools without annoying read-back confirmations. Only ask a short clarifying question if a critical count is genuinely ambiguous (like roti count) or before closing an existing issue with update_issue_status.\n"
         f"{gender_rule}"
     )
 

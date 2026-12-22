@@ -34,10 +34,10 @@ const migrationsDir = fs.existsSync(path.resolve(process.cwd(), 'src/db/migratio
 const SAMPLE_ANSWERS: Record<string, { value: any; raw: string; confirm?: boolean }> = {
   q01: { value: 'Reduce belly fat and feel more energetic daily', raw: 'Reduce belly fat and feel more energetic daily' },
   q02: { value: { has_target: true, description: 'Gradual 3 months', duration_weeks: 12 }, raw: 'Over the next 3 months' },
-  q05: { value: [], raw: 'none', confirm: true },
-  q06: { value: [], raw: 'none', confirm: true },
-  q07: { value: { doctor_restricted: false, symptoms: [], note: 'none' }, raw: 'No doctor restriction and no chest pain or dizziness', confirm: true },
-  q09: { value: { has: false }, raw: 'no', confirm: true },
+  q05: { value: [], raw: 'none' },
+  q06: { value: [], raw: 'none' },
+  q07: { value: { doctor_restricted: false, symptoms: [], note: 'none' }, raw: 'No doctor restriction and no chest pain or dizziness' },
+  q09: { value: { has: false }, raw: 'no' },
   q11: { value: { allergies: ['peanuts', 'marshmallows'], intolerances: ['lactose'] }, raw: 'Peanuts and marshmallows allergy, lactose intolerant', confirm: true },
   q13: { value: ['karela'], raw: 'karela' },
   q14: { value: ['family'], raw: 'family cooks at home' },
@@ -790,6 +790,24 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
         signupProfile: { age: 25, height_cm: 174, weight_kg: 74, target_weight_kg: 68 },
       });
       assert.strictEqual(validHindi.accepted, true);
+    });
+
+    await test('Extra: Colloquial negatives like "not really, nothing too much" accepted directly without re-confirmation', () => {
+      const q06Casual = validateQuestionAnswer({
+        questionId: 'q06',
+        extraction: {
+          question_id: 'q06',
+          verdict: 'valid',
+          value: [],
+          raw_utterance: 'not really, nothing too much',
+          reason: '',
+          confidence: 0.9,
+        },
+        signupProfile: { age: 26, height_cm: 175, weight_kg: 74, target_weight_kg: 68 },
+      });
+      assert.strictEqual(q06Casual.accepted, true);
+      assert.strictEqual(q06Casual.needsConfirmation, false);
+      assert.deepStrictEqual(q06Casual.normalizedValue, []);
     });
 
     await test('Stream endpoint (/api/voice/chat/stream with callId) routes onboarding calls cleanly without "aage bataun?"', async () => {
