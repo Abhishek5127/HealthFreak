@@ -527,8 +527,6 @@ export async function streamHealthCoachAI(params: {
       return { text: errorMsg, suggestions: ['Try asking again'] };
     }
   }
-
-  return { text: '', suggestions: [] };
 }
 
 export function isSelfEcho(userText: string, coachText: string): boolean {

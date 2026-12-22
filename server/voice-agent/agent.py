@@ -195,16 +195,16 @@ def _build_llm():
     Primary LiveKit Inference LLM with multi-provider fallback.
     Migration note: LiveKit lists `openai/gpt-4.1-mini` for OpenAI provider retirement on
     2027-01-14 (Azure on 2027-04-14) and provider pinning deprecation on 2027-03-01.
-    `LLM_REPLACEMENT_MODEL` configures an actively supported replacement (e.g. google/gemini-2.5-flash)
+    `LLM_REPLACEMENT_MODEL` configures an actively supported replacement (default google/gemini-3.5-flash-lite)
     and `sarvam.LLM` serves as regional fallback when SARVAM_API_KEY is available.
     """
     primary_model = os.getenv("LLM_MODEL", "openai/gpt-4.1-mini")
-    replacement_model = os.getenv("LLM_REPLACEMENT_MODEL", "google/gemini-2.5-flash")
+    replacement_model = os.getenv("LLM_REPLACEMENT_MODEL", "google/gemini-3.5-flash-lite")
     candidates = [inference.LLM(primary_model)]
-    if replacement_model and replacement_model != primary_model:
-        candidates.append(inference.LLM(replacement_model))
     if os.getenv("SARVAM_API_KEY"):
         candidates.append(sarvam.LLM(model=os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")))
+    if replacement_model and replacement_model != primary_model:
+        candidates.append(inference.LLM(replacement_model))
     if len(candidates) == 1:
         return candidates[0]
     return llm.FallbackAdapter(
