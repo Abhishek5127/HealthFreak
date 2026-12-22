@@ -393,7 +393,29 @@ export class LiveKitVoiceClient {
     this.cleanup();
     if (this.room) {
       try {
-        this.room.disconnect();
+        this.room.localParticipant?.setMicrophoneEnabled?.(false)?.catch?.(() => {});
+      } catch {}
+      try {
+        this.room.localParticipant?.audioTrackPublications?.forEach((pub: any) => {
+          try { pub.track?.stop?.(); } catch {}
+        });
+      } catch {}
+      try {
+        this.room.remoteParticipants?.forEach((rp: any) => {
+          rp.audioTrackPublications?.forEach((pub: any) => {
+            try {
+              const detached = pub.track?.detach?.();
+              if (Array.isArray(detached)) {
+                detached.forEach((el: any) => {
+                  try { el.pause?.(); el.srcObject = null; el.remove?.(); } catch {}
+                });
+              }
+            } catch {}
+          });
+        });
+      } catch {}
+      try {
+        this.room.disconnect(true);
       } catch {}
       this.room = null;
     }
@@ -420,6 +442,8 @@ export class LiveKitVoiceClient {
     if (Platform.OS === 'web') {
       for (const el of this.attachedAudioElements) {
         try {
+          el.pause?.();
+          el.srcObject = null;
           el.remove();
         } catch {}
       }
