@@ -176,3 +176,5 @@ class CoachState:
     commitments: List[str] = field(default_factory=list)
     language: str = "hi-IN"
     is_anonymous: bool = False
+    room: Any = None
+    last_safety_validated_ts: float = 0.0

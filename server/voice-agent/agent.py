@@ -29,10 +29,16 @@ except ImportError:
 from livekit.agents import llm
 from livekit.agents.llm import ChatMessage, ToolError, function_tool
 from livekit.agents.voice import UserStateChangedEvent, ModelSettings
-from livekit.agents.voice.events import ConversationItemAddedEvent, UserInputTranscribedEvent
+from livekit.agents.voice.events import (
+    AgentStateChangedEvent,
+    ConversationItemAddedEvent,
+    MetricsCollectedEvent,
+    UserInputTranscribedEvent,
+)
 
 # Top-level plugin imports on main thread
 from livekit.plugins import sarvam, silero
+from sarvam_v4_tts import BulbulV4FlashTTS, OFFICIAL_SARVAM_TTS_WS_URL, resolve_bulbul_v4_speaker
 
 try:
     from livekit.plugins import noise_cancellation
@@ -130,25 +136,108 @@ def _build_instructions(context_pack: Optional[ContextPack] = None, is_anonymous
     return base
 
 def _build_stt():
-    stt_choice = os.getenv("STT_CHOICE", "sarvam").lower()
+    stt_choice = os.getenv("STT_CHOICE", "sarvam_realtime").lower()
     if stt_choice == "deepgram":
-        return inference.STT("deepgram/nova-3", language=os.getenv("STT_LANGUAGE", "hi"), extra_kwargs={"keyterm": FITNESS_KEYTERMS})
-    return sarvam.STT(model="saaras:v3", language="hi-IN", mode="codemix")
+        return inference.STT(
+            "deepgram/nova-3",
+            language=os.getenv("STT_LANGUAGE", "hi"),
+            extra_kwargs={"keyterm": FITNESS_KEYTERMS},
+        )
+    if stt_choice == "sarvam_legacy":
+        return sarvam.STT(
+            model=os.getenv("SARVAM_STT_MODEL", "saaras:v4"),
+            language=os.getenv("SARVAM_STT_LANGUAGE", "hi-IN"),
+            mode=os.getenv("SARVAM_STT_MODE", "codemix"),
+        )
+    # Primary: true streaming realtime STT via Saaras v4 (saaras:v4)
+    return sarvam.STTRealtime(
+        language=os.getenv("SARVAM_STT_LANGUAGE", "hi-IN"),
+        model=os.getenv("SARVAM_STT_MODEL", "saaras:v4"),
+        stream_type=os.getenv("SARVAM_STT_STREAM_TYPE", "fast"),
+        mode=os.getenv("SARVAM_STT_MODE", "codemix"),
+        endpointing=os.getenv("SARVAM_STT_ENDPOINTING", "vad"),
+        sample_rate=16000,
+        keyterms=FITNESS_KEYTERMS,
+        vad_min_speech_ms=int(os.getenv("SARVAM_VAD_MIN_SPEECH_MS", "120")),
+        vad_min_silence_ms=int(os.getenv("SARVAM_VAD_MIN_SILENCE_MS", "450")),
+    )
 
 def _build_tts():
     tts_choice = os.getenv("TTS_CHOICE", "sarvam").lower()
+    tts_model = os.getenv("SARVAM_TTS_MODEL", "bulbul:v3").lower()
     if tts_choice == "cartesia":
-        return inference.TTS("cartesia/sonic-3", voice=os.getenv("CARTESIA_HINDI_VOICE_ID", "default"), language="hi")
+        return inference.TTS(
+            "cartesia/sonic-3",
+            voice=os.getenv("CARTESIA_HINDI_VOICE_ID", "default"),
+            language="hi",
+        )
+    if tts_model == "bulbul:v4-flash":
+        # Custom adapter targeting official /text-to-speech/ws?model=bulbul:v4-flash
+        v4_speaker = resolve_bulbul_v4_speaker(os.getenv("SARVAM_V4_SPEAKER", "shubh_enhi_ads"))
+        return BulbulV4FlashTTS(
+            target_language_code=os.getenv("SARVAM_TTS_LANG", "hi-IN"),
+            speaker=v4_speaker,
+            pace=float(os.getenv("SARVAM_TTS_PACE", "1.0")),
+            temperature=float(os.getenv("SARVAM_TTS_TEMPERATURE", "0.6")),
+            ws_url=OFFICIAL_SARVAM_TTS_WS_URL,
+        )
+    # Default Phase 3 first target: retain bulbul:v3 + existing 'shubh' over persistent WebSocket
     return sarvam.TTS(
         model="bulbul:v3",
-        target_language_code="hi-IN",
+        target_language_code=os.getenv("SARVAM_TTS_LANG", "hi-IN"),
         speaker=os.getenv("SARVAM_SPEAKER", "shubh"),
-        pace=1.0,
-        temperature=0.6,
+        pace=float(os.getenv("SARVAM_TTS_PACE", "1.0")),
+        temperature=float(os.getenv("SARVAM_TTS_TEMPERATURE", "0.6")),
     )
 
-def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str | None = None) -> None:
-    last_user_turn = {"transcript": "", "language": stt_language, "start_time": 0.0}
+def _build_llm():
+    """
+    Primary LiveKit Inference LLM with multi-provider fallback.
+    Migration note: LiveKit lists `openai/gpt-4.1-mini` for OpenAI provider retirement on
+    2027-01-14 (Azure on 2027-04-14) and provider pinning deprecation on 2027-03-01.
+    `LLM_REPLACEMENT_MODEL` configures an actively supported replacement (e.g. google/gemini-2.5-flash)
+    and `sarvam.LLM` serves as regional fallback when SARVAM_API_KEY is available.
+    """
+    primary_model = os.getenv("LLM_MODEL", "openai/gpt-4.1-mini")
+    replacement_model = os.getenv("LLM_REPLACEMENT_MODEL", "google/gemini-2.5-flash")
+    candidates = [inference.LLM(primary_model)]
+    if replacement_model and replacement_model != primary_model:
+        candidates.append(inference.LLM(replacement_model))
+    if os.getenv("SARVAM_API_KEY"):
+        candidates.append(sarvam.LLM(model=os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")))
+    if len(candidates) == 1:
+        return candidates[0]
+    return llm.FallbackAdapter(
+        candidates,
+        attempt_timeout=float(os.getenv("LLM_ATTEMPT_TIMEOUT", "6.0")),
+        first_token_timeout=float(os.getenv("LLM_FIRST_TOKEN_TIMEOUT", "4.0")),
+        max_retry_per_llm=1,
+    )
+
+async def _publish_ui_event(coach_state: CoachState, event_type: str, payload: Dict[str, Any]) -> None:
+    room = getattr(coach_state, "room", None)
+    if room is None:
+        return
+    try:
+        envelope = json.dumps({"type": event_type, **payload}, ensure_ascii=False).encode("utf-8")
+        await room.local_participant.publish_data(
+            envelope,
+            reliable=True,
+            topic="healthfreak_events",
+        )
+    except Exception as err:
+        logger.warning(f"Non-fatal DataChannel publish failure ({event_type}): {err}")
+
+def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str | None = None, coach_state: Optional[CoachState] = None) -> None:
+    last_user_turn: Dict[str, Any] = {
+        "transcript": "",
+        "language": stt_language,
+        "speech_end_ts": 0.0,
+        "stt_final_ts": 0.0,
+        "llm_ttft_ms": None,
+        "tts_ttfa_ms": None,
+        "playback_start_ts": 0.0,
+    }
     turn_counter = {"index": 0}
 
     async def _send_transcript_turn(turn_idx: int, role: str, text: str) -> None:
@@ -168,13 +257,47 @@ def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str |
         except Exception as err:
             logger.warning(f"Non-fatal error persisting transcript turn {turn_idx}: {err}")
 
+    @session.on("user_state_changed")
+    def _on_user_state(ev: UserStateChangedEvent) -> None:
+        if getattr(ev, "old_state", None) == "speaking" and getattr(ev, "new_state", None) != "speaking":
+            last_user_turn["speech_end_ts"] = time.perf_counter()
+            last_user_turn["llm_ttft_ms"] = None
+            last_user_turn["tts_ttfa_ms"] = None
+            last_user_turn["playback_start_ts"] = 0.0
+
+    @session.on("metrics_collected")
+    def _on_metrics(ev: MetricsCollectedEvent) -> None:
+        m = getattr(ev, "metrics", None)
+        if m is None:
+            return
+        ttft = getattr(m, "ttft", None)
+        if isinstance(ttft, (int, float)) and ttft > 0:
+            last_user_turn["llm_ttft_ms"] = round(ttft * 1000.0, 1)
+        ttfb = getattr(m, "ttfb", None)
+        if isinstance(ttfb, (int, float)) and ttfb > 0:
+            last_user_turn["tts_ttfa_ms"] = round(ttfb * 1000.0, 1)
+
+    @session.on("agent_state_changed")
+    def _on_agent_state(ev: AgentStateChangedEvent) -> None:
+        if getattr(ev, "new_state", None) == "speaking" and last_user_turn["playback_start_ts"] == 0.0:
+            last_user_turn["playback_start_ts"] = time.perf_counter()
+            anchor = last_user_turn["speech_end_ts"] or last_user_turn["stt_final_ts"]
+            if anchor > 0:
+                ttfa_ms = round((last_user_turn["playback_start_ts"] - anchor) * 1000.0, 1)
+                logger.info(
+                    f"[Latency] TTFA={ttfa_ms}ms llm_ttft={last_user_turn['llm_ttft_ms']}ms tts_ttfb={last_user_turn['tts_ttfa_ms']}ms"
+                )
+
     @session.on("user_input_transcribed")
     def _on_transcript(ev: UserInputTranscribedEvent) -> None:
         if ev.is_final and ev.transcript.strip():
             transcript_text = ev.transcript.strip()
+            now_perf = time.perf_counter()
+            if last_user_turn["speech_end_ts"] == 0.0:
+                last_user_turn["speech_end_ts"] = now_perf
             last_user_turn["transcript"] = transcript_text
             last_user_turn["language"] = str(ev.language) if ev.language else stt_language
-            last_user_turn["start_time"] = time.time()
+            last_user_turn["stt_final_ts"] = now_perf
             record = {
                 "event": "user_speech",
                 "timestamp": time.time(),
@@ -200,14 +323,26 @@ def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str |
     def _on_item_added(ev: ConversationItemAddedEvent) -> None:
         if isinstance(ev.item, ChatMessage) and ev.item.role == "assistant":
             reply_text = (ev.item.text_content or "").strip()
-            latency = round(time.time() - last_user_turn["start_time"], 3) if last_user_turn["start_time"] > 0 else 0.0
+            now_perf = time.perf_counter()
+            anchor = last_user_turn["speech_end_ts"] or last_user_turn["stt_final_ts"]
+            total_latency = round(now_perf - anchor, 3) if anchor > 0 else 0.0
+            ttfa_sec = (
+                round(last_user_turn["playback_start_ts"] - anchor, 3)
+                if anchor > 0 and last_user_turn["playback_start_ts"] > 0
+                else None
+            )
             record = {
                 "event": "coach_reply",
                 "timestamp": time.time(),
                 "user_transcript": last_user_turn["transcript"],
                 "coach_reply": reply_text,
                 "stt_language": last_user_turn["language"],
-                "turn_latency_sec": latency,
+                "turn_latency_sec": total_latency,
+                "ttfa_sec": ttfa_sec,
+                "stt_delay_ms": round((last_user_turn["stt_final_ts"] - anchor) * 1000.0, 1) if anchor > 0 and last_user_turn["stt_final_ts"] >= anchor else None,
+                "safety_validated_ms": round((coach_state.last_safety_validated_ts - anchor) * 1000.0, 1) if coach_state and anchor > 0 and coach_state.last_safety_validated_ts >= anchor else None,
+                "llm_ttft_ms": last_user_turn["llm_ttft_ms"],
+                "tts_ttfb_ms": last_user_turn["tts_ttfb_ms"],
             }
             if os.getenv("DEV_TRANSCRIPT_LOG") == "1":
                 try:
@@ -216,7 +351,9 @@ def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str |
                         f.flush()
                 except Exception as err:
                     logger.warning(f"Failed to append to transcripts.jsonl: {err}")
-            last_user_turn["start_time"] = 0.0
+            last_user_turn["speech_end_ts"] = 0.0
+            last_user_turn["stt_final_ts"] = 0.0
+            last_user_turn["playback_start_ts"] = 0.0
 
             if reply_text:
                 turn_idx = turn_counter["index"]
@@ -335,6 +472,23 @@ class HealthFreakCoachAgent(Agent):
         self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage
     ) -> None:
         call_id = self.coach_state.call_id or "livekit"
+        text_lower = (new_message.text_content or "").lower()
+
+        # Deterministic safety gate BEFORE LLM/TTS playback
+        self.coach_state.last_safety_validated_ts = time.perf_counter()
+        red_flags = (
+            "chest pain", "chhati", "chhaati", "shortness of breath",
+            "saans nahi", "faint", "behoshi", "palpitation",
+        )
+        if any(flag in text_lower for flag in red_flags):
+            turn_ctx.add_message(
+                role="system",
+                content=[
+                    "CRITICAL EMERGENCY OVERRIDE: User reported a red-flag symptom. Stop all coaching immediately. Tell them simply and calmly to call 112 or go to the nearest emergency room right now, and stop exercises. Output nothing else."
+                ],
+            )
+            return
+
         if not self.coach_state.is_anonymous and self.coach_state.context_pack:
             pack = self.coach_state.context_pack
             first_name = pack.profile.first_name if (pack.profile.first_name and pack.profile.first_name != "Friend") else None
@@ -393,6 +547,8 @@ class HealthFreakCoachAgent(Agent):
                         data = await resp.json()
                         if data.get("success"):
                             logger.info(f"Successfully logged meal: {food_name}")
+                            if data.get("meal"):
+                                asyncio.create_task(_publish_ui_event(self.coach_state, "logged_meal", {"loggedMeal": data["meal"]}))
                             return f"बढ़िया! मैंने {quantity} {food_name} आपके {meal_type} में note कर लिया है।"
                     error_text = await resp.text()
                     logger.error(f"Failed to log meal (status {resp.status}): {error_text}")
@@ -432,6 +588,8 @@ class HealthFreakCoachAgent(Agent):
                         data = await resp.json()
                         if data.get("success"):
                             logger.info(f"Successfully logged workout: {exercise_name}")
+                            if data.get("workout"):
+                                asyncio.create_task(_publish_ui_event(self.coach_state, "logged_workout", {"workout": data["workout"]}))
                             return f"शाबाश! आपका {duration_minutes} मिनट का {exercise_name} session save हो गया है।"
                     error_text = await resp.text()
                     logger.error(f"Failed to log workout (status {resp.status}): {error_text}")
@@ -589,15 +747,21 @@ class HealthFreakCoachAgent(Agent):
                             return (
                                 "Doctor clearance is required before starting workouts. Please ask your doctor for clearance first, and once confirmed in the app your workouts will unlock."
                             )
+                        if data.get("workoutActivity"):
+                            asyncio.create_task(
+                                _publish_ui_event(
+                                    self.coach_state,
+                                    "workout_activity",
+                                    {"workoutActivity": data["workoutActivity"]},
+                                )
+                            )
+                            title = data["workoutActivity"].get("title", "Workout Plan")
+                            return f"WorkoutCard sent to the app ({title}). Reply in 1 short friendly sentence confirming the guided workout card is ready in the app; do NOT list sets or reps."
                         exercises = data.get("exercises", [])
                         if exercises:
-                            # Deliver two exercises per turn, then ask 'aage bataun?'
                             top2 = exercises[:2]
-                            details = []
-                            for ex in top2:
-                                details.append(f"{ex['name']}: {ex['sets']} sets of {ex['reps_or_seconds']} with {ex['rest_seconds']}s rest.")
-                            result_text = " ".join(details) + " aage bataun?"
-                            return result_text
+                            details = [ex["name"] for ex in top2]
+                            return f"Prepared {', '.join(details)} in your workout tab. Keep reply to 1 short sentence."
                     error_text = await resp.text()
                     logger.error(f"Failed to suggest workout ({resp.status}): {error_text}")
                     return "Workout suggestions fetch नहीं हो पाए।"
@@ -855,10 +1019,10 @@ async def entrypoint(ctx: JobContext) -> None:
     # Connect immediately so LiveKit does not trigger the 10-second room connection timeout warning
     await ctx.connect()
 
-    stt_language = os.getenv("STT_LANGUAGE", "hi")
+    stt_language = os.getenv("SARVAM_STT_LANGUAGE", os.getenv("STT_LANGUAGE", "hi"))
     stt_instance = _build_stt()
     tts_instance = _build_tts()
-    llm_instance = inference.LLM(os.getenv("LLM_MODEL", "openai/gpt-4.1-mini"))
+    llm_instance = _build_llm()
 
     is_console = cli.AgentsConsole.get_instance().enabled or ctx.room.name == "console-room"
 
@@ -899,16 +1063,19 @@ async def entrypoint(ctx: JobContext) -> None:
         logger.info("No dispatch metadata provided. Engaging anonymous mode.")
         is_anonymous = True
 
-    # 3. Context Pack + Authoritative Call Mode
+    # 3. Context Pack + Authoritative Call Mode (fetched in parallel where safe)
     context_pack = None
     onboarding_data = None
     call_mode = "normal"
     if not is_anonymous and call_id:
-        onboarding_data = await _fetch_onboarding_state(call_id)
+        onboarding_data, prefetched_pack = await asyncio.gather(
+            _fetch_onboarding_state(call_id),
+            _fetch_context_pack(call_id, user_id=validated_user_id),
+        )
         if onboarding_data and onboarding_data.get("mode"):
             call_mode = onboarding_data["mode"]
         if call_mode == "normal":
-            context_pack = await _fetch_context_pack(call_id, user_id=validated_user_id)
+            context_pack = prefetched_pack
 
     # 4. Typed Session Userdata
     coach_state = CoachState(
@@ -923,28 +1090,30 @@ async def entrypoint(ctx: JobContext) -> None:
         commitments=[],
         language=stt_language,
         is_anonymous=is_anonymous,
+        room=ctx.room,
     )
 
     turn_handling = TurnHandlingOptions(
         turn_detection=inference.TurnDetector(),
         endpointing={
             "mode": "dynamic",
-            "min_delay": 0.35,
-            "max_delay": 0.65,
+            "min_delay": 0.45,
+            "max_delay": 1.05,
             "alpha": 0.5,
         },
         interruption={
             "enabled": True,
             "mode": "adaptive",
-            "min_duration": 0.6,
+            "min_duration": 0.55,
             "min_words": 2,
             "resume_false_interruption": True,
-            "false_interruption_timeout": 1.2,
+            "false_interruption_timeout": 1.0,
         },
+        # Preemptive LLM enabled; preemptive TTS disabled until deterministic safety & final turn validate.
         preemptive_generation={
             "enabled": True,
-            "preemptive_tts": True,
-            "max_retries": 3,
+            "preemptive_tts": False,
+            "max_retries": 2,
         },
     )
 
@@ -957,7 +1126,7 @@ async def entrypoint(ctx: JobContext) -> None:
     )
     session.userdata = coach_state
 
-    _setup_eval_logging(session, stt_language, call_id=call_id)
+    _setup_eval_logging(session, stt_language, call_id=call_id, coach_state=coach_state)
 
     if call_id:
         async def _handle_shutdown():
