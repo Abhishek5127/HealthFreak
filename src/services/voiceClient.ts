@@ -442,6 +442,11 @@ export class VoiceClientService {
               onFinished();
               return;
             }
+            if (!this.turnFirstPlaybackRecorded && this.turnSpeechEndAt > 0) {
+              this.turnFirstPlaybackRecorded = true;
+              const ttfaMs = Date.now() - this.turnSpeechEndAt;
+              console.log(`[VoiceClient/Latency] ttfa_ms=${ttfaMs} source=web_audio`);
+            }
             await audio.play();
             return;
           }
@@ -791,13 +796,14 @@ export class VoiceClientService {
 
             if (this.silenceTimer) clearTimeout(this.silenceTimer);
 
+            const waitMs = finalTranscript.trim() ? 350 : 680;
             this.silenceTimer = setTimeout(() => {
               if (this.currentSpeechText.trim() && !this.isProcessingTurn) {
                 const phrase = this.currentSpeechText.trim();
                 this.currentSpeechText = '';
                 this.handleUserSpokenInput(phrase);
               }
-            }, 1400);
+            }, waitMs);
           }
         };
 
@@ -1444,6 +1450,10 @@ export class VoiceClientService {
 
     this.audioChunkQueue = [];
     this.isPlayingChunkQueue = false;
+    this.playbackEpoch += 1;
+    const turnEpoch = this.playbackEpoch;
+    this.turnSpeechEndAt = Date.now();
+    this.turnFirstPlaybackRecorded = false;
     this.currentStreamAbortController = new AbortController();
 
     this.userTranscript = text;
@@ -1459,17 +1469,19 @@ export class VoiceClientService {
         callId: this.callId || undefined,
         signal: this.currentStreamAbortController.signal,
         onTextDelta: (delta) => {
-          if (this.status === 'disconnected' || this.status === 'idle') return;
+          if (turnEpoch !== this.playbackEpoch || this.status === 'disconnected' || this.status === 'idle') return;
           this.status = 'speaking';
           this.coachTranscript += delta;
           this.notify();
         },
         onAudioChunk: (chunk) => {
-          if (this.status === 'disconnected' || this.status === 'idle') return;
-          this.enqueueAudioChunk(chunk);
+          if (turnEpoch !== this.playbackEpoch || this.status === 'disconnected' || this.status === 'idle') return;
+          this.enqueueAudioChunk(chunk, turnEpoch);
         },
         onComplete: (result) => {
-          if (this.isDisconnected()) return;
+          if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
+          const totalMs = this.turnSpeechEndAt > 0 ? Date.now() - this.turnSpeechEndAt : 0;
+          console.log(`[VoiceClient/Latency] speech_turn_complete_ms=${totalMs}`);
           if (result.signupIncomplete) {
             this.signupIncomplete = true;
             this.errorMessage = 'Please complete your signup profile first.';

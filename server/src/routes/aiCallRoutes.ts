@@ -237,8 +237,9 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
           })
         : Promise.resolve();
 
-    // Preload health context AND prewarm Bulbul v3 WebSocket in parallel before Turn 1 starts
+    // Preload health context AND prewarm Bulbul v3 WebSocket + Sarvam chat TLS in parallel before Turn 1 starts
     SarvamService.prewarmTtsSocket('shubh');
+    SarvamService.prewarmChatConnection();
     const [, , tokenResult, resolvedCtx] = await Promise.all([
       callRecordPromise,
       realtimeBridgePromise,

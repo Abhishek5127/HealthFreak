@@ -153,6 +153,11 @@ voiceRouter.post('/session', authenticateSupabaseToken as any, async (req: Reque
     const userId = (req as AuthenticatedRequest).userId!;
     const { providerOverride, purpose, scheduledCallId, client_state } = req.body;
 
+    if (SarvamService.isConfigured()) {
+      SarvamService.prewarmTtsSocket('shubh');
+      SarvamService.prewarmChatConnection();
+    }
+
     // Upsert client_state if provided so context pack has today's latest data
     if (client_state) {
       const localDate = client_state.local_date || new Date().toISOString().slice(0, 10);
@@ -777,31 +782,58 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   const effectiveUserId = resolvedAuthUserId || userId || '';
   const pool = SupabaseDb.getPool();
   const effectiveVoiceCallId = callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
-  const isLegacySyntheticInMem =
-    Boolean(effectiveUserId) &&
-    ((!SupabaseDb.isTestPool() && config.privacy.syntheticDataMode && effectiveUserId.startsWith('usr_')) ||
-      (!pool && config.privacy.syntheticDataMode));
+    const isLegacySyntheticInMem =
+      Boolean(effectiveUserId) &&
+      ((!SupabaseDb.isTestPool() && config.privacy.syntheticDataMode && effectiveUserId.startsWith('usr_')) ||
+        (!pool && config.privacy.syntheticDataMode));
 
-  // Parallelize user message persistence, profile name lookup, and voice call mode resolution
-  const saveUserMsgPromise = effectiveUserId
-    ? ChatPersistenceService.saveMessage({
+    const saveVoiceOrChatTurn = async (opts: {
+      speaker: 'user' | 'coach';
+      text: string;
+      messageId?: string;
+      provider?: string;
+      metadata?: any;
+    }) => {
+      if (!effectiveUserId || !opts.text?.trim()) return;
+      if (effectiveVoiceCallId) {
+        await CallService.recordTurn({
+          callId: effectiveVoiceCallId,
+          userId: effectiveUserId,
+          role: opts.speaker === 'coach' ? 'agent' : 'user',
+          text: opts.text,
+        });
+        return;
+      }
+      await ChatPersistenceService.saveMessage({
         userId: effectiveUserId,
-        speaker: 'user',
-        text: message,
-        messageId: userMessageId,
+        speaker: opts.speaker,
+        text: opts.text,
+        messageId: opts.messageId,
         sessionId,
-      })
-    : Promise.resolve();
+        provider: opts.provider,
+        metadata: opts.metadata,
+      });
+    };
 
-  const [_, dbNameRow, modeResolution] = await Promise.all([
-    saveUserMsgPromise,
-    pool && effectiveUserId
-      ? pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [effectiveUserId]).catch(() => ({ rows: [] as any[] }))
-      : Promise.resolve({ rows: [] as any[] }),
-    effectiveUserId && effectiveVoiceCallId && !isLegacySyntheticInMem
-      ? OnboardingSessionService.resolveCallMode(effectiveUserId)
-      : Promise.resolve(null),
-  ]);
+    // Fire-and-forget turn persistence (call_transcript_turns for calls, conversation_messages for text chats)
+    // so remote Postgres INSERT roundtrips never block safety validation or TTS streaming.
+    const saveUserMsgPromise = saveVoiceOrChatTurn({
+      speaker: 'user',
+      text: message,
+      messageId: userMessageId,
+    }).catch((err: any) => {
+      console.warn('[VoiceRoutes/Stream] Non-fatal user turn save warning:', err?.message);
+    });
+
+    const skipExtraNameQuery = Boolean(incomingUserName?.trim()) || !pool || !effectiveUserId;
+    const [dbNameRow, modeResolution] = await Promise.all([
+      skipExtraNameQuery
+        ? Promise.resolve({ rows: [] as any[] })
+        : pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [effectiveUserId]).catch(() => ({ rows: [] as any[] })),
+      effectiveUserId && effectiveVoiceCallId && !isLegacySyntheticInMem
+        ? OnboardingSessionService.resolveCallMode(effectiveUserId)
+        : Promise.resolve(null),
+    ]);
 
   let dbName = '';
   if (dbNameRow.rows[0]?.name) dbName = dbNameRow.rows[0].name.split(' ')[0];
@@ -860,14 +892,6 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
         }
 
         if (onbResult.coachReply) {
-          await ChatPersistenceService.saveMessage({
-            userId: effectiveUserId,
-            speaker: 'coach',
-            text: onbResult.coachReply,
-            messageId: coachMessageId,
-            sessionId,
-            provider: 'sarvam',
-          });
           await CallService.recordTurn({
             callId: effectiveVoiceCallId,
             userId: effectiveUserId,
@@ -944,12 +968,10 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
       ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`
       : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`;
     if (effectiveUserId) {
-      await ChatPersistenceService.saveMessage({
-        userId: effectiveUserId,
+      await saveVoiceOrChatTurn({
         speaker: 'coach',
         text: safetyReply,
         messageId: coachMessageId,
-        sessionId,
         provider: 'safety_guard',
       });
     }
@@ -1268,12 +1290,10 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   const finalCoachText = fullGeneratedText.trim();
   const saveCoachPromise =
     effectiveUserId && finalCoachText
-      ? ChatPersistenceService.saveMessage({
-          userId: effectiveUserId,
+      ? saveVoiceOrChatTurn({
           speaker: 'coach',
           text: finalCoachText,
           messageId: coachMessageId,
-          sessionId,
           provider: sarvamSuccess ? 'sarvam' : 'gemini',
           metadata: {
             ...(workoutForCard
@@ -1291,6 +1311,8 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
             ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
             suggestions,
           },
+        }).catch((err: any) => {
+          console.warn('[VoiceRoutes/Stream] Non-fatal coach turn save warning:', err?.message);
         })
       : Promise.resolve();
 
@@ -1303,7 +1325,8 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
   });
 
-  await Promise.all([ttsBuffer.flush(), saveCoachPromise]);
+  await ttsBuffer.flush();
+  void Promise.all([saveUserMsgPromise, saveCoachPromise]);
 
   sendEvent('audio_complete', { totalChunks: totalAudioChunks });
   const streamLatency = {
@@ -1336,13 +1359,42 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
     const resolvedAuthUserId = await ChatPersistenceService.resolveUserId(req, userId);
     const canonicalUserId = resolvedAuthUserId || userId || '';
 
-    if (canonicalUserId) {
+    const effectiveVoiceCallId =
+      req.body.callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
+
+    const persistChatOrCall = async (opts: {
+      speaker: 'user' | 'coach';
+      text: string;
+      messageId?: string;
+      provider?: string;
+      metadata?: any;
+    }) => {
+      if (!canonicalUserId || !opts.text?.trim()) return;
+      if (effectiveVoiceCallId) {
+        await CallService.recordTurn({
+          callId: effectiveVoiceCallId,
+          userId: canonicalUserId,
+          role: opts.speaker === 'coach' ? 'agent' : 'user',
+          text: opts.text,
+        });
+        return;
+      }
       await ChatPersistenceService.saveMessage({
         userId: canonicalUserId,
+        speaker: opts.speaker,
+        text: opts.text,
+        messageId: opts.messageId,
+        sessionId,
+        provider: opts.provider,
+        metadata: opts.metadata,
+      });
+    };
+
+    if (canonicalUserId) {
+      await persistChatOrCall({
         speaker: 'user',
         text: message,
         messageId: userMessageId,
-        sessionId,
       });
     }
 
@@ -1365,8 +1417,6 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
     const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
     const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
 
-    const effectiveVoiceCallId =
-      req.body.callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
     if (canonicalUserId && effectiveVoiceCallId) {
       const isLegacySyntheticInMem =
         (!SupabaseDb.isTestPool() && config.privacy.syntheticDataMode && canonicalUserId.startsWith('usr_')) ||
@@ -1400,6 +1450,14 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
             res.status(409).json({ text: '', staleCall: true, end: true });
             return;
           }
+          if (onbResult.coachReply) {
+            await CallService.recordTurn({
+              callId: effectiveVoiceCallId,
+              userId: canonicalUserId,
+              role: 'agent',
+              text: onbResult.coachReply,
+            });
+          }
           let audioBase64Onb: string | undefined;
           if (SarvamService.isConfigured() && onbResult.coachReply) {
             audioBase64Onb = await SarvamService.synthesizeSpeech(onbResult.coachReply, 'shubh');
@@ -1427,12 +1485,10 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
         ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`
         : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`;
       if (canonicalUserId) {
-        await ChatPersistenceService.saveMessage({
-          userId: canonicalUserId,
+        await persistChatOrCall({
           speaker: 'coach',
           text: safetyReply,
           messageId: coachMessageId,
-          sessionId,
           provider: 'safety_guard',
         });
       }
@@ -1576,12 +1632,10 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
       if (sarvamResult) {
         const finalSuggestions: string[] = [];
         if (canonicalUserId && sarvamResult.text) {
-          await ChatPersistenceService.saveMessage({
-            userId: canonicalUserId,
+          await persistChatOrCall({
             speaker: 'coach',
             text: sarvamResult.text,
             messageId: coachMessageId,
-            sessionId,
             provider: 'sarvam',
             metadata: {
               ...(workoutForCard
@@ -1720,12 +1774,10 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
     const finalReply = replyText.trim();
     const finalSuggestions: string[] = [];
     if (canonicalUserId && finalReply) {
-      await ChatPersistenceService.saveMessage({
-        userId: canonicalUserId,
+      await persistChatOrCall({
         speaker: 'coach',
         text: finalReply,
         messageId: coachMessageId,
-        sessionId,
         provider: 'gemini',
         metadata: {
           ...(workoutForCard
@@ -2489,7 +2541,7 @@ voiceRouter.post('/audio-turn-stream', authenticateSupabaseToken as any, async (
 
     sendEvent('transcript', { userTranscript, isEcho: false });
     const recordUserTurnPromise = callId
-      ? CallService.recordTurn({ callId, userId, role: 'user', text: userTranscript })
+      ? CallService.recordTurn({ callId, userId, role: 'user', text: userTranscript }).catch(() => {})
       : Promise.resolve();
 
     if (callMode === 'onboarding_new' || callMode === 'onboarding_resume') {
@@ -2591,7 +2643,6 @@ voiceRouter.post('/audio-turn-stream', authenticateSupabaseToken as any, async (
             recentHistory: cleanHistory,
           }).catch(() => ({ promptDirective: '' } as Awaited<ReturnType<typeof ConversationalLoggingService.processConversationalTurn>>))
         : Promise.resolve({ promptDirective: '' } as Awaited<ReturnType<typeof ConversationalLoggingService.processConversationalTurn>>),
-      recordUserTurnPromise,
     ]);
 
     if (needsHistRec && memAudioTurns.length <= 1 && audioTurnRows.rows.length > 1) {
@@ -2732,10 +2783,11 @@ voiceRouter.post('/audio-turn-stream', authenticateSupabaseToken as any, async (
     });
 
     const recordCoachPromise = callId
-      ? CallService.recordTurn({ callId, userId, role: 'agent', text: finalCoachText })
+      ? CallService.recordTurn({ callId, userId, role: 'agent', text: finalCoachText }).catch(() => {})
       : Promise.resolve();
 
-    await Promise.all([ttsBuffer.flush(), recordCoachPromise]);
+    await ttsBuffer.flush();
+    void Promise.all([recordUserTurnPromise, recordCoachPromise]);
 
     sendEvent('audio_complete', { totalChunks: totalAudioChunks });
     const audioStreamLatency = {

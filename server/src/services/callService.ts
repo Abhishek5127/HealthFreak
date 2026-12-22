@@ -36,6 +36,9 @@ export function resetMissingRecordingTablesCountForTesting(): void {
 }
 
 export class CallService {
+  private static recordQueues = new Map<string, Promise<void>>();
+  private static nextTurnIndexByCall = new Map<string, number>();
+
   /**
    * Ensures profile exists and creates/updates a calls record.
    * Can be used by both WebRTC/LiveKit and HTTP audio-turn pipelines.
@@ -101,39 +104,55 @@ export class CallService {
 
   /**
    * Persists a conversational turn to call_transcript_turns and in-memory session.
+   * Serialized per callId so fire-and-forget voice turns never collide or block audio responses.
    */
-  public static async recordTurn(params: TurnRecordParams): Promise<void> {
+  public static recordTurn(params: TurnRecordParams): Promise<void> {
     const { callId, userId, role, text } = params;
 
-    // In-memory transcript
+    // In-memory transcript immediately
     db.appendTranscript(callId, role === 'agent' ? 'coach' : 'user', text);
 
     const isSynthetic = !SupabaseDb.isTestPool() && (userId.startsWith('usr_syn') || config.privacy.syntheticDataMode);
     const pool = isSynthetic ? null : SupabaseDb.getPool();
 
-    if (pool) {
-      try {
-        // Determine turn index from existing turn count if not provided
-        let idx = params.turnIndex;
-        if (idx === undefined) {
-          const countRes = await pool.query(
-            `SELECT COUNT(*)::int AS count FROM call_transcript_turns WHERE call_id = $1`,
-            [callId]
-          );
-          idx = (countRes.rows[0]?.count || 0) + 1;
-        }
-
-        await pool.query(
-          `INSERT INTO call_transcript_turns (call_id, user_id, turn_index, role, text, created_at)
-           VALUES ($1, $2, $3, $4, $5, NOW())
-           ON CONFLICT (call_id, turn_index) DO UPDATE SET text = EXCLUDED.text;`,
-          [callId, userId, idx, role, text]
-        );
-      } catch (err: any) {
-        missingRecordingTablesCounter++;
-        console.error(`[CRITICAL CallService] Failed to persist transcript turn for call ${callId} (missing tables? count=${missingRecordingTablesCounter}):`, err.message);
-      }
+    if (!pool) {
+      return Promise.resolve();
     }
+
+    const prev = this.recordQueues.get(callId) || Promise.resolve();
+    const task = prev
+      .catch(() => {})
+      .then(async () => {
+        try {
+          let idx: number;
+          if (params.turnIndex !== undefined) {
+            idx = params.turnIndex;
+          } else {
+            let cachedNext = this.nextTurnIndexByCall.get(callId);
+            if (cachedNext === undefined) {
+              const countRes = await pool.query(
+                `SELECT COALESCE(MAX(turn_index), 0)::int AS max_idx FROM call_transcript_turns WHERE call_id = $1`,
+                [callId]
+              );
+              cachedNext = Number(countRes.rows[0]?.max_idx || 0) + 1;
+            }
+            idx = cachedNext;
+            this.nextTurnIndexByCall.set(callId, idx + 1);
+          }
+
+          await pool.query(
+            `INSERT INTO call_transcript_turns (call_id, user_id, turn_index, role, text, created_at)
+             VALUES ($1, $2, $3, $4, $5, NOW())
+             ON CONFLICT (call_id, turn_index) DO UPDATE SET text = EXCLUDED.text;`,
+            [callId, userId, idx, role, text]
+          );
+        } catch (err: any) {
+          missingRecordingTablesCounter++;
+          console.error(`[CRITICAL CallService] Failed to persist transcript turn for call ${callId} (missing tables? count=${missingRecordingTablesCounter}):`, err.message);
+        }
+      });
+    this.recordQueues.set(callId, task);
+    return task;
   }
 
   /**

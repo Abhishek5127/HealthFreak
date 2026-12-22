@@ -202,15 +202,15 @@ def _build_llm():
     replacement_model = os.getenv("LLM_REPLACEMENT_MODEL", "google/gemini-3.5-flash-lite")
     candidates = [inference.LLM(primary_model)]
     if os.getenv("SARVAM_API_KEY"):
-        candidates.append(sarvam.LLM(model=os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")))
+        candidates.append(sarvam.LLM(model=os.getenv("SARVAM_LLM_MODEL", "sarvam-105b-conversations")))
     if replacement_model and replacement_model != primary_model:
         candidates.append(inference.LLM(replacement_model))
     if len(candidates) == 1:
         return candidates[0]
     return llm.FallbackAdapter(
         candidates,
-        attempt_timeout=float(os.getenv("LLM_ATTEMPT_TIMEOUT", "6.0")),
-        first_token_timeout=float(os.getenv("LLM_FIRST_TOKEN_TIMEOUT", "4.0")),
+        attempt_timeout=float(os.getenv("LLM_ATTEMPT_TIMEOUT", "4.5")),
+        first_token_timeout=float(os.getenv("LLM_FIRST_TOKEN_TIMEOUT", "2.5")),
         max_retry_per_llm=1,
     )
 

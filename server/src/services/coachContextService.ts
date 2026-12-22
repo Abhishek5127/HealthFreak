@@ -100,6 +100,12 @@ interface CachedOrdinaryContext {
 }
 
 const ORDINARY_CACHE_TTL_MS = 45_000;
+const cacheInvalidationListeners = new Set<(userId: string) => void>();
+
+export function onCoachContextCacheInvalidated(cb: (userId: string) => void): () => void {
+  cacheInvalidationListeners.add(cb);
+  return () => cacheInvalidationListeners.delete(cb);
+}
 
 export class CoachContextService {
   // Strictly isolated per userId; holds ONLY ordinary slow-changing context.
@@ -116,6 +122,9 @@ export class CoachContextService {
   public static invalidateUserCache(userId: string): void {
     if (userId) {
       this.ordinaryCache.delete(userId);
+      for (const cb of cacheInvalidationListeners) {
+        try { cb(userId); } catch {}
+      }
     }
   }
 

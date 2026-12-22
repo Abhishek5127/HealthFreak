@@ -562,78 +562,114 @@ export class SarvamService {
     onToken: (token: string) => void;
     abortSignal?: AbortSignal;
     maxTokens?: number;
+    firstTokenTimeoutMs?: number;
   }): Promise<string> {
     const apiKey = this.getApiKey();
     if (!apiKey) throw new Error('Sarvam API key not configured');
 
-    const response = await fetch('https://api.sarvam.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'api-subscription-key': apiKey,
-      },
-      body: JSON.stringify({
-        model: config.sarvam?.chatModel || 'sarvam-105b-conversations',
-        messages: params.messages,
-        temperature: 0.6,
-        max_tokens: params.maxTokens || 320,
-        stream: true,
-      }),
-      signal: params.abortSignal,
-    });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`Sarvam streaming error (${response.status}): ${errText}`);
+    const localAbort = new AbortController();
+    const onParentAbort = () => localAbort.abort();
+    if (params.abortSignal) {
+      if (params.abortSignal.aborted) {
+        localAbort.abort();
+      } else {
+        params.abortSignal.addEventListener('abort', onParentAbort, { once: true });
+      }
     }
 
-    if (!response.body) {
-      throw new Error('Sarvam streaming response body is empty');
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let fullText = '';
-    let buffer = '';
+    const firstTokenTimeoutMs = params.firstTokenTimeoutMs ?? 4500;
+    let firstTokenTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      if (!localAbort.signal.aborted) {
+        localAbort.abort(new Error(`Sarvam first-token timeout (${firstTokenTimeoutMs}ms)`));
+      }
+    }, firstTokenTimeoutMs);
 
     try {
-      while (true) {
-        if (params.abortSignal?.aborted) {
-          await reader.cancel();
-          break;
-        }
+      const response = await fetch('https://api.sarvam.ai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-subscription-key': apiKey,
+        },
+        body: JSON.stringify({
+          model: config.sarvam?.chatModel || 'sarvam-105b-conversations',
+          messages: params.messages,
+          temperature: 0.6,
+          max_tokens: params.maxTokens || 320,
+          stream: true,
+        }),
+        signal: localAbort.signal,
+      });
 
-        const { done, value } = await reader.read();
-        if (done) break;
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Sarvam streaming error (${response.status}): ${errText}`);
+      }
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
+      if (!response.body) {
+        throw new Error('Sarvam streaming response body is empty');
+      }
 
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed || !trimmed.startsWith('data:')) continue;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let fullText = '';
+      let buffer = '';
 
-          const dataPayload = trimmed.slice(5).trim();
-          if (dataPayload === '[DONE]') continue;
+      try {
+        while (true) {
+          if (localAbort.signal.aborted) {
+            await reader.cancel();
+            break;
+          }
 
-          try {
-            const parsed = JSON.parse(dataPayload);
-            const delta = parsed.choices?.[0]?.delta?.content || '';
-            if (delta) {
-              fullText += delta;
-              params.onToken(delta);
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || !trimmed.startsWith('data:')) continue;
+
+            const dataPayload = trimmed.slice(5).trim();
+            if (dataPayload === '[DONE]') continue;
+
+            try {
+              const parsed = JSON.parse(dataPayload);
+              const delta = parsed.choices?.[0]?.delta?.content || '';
+              if (delta) {
+                if (firstTokenTimer) {
+                  clearTimeout(firstTokenTimer);
+                  firstTokenTimer = null;
+                }
+                fullText += delta;
+                params.onToken(delta);
+              }
+            } catch {
+              // Partial JSON chunk, will be resolved with next line
             }
-          } catch {
-            // Partial JSON chunk, will be resolved with next line
           }
         }
+      } finally {
+        reader.releaseLock();
       }
-    } finally {
-      reader.releaseLock();
-    }
 
-    return fullText;
+      if (localAbort.signal.aborted && !params.abortSignal?.aborted && !fullText) {
+        throw new Error(`Sarvam first-token timeout (${firstTokenTimeoutMs}ms)`);
+      }
+
+      return fullText;
+    } finally {
+      if (firstTokenTimer) {
+        clearTimeout(firstTokenTimer);
+        firstTokenTimer = null;
+      }
+      if (params.abortSignal) {
+        params.abortSignal.removeEventListener('abort', onParentAbort);
+      }
+    }
   }
 
   /**
@@ -780,12 +816,44 @@ export class SarvamService {
     }
   }
 
+  private static lastChatPrewarmAt = 0;
+
   public static prewarmTtsSocket(speaker: string = 'shubh', model?: string): void {
     const apiKey = this.getApiKey();
     if (!apiKey) return;
     const resolvedModel = model || config.sarvam?.ttsModel || 'bulbul:v3';
     const resolvedSpeaker = SarvamTtsWsPool.resolveSpeakerForModel(resolvedModel, speaker);
     SarvamTtsWsPool.prewarm(apiKey, resolvedModel, resolvedSpeaker);
+  }
+
+  /**
+   * Non-blocking TLS/HTTP connection warm-up for Sarvam Chat Completions so Turn 1 avoids cold handshake delay.
+   */
+  public static prewarmChatConnection(): void {
+    const apiKey = this.getApiKey();
+    if (!apiKey) return;
+    const now = Date.now();
+    if (now - this.lastChatPrewarmAt < 45000) return;
+    this.lastChatPrewarmAt = now;
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    fetch('https://api.sarvam.ai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-subscription-key': apiKey,
+      },
+      body: JSON.stringify({
+        model: config.sarvam?.chatModel || 'sarvam-105b-conversations',
+        messages: [{ role: 'user', content: 'ok' }],
+        max_tokens: 1,
+        temperature: 0,
+      }),
+      signal: ctrl.signal,
+    })
+      .then(() => clearTimeout(timer))
+      .catch(() => clearTimeout(timer));
   }
 
   /**
@@ -927,23 +995,38 @@ export class SentenceTTSBuffer {
     await this.pendingChain;
   }
 
+  private pendingEmitCount: number = 0;
+
   private extractNextSentence(): string | null {
     // Natural punctuation boundaries: '.', '!', '?', '।', or newline
     const match = this.buffer.match(/^(.*?[.!?।\n])\s+/s);
     if (match) {
       const sentence = match[1].trim();
       this.buffer = this.buffer.slice(match[0].length);
+      this.pendingEmitCount++;
       return sentence;
     }
 
-    // Secondary boundary: comma or semicolon with >= 6 words buffered so chunk 0 starts earlier
-    const words = this.buffer.trim().split(/\s+/);
-    if (words.length >= 6) {
-      const commaMatch = this.buffer.match(/^(.*?[,;])\s+/s);
+    const words = this.buffer.trim().split(/\s+/).filter(Boolean);
+    const commaMinWords = this.pendingEmitCount === 0 ? 4 : 6;
+    if (words.length >= commaMinWords) {
+      const commaMatch = this.buffer.match(/^(.*?[,;–—])\s+/s);
       if (commaMatch) {
         const sentence = commaMatch[1].trim();
         this.buffer = this.buffer.slice(commaMatch[0].length);
+        this.pendingEmitCount++;
         return sentence;
+      }
+    }
+
+    // For Chunk 0 only: flush after 7 complete words at a space boundary so TTFA starts immediately
+    if (this.pendingEmitCount === 0 && words.length >= 8 && /\s$/.test(this.buffer)) {
+      const splitIdx = this.buffer.lastIndexOf(' ', this.buffer.length - 1);
+      if (splitIdx > 0) {
+        const firstPhrase = this.buffer.slice(0, splitIdx).trim();
+        this.buffer = this.buffer.slice(splitIdx + 1);
+        this.pendingEmitCount++;
+        return firstPhrase;
       }
     }
 

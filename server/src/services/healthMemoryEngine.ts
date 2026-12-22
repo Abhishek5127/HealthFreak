@@ -4,7 +4,7 @@ import { db } from '../db/index.js';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { MemoryPurgeService } from '../coach/memory/purgeService.js';
 import { OnboardingSessionService, isExerciseClearancePending } from '../onboarding/sessionService.js';
-import { CoachContextPack, CoachContextService } from './coachContextService.js';
+import { CoachContextPack, CoachContextService, onCoachContextCacheInvalidated } from './coachContextService.js';
 
 export interface RetrievedHealthContext {
   activeIssues: Array<{
@@ -47,7 +47,27 @@ export interface ExtractedSymptom {
   rawMention: string;
 }
 
+const secondaryMemoryCache = new Map<
+  string,
+  {
+    historicalIssues: RetrievedHealthContext['historicalIssues'];
+    commitments: string[];
+    dbReports: any[];
+    cachedAt: number;
+  }
+>();
+const SECONDARY_MEMORY_TTL_MS = 45_000;
+
 export class HealthMemoryEngine {
+  private static cacheListenerRegistered = (() => {
+    onCoachContextCacheInvalidated((uid) => HealthMemoryEngine.invalidateSecondaryCache(uid));
+    return true;
+  })();
+
+  public static invalidateSecondaryCache(userId: string): void {
+    if (userId) secondaryMemoryCache.delete(userId);
+  }
+
   /**
    * Intelligently retrieves and ranks memories based on user message semantic context.
    * Execution budget: < 35 ms.
@@ -95,11 +115,14 @@ export class HealthMemoryEngine {
     let historicalIssues: RetrievedHealthContext['historicalIssues'] = [];
     let commitments: string[] = [];
 
-    // Run all independent DB lookups in ONE Promise.all and reuse builtPack.health_profile
-    // to eliminate duplicate health_profiles queries and serial waterfalls.
+    const cachedSec = secondaryMemoryCache.get(userId);
+    const hasFreshSecondary = Boolean(cachedSec && Date.now() - cachedSec.cachedAt < SECONDARY_MEMORY_TTL_MS);
+
+    // Run independent DB lookups in ONE Promise.all; when secondary cache is warm, reuse
+    // builtPack.open_issues (which is ALWAYS fetched fresh by CoachContextService) + cached notes/reports!
     const [builtPack, issuesRes, notesRes, dbReports] = await Promise.all([
       CoachContextService.buildContextPack(userId).catch(() => undefined),
-      pool
+      pool && !hasFreshSecondary
         ? pool
             .query(
               `SELECT id, title, category, severity, status, first_reported_at, last_mentioned_at, mention_count, resolved_at, notes
@@ -114,7 +137,7 @@ export class HealthMemoryEngine {
               return { rows: [] as any[] };
             })
         : Promise.resolve({ rows: [] as any[] }),
-      pool
+      pool && !hasFreshSecondary
         ? pool
             .query(
               `SELECT note FROM call_notes
@@ -127,33 +150,60 @@ export class HealthMemoryEngine {
               return { rows: [] as any[] };
             })
         : Promise.resolve({ rows: [] as any[] }),
-      userId && userId !== 'default'
+      hasFreshSecondary
+        ? Promise.resolve(cachedSec!.dbReports)
+        : userId && userId !== 'default'
         ? LabReportStore.getInstance().getReportsForUser(userId, 3).catch(() => [] as any[])
         : Promise.resolve([] as any[]),
     ]);
 
-    for (const row of issuesRes.rows) {
-      if (row.status === 'open' || row.status === 'improving') {
-        activeIssues.push({
-          id: row.id,
-          title: row.title,
-          category: row.category,
-          severity: row.severity,
-          firstReported: row.first_reported_at ? new Date(row.first_reported_at).toLocaleDateString() : 'earlier',
-          lastMentioned: row.last_mentioned_at ? new Date(row.last_mentioned_at).toLocaleDateString() : 'recently',
-          mentionCount: row.mention_count || 1,
-          notes: Array.isArray(row.notes) ? row.notes.slice(-2).map((n: any) => typeof n === 'string' ? n : n.text || JSON.stringify(n)) : [],
-        });
-      } else if (row.status === 'resolved') {
-        historicalIssues.push({
-          id: row.id,
-          title: row.title,
-          category: row.category,
-          resolvedAt: row.resolved_at ? new Date(row.resolved_at).toLocaleDateString() : 'earlier',
+    if (hasFreshSecondary && cachedSec) {
+      historicalIssues = [...cachedSec.historicalIssues];
+      commitments = [...cachedSec.commitments];
+      if (builtPack?.open_issues?.length) {
+        activeIssues = builtPack.open_issues.map((i) => ({
+          id: i.id,
+          title: i.title,
+          category: i.category,
+          severity: i.severity,
+          firstReported: i.last_mentioned || 'earlier',
+          lastMentioned: i.last_mentioned || 'recently',
+          mentionCount: 1,
+          notes: [],
+        }));
+      }
+    } else {
+      for (const row of issuesRes.rows) {
+        if (row.status === 'open' || row.status === 'improving') {
+          activeIssues.push({
+            id: row.id,
+            title: row.title,
+            category: row.category,
+            severity: row.severity,
+            firstReported: row.first_reported_at ? new Date(row.first_reported_at).toLocaleDateString() : 'earlier',
+            lastMentioned: row.last_mentioned_at ? new Date(row.last_mentioned_at).toLocaleDateString() : 'recently',
+            mentionCount: row.mention_count || 1,
+            notes: Array.isArray(row.notes) ? row.notes.slice(-2).map((n: any) => typeof n === 'string' ? n : n.text || JSON.stringify(n)) : [],
+          });
+        } else if (row.status === 'resolved') {
+          historicalIssues.push({
+            id: row.id,
+            title: row.title,
+            category: row.category,
+            resolvedAt: row.resolved_at ? new Date(row.resolved_at).toLocaleDateString() : 'earlier',
+          });
+        }
+      }
+      commitments = notesRes.rows.map((r: any) => r.note);
+      if (pool) {
+        secondaryMemoryCache.set(userId, {
+          historicalIssues,
+          commitments,
+          dbReports,
+          cachedAt: Date.now(),
         });
       }
     }
-    commitments = notesRes.rows.map((r: any) => r.note);
 
     // Relevance filtering: Only include orthopedic pain when relevant to movement or if user mentions pain
     if (isDietOrMeal && !isWorkoutOrMovement && !lower.includes('pain') && !lower.includes('knee')) {

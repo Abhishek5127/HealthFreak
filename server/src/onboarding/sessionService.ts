@@ -148,6 +148,8 @@ const DEFAULT_LOCK_TTL_SECONDS = parseInt(process.env.ONBOARDING_LOCK_TTL_SECOND
 const memSessions = new Map<string, OnboardingSessionRecord>();
 const memHealthProfiles = new Map<string, HealthProfileRecord>();
 const memLocks = new Map<string, Promise<unknown>>();
+const normalCallModeCache = new Map<string, { healthProfile: HealthProfileRecord; signupProfile: SignupContextProfile | null; cachedAt: number }>();
+const NORMAL_CALL_MODE_TTL_MS = 120_000;
 
 type PostCommitPlanHook = (userId: string, healthProfile: HealthProfileRecord) => Promise<void>;
 let postCommitPlanHook: PostCommitPlanHook | null = null;
@@ -159,6 +161,7 @@ export function registerPostCommitPlanHook(hook: PostCommitPlanHook): void {
 export function clearInMemoryOnboardingState(): void {
   memSessions.clear();
   memHealthProfiles.clear();
+  normalCallModeCache.clear();
 }
 
 export function isExerciseClearancePending(profile: HealthProfileRecord | null | undefined): boolean {
@@ -264,6 +267,7 @@ export function onOnboardingProfileMutated(cb: (userId: string) => void): () => 
 }
 
 function notifyProfileMutated(userId: string): void {
+  normalCallModeCache.delete(userId);
   for (const cb of profileMutationListeners) {
     try {
       cb(userId);
@@ -354,6 +358,16 @@ export class OnboardingSessionService {
     userId: string,
     fallbackSignupProfile?: SignupContextProfile
   ): Promise<CallRoutingResolution> {
+    const cachedNormal = normalCallModeCache.get(userId);
+    if (cachedNormal && Date.now() - cachedNormal.cachedAt < NORMAL_CALL_MODE_TTL_MS) {
+      return {
+        mode: 'normal',
+        signupProfile: cachedNormal.signupProfile || fallbackSignupProfile || null,
+        healthProfile: cachedNormal.healthProfile,
+        session: null,
+      };
+    }
+
     const [healthProfile, fetchedSignup] = await Promise.all([
       this.getHealthProfile(userId),
       this.getSignupProfile(userId),
@@ -361,6 +375,7 @@ export class OnboardingSessionService {
     const signupProfile = fetchedSignup || fallbackSignupProfile || null;
 
     if (healthProfile) {
+      normalCallModeCache.set(userId, { healthProfile, signupProfile, cachedAt: Date.now() });
       return {
         mode: 'normal',
         signupProfile,
