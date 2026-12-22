@@ -122,7 +122,9 @@
             "extraProguardRules": "-keep class expo.modules.gl.** { *; }\n-dontwarn expo.modules.gl.**"
           }
         }
-      ]
+      ],
+      "@livekit/react-native-expo-plugin",
+      "@config-plugins/react-native-webrtc"
     ],
     "owner": "decade5127",
     "extra": {

@@ -2025,7 +2025,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let livekitData: LiveKitTokenData | undefined;
     let greetingText = customGreeting;
     try {
-      const res = await AICallService.acceptCall(callId);
+      const res = await AICallService.acceptCall(callId, effectiveUserId);
       if (res?.livekit) livekitData = res.livekit;
       if (!greetingText && res?.greeting) greetingText = res.greeting;
     } catch {}

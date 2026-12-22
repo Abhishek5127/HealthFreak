@@ -29,7 +29,7 @@ import Animated, {
 import { Image } from 'expo-image';
 import { Typography } from '../../theme/typography';
 import { voiceClient, VoiceSessionState } from '../../services/voiceClient';
-import { livekitVoiceClient } from '../../services/livekitVoiceClient';
+import { livekitVoiceClient, LiveKitCallState } from '../../services/livekitVoiceClient';
 import { ScheduledAICall, AICallService, LiveKitTokenData } from '../../services/aiCallService';
 import { useApp } from '../../state/AppContext';
 
@@ -44,12 +44,15 @@ interface LiveKitVoiceCallScreenProps {
 
 export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   call,
+  livekitData,
   greeting,
   onCallEnded,
 }) => {
   const insets = useSafeAreaInsets();
-  const { userProfile } = useApp();
+  const { userProfile, openWorkoutActivity, fetchActivePlan } = useApp();
   const [sessionState, setSessionState] = useState<VoiceSessionState>(voiceClient.getState());
+  const [lkState, setLkState] = useState<LiveKitCallState>(livekitVoiceClient.getState());
+  const [activeTransport, setActiveTransport] = useState<'connecting' | 'livekit' | 'http_stream'>('connecting');
   const [isSpeakerMuted, setIsSpeakerMuted] = useState<boolean>(false);
 
   const waveScale1 = useSharedValue(1);
@@ -63,25 +66,27 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const callId = call?.id;
   const callUserId = call?.userId;
   const onCallEndedRef = useRef(onCallEnded);
+  const openWorkoutActivityRef = useRef(openWorkoutActivity);
+  const fetchActivePlanRef = useRef(fetchActivePlan);
   useEffect(() => {
     onCallEndedRef.current = onCallEnded;
-  }, [onCallEnded]);
+    openWorkoutActivityRef.current = openWorkoutActivity;
+    fetchActivePlanRef.current = fetchActivePlan;
+  }, [onCallEnded, openWorkoutActivity, fetchActivePlan]);
 
-  // Initialize and drive session using voiceClient (calibrated audio pipeline)
+  // Primary: Connect genuine LiveKit WebRTC when token + native WebRTC exist;
+  // Automatic Fallback: Phase 2 SSE/WS streaming voiceClient for Expo Go or WebRTC unavailability.
   useEffect(() => {
     if (!callId) return;
     isMountedRef.current = true;
-    voiceClient.unlockAudio();
+    let disposed = false;
 
     const currentProfile = userProfileRef.current;
     const userName = currentProfile?.name?.trim() ? currentProfile.name.trim().split(' ')[0] : '';
     const effectiveUserId = callUserId || currentProfile?.id || '';
 
-    // Allow dynamic time-aware Hinglish greeting when greeting prop is not explicitly passed
-    voiceClient.startSession(effectiveUserId, greeting || undefined, userName, callId);
-
     const handledEndRef = { current: false };
-    const unsubscribe = voiceClient.subscribe((state) => {
+    const unsubHttp = voiceClient.subscribe((state) => {
       if (isMountedRef.current) {
         setSessionState(state);
         if (state.signupIncomplete && !handledEndRef.current) {
@@ -98,16 +103,59 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
       }
     });
 
+    const unsubLk = livekitVoiceClient.subscribe((state) => {
+      if (isMountedRef.current) {
+        setLkState(state);
+      }
+    });
+
+    const unsubData = livekitVoiceClient.onDataEvent((ev) => {
+      if (!isMountedRef.current) return;
+      if (ev.type === 'workout_activity' && ev.workoutActivity) {
+        openWorkoutActivityRef.current(ev.workoutActivity, false);
+      } else if (ev.type === 'logged_meal' || ev.type === 'logged_workout') {
+        fetchActivePlanRef.current().catch(() => {});
+      }
+    });
+
+    const startHttpFallback = () => {
+      if (disposed || !isMountedRef.current) return;
+      setActiveTransport('http_stream');
+      voiceClient.unlockAudio();
+      voiceClient.startSession(effectiveUserId, greeting || undefined, userName, callId);
+    };
+
+    const initCall = async () => {
+      if (livekitData?.token && livekitData?.serverUrl && livekitVoiceClient.isWebRTCAvailable()) {
+        const res = await livekitVoiceClient.connect({
+          serverUrl: livekitData.serverUrl,
+          token: livekitData.token,
+          roomName: livekitData.roomName || call.roomName,
+        });
+        if (disposed || !isMountedRef.current) return;
+        if (res.connectedWebRTC) {
+          setActiveTransport('livekit');
+          return;
+        }
+      }
+      startHttpFallback();
+    };
+
+    initCall();
+
     return () => {
+      disposed = true;
       isMountedRef.current = false;
-      unsubscribe();
+      unsubHttp();
+      unsubLk();
+      unsubData();
       voiceClient.endSession();
       livekitVoiceClient.disconnect();
       try {
         Speech.stop().catch(() => {});
       } catch {}
     };
-  }, [callId, callUserId, greeting]);
+  }, [callId, callUserId, call?.roomName, livekitData?.token, livekitData?.serverUrl, livekitData?.roomName, greeting]);
 
   const formatDuration = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -137,9 +185,23 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     return () => sub.remove();
   }, [call.id, onCallEnded]);
 
+  const effectiveStatus =
+    activeTransport === 'livekit'
+      ? lkState.isAISpeaking
+        ? 'speaking'
+        : lkState.status === 'connected'
+        ? 'listening'
+        : lkState.status
+      : activeTransport === 'connecting'
+      ? 'connecting'
+      : sessionState.status;
+  const effectiveAudioLevel = activeTransport === 'livekit' ? lkState.audioLevel : sessionState.audioLevel;
+  const effectiveDuration = activeTransport === 'livekit' ? lkState.durationSeconds : sessionState.callDuration;
+  const effectiveMuted = activeTransport === 'livekit' ? lkState.isMuted : sessionState.isMuted;
+
   // Audio wave animation reactive to speaking state and amplitude
   useEffect(() => {
-    if (sessionState.status === 'speaking') {
+    if (effectiveStatus === 'speaking') {
       waveScale1.value = withRepeat(
         withSequence(
           withTiming(1.35, { duration: 600, easing: Easing.inOut(Easing.ease) }),
@@ -156,8 +218,8 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
         -1,
         true
       );
-    } else if (sessionState.status === 'listening') {
-      const extra = sessionState.audioLevel > 5 ? (sessionState.audioLevel / 100) * 0.5 : 0;
+    } else if (effectiveStatus === 'listening') {
+      const extra = effectiveAudioLevel > 5 ? (effectiveAudioLevel / 100) * 0.5 : 0;
       waveScale1.value = withRepeat(
         withSequence(
           withTiming(1.2 + extra, { duration: 1000, easing: Easing.inOut(Easing.ease) }),
@@ -178,7 +240,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
       waveScale1.value = withTiming(1.0, { duration: 400 });
       waveScale2.value = withTiming(1.0, { duration: 400 });
     }
-  }, [sessionState.status, sessionState.audioLevel, waveScale1, waveScale2]);
+  }, [effectiveStatus, effectiveAudioLevel, waveScale1, waveScale2]);
 
   const animatedWave1 = useAnimatedStyle(() => ({
     transform: [{ scale: waveScale1.value }],
@@ -192,7 +254,11 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
-    voiceClient.toggleMute();
+    if (activeTransport === 'livekit') {
+      livekitVoiceClient.toggleMute().catch(() => {});
+    } else {
+      voiceClient.toggleMute();
+    }
   };
 
   const handleToggleSpeaker = () => {
@@ -201,7 +267,9 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     } catch {}
     setIsSpeakerMuted((prev) => {
       const next = !prev;
-      if (next) {
+      if (activeTransport === 'livekit') {
+        livekitVoiceClient.setSpeakerMuted(next).catch(() => {});
+      } else if (next) {
         Speech.stop();
       }
       return next;
@@ -212,6 +280,9 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
+    if (activeTransport === 'livekit') {
+      return; // Native LiveKit WebRTC supports continuous full-duplex barge-in automatically
+    }
     voiceClient.unlockAudio();
     if (sessionState.status === 'speaking') {
       voiceClient.interrupt();
@@ -222,9 +293,9 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     }
   };
 
-  const isSpeaking = sessionState.status === 'speaking';
-  const isListening = sessionState.status === 'listening';
-  const isThinking = sessionState.status === 'connecting';
+  const isSpeaking = effectiveStatus === 'speaking';
+  const isListening = effectiveStatus === 'listening';
+  const isThinking = effectiveStatus === 'connecting';
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 20 }]}>
@@ -241,12 +312,12 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
           {isThinking
             ? 'Connecting...'
             : isSpeaking
-            ? `Speaking • ${formatDuration(sessionState.callDuration)}`
+            ? `Speaking • ${formatDuration(effectiveDuration)}`
             : isListening
-            ? sessionState.audioLevel > 15
-              ? `Listening... • ${formatDuration(sessionState.callDuration)}`
-              : formatDuration(sessionState.callDuration)
-            : formatDuration(sessionState.callDuration)}
+            ? effectiveAudioLevel > 15
+              ? `Listening... • ${formatDuration(effectiveDuration)}`
+              : formatDuration(effectiveDuration)
+            : formatDuration(effectiveDuration)}
         </Text>
       </View>
 
@@ -285,7 +356,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
             {isSpeaking
               ? 'Coach speaking...'
               : isListening
-              ? sessionState.audioLevel > 15
+              ? effectiveAudioLevel > 15
                 ? 'Listening to you...'
                 : 'Listening...'
               : isThinking
@@ -300,16 +371,16 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
         <View style={styles.controlsRow}>
           {/* Mute Microphone Toggle */}
           <Pressable
-            style={[styles.controlBtn, sessionState.isMuted && styles.controlBtnActiveMute]}
+            style={[styles.controlBtn, effectiveMuted && styles.controlBtnActiveMute]}
             onPress={handleToggleMute}
           >
-            {sessionState.isMuted ? (
+            {effectiveMuted ? (
               <MicOff size={26} color="#E04A4A" />
             ) : (
               <Mic size={26} color="#FFFFFF" />
             )}
-            <Text style={[styles.controlBtnLabel, sessionState.isMuted && styles.controlBtnLabelMuted]}>
-              {sessionState.isMuted ? 'Unmute' : 'Mute'}
+            <Text style={[styles.controlBtnLabel, effectiveMuted && styles.controlBtnLabelMuted]}>
+              {effectiveMuted ? 'Unmute' : 'Mute'}
             </Text>
           </Pressable>
 

@@ -147,6 +147,7 @@ aiCallRouter.post('/token', async (req: Request, res: Response): Promise<void> =
       providerOverride: 'gemini',
       callIdOverride: callId,
       roomNameOverride: roomName,
+      dispatchAgent: true,
     });
 
     if (!result.success) {
@@ -248,6 +249,7 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
         roomNameOverride: session.roomName,
         purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
         scheduledCallId: scheduledCallDbId || undefined,
+        dispatchAgent: true,
       }),
       HealthMemoryEngine.getRelevantContext(session.userId, '').catch(() => null),
     ]);
