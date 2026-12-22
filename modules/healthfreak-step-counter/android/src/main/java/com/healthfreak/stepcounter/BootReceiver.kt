@@ -17,7 +17,9 @@ class BootReceiver : BroadcastReceiver() {
         action == Intent.ACTION_DATE_CHANGED) {
       if (StepStorage.isBackgroundTrackingEnabled(context)) {
         StepJobScheduler.schedulePeriodicSync(context)
-        StepTrackingService.start(context)
+        StepWatchdogReceiver.scheduleNext(context)
+        StepTrackingService.startFromBackground(context)
+        StepTrackingService.syncHardwareSensor(context)
       }
     }
   }

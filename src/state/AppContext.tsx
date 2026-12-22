@@ -1925,7 +1925,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const requestPedometerPermission = async () => {
     triggerHaptic('impact');
     const granted = await pedometerService.requestPermission();
-    setPedometerState(pedometerService.getState());
+    const summary = await pedometerService.getCurrentTodaySummary().catch(() => pedometerService.getState());
+    setPedometerState(summary);
     return granted;
   };
 
@@ -2244,6 +2245,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn('[AppContext] Pedometer initialization failed:', err);
     });
 
+    let lastWeeklyKey = '';
     const unsubPedometer = pedometerService.subscribe((pState) => {
       setPedometerState(pState);
       sleepService.handlePedometerSteps(pState.steps, pState.date).catch(() => {});
@@ -2262,9 +2264,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setMetrics(computeProgressMetrics(pState.steps, acts));
         return acts;
       });
-      pedometerService.getWeeklyStepsData().then((wData) => {
-        setWeeklySteps(wData);
-      });
+      const weeklyKey = `${pState.date}:${pState.steps}`;
+      if (weeklyKey !== lastWeeklyKey) {
+        lastWeeklyKey = weeklyKey;
+        pedometerService.getWeeklyStepsData().then((wData) => {
+          setWeeklySteps(wData);
+        });
+      }
     });
 
     return () => {

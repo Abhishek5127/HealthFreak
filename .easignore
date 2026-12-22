@@ -1,0 +1,57 @@
+# Dependencies & Expo build caches
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.metro-health-check*
+
+# Local env files
+.env
+.env.*
+!.env.example
+
+# Generated native folders (re-generated on EAS via Continuous Native Generation)
+/ios
+/android
+**/.gradle/
+**/build/
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Debug & TypeScript build info
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.tsbuildinfo
+
+# macOS & IDE
+.DS_Store
+*.pem
+.vscode/
+.claude/
+
+# Non-mobile backend, dev tools, docs & scratch previews
+server/
+docs/
+tools/
+scripts/
+*.html
+*.docx
+*.exe
+*.dll
+*.so
+*.dylib
+*.pyc
+__pycache__/
+.venv/
+venv/
+dist-test/
+backups/
+*.jsonl
+eval_runs/
