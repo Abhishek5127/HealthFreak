@@ -6,6 +6,7 @@ import { MealStore } from '../db/mealStore.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { MealNutritionService } from './nutritionDatabase.js';
 import { BulkSyncService } from './bulkSyncService.js';
+import { CoachContextService } from './coachContextService.js';
 import { MealEntity, MealItemEntity } from '../types/healthMemory.js';
 import { FoodItem, MealAnalysisResult } from '../types/meal.js';
 
@@ -305,10 +306,10 @@ async function runStructuredJsonExtraction(systemPrompt: string, userMessage: st
 
 function isPureQuestionOrAdviceRequest(text: string): boolean {
   const t = text.toLowerCase().trim();
-  const hasIntakeVerb = /\b(i\s+(?:ate|eaten|had|have\s+had|finished|consumed|logged|took|grabbed|drank)|just\s+(?:ate|had|finished)|maine\s+.*?(?:khaya|khayi|piya)|(?:khaya|khayi|piya)\s+(?:hai|tha|mene|maine)|log\s+(?:this|my|a|me)?|add\s+(?:this|to\s+diary|to\s+macros)|update\s+(?:my\s+)?(?:food|meal|macros?|diet|calories|sleep)|slept\s+(?:from|at)|woke\s+up\s+at|soya\s+tha|uthi?\s+tha)\b/i.test(t);
+  const hasIntakeVerb = /\b(i\s+(?:ate|eaten|had|have\s+had|finished|consumed|logged|took|grabbed|drank)|just\s+(?:ate|had|finished)|maine\s+.*?(?:khaya|khayi|piya)|(?:khaya|khayi|piya)\s+(?:hai|tha|mene|maine|hun|hoon)|log\s+(?:this|my|a|me)?|add\s+(?:this|to\s+diary|to\s+macros)|update\s+(?:my\s+)?(?:food|meal|macros?|diet|calories|sleep)|slept\s+(?:from|at)|woke\s+up\s+at|soya\s+tha|soyi\s+thi|uthi?\s+tha|utha\s+tha)\b/i.test(t);
   if (hasIntakeVerb) return false;
 
-  return /\b(what\s+should|can\s+i\s+eat|should\s+i\s+eat|is\s+it\s+good|suggest|recommend|how\s+many\s+calories\s+in|benefits\s+of|make\s+(?:a\s+)?diet\s+plan|meal\s+plan|workout)\b/i.test(t);
+  return /\b(what\s+should|can\s+i\s+eat|should\s+i\s+eat|is\s+it\s+good|suggest|recommend|how\s+many\s+calories\s+in|benefits\s+of|make\s+(?:a\s+)?diet\s+plan|meal\s+plan|workout|kya\s+khau|kya\s+khaun|kya\s+khana|kya\s+lena|kya\s+piyu|batao|bataiye|options?|ideas?|summary|kaisa\s+rahega|theek\s+hai\s+kya|chahiye)\b/i.test(t) || t.endsWith('?');
 }
 
 function mightMentionFoodOrSleep(message: string, hasPendingClarification: boolean): boolean {
@@ -416,6 +417,12 @@ export class ConversationalLoggingService {
 
   public static clearPendingClarification(userId: string): void {
     if (userId) pendingMealClarifications.delete(userId);
+  }
+
+  public static shouldProcessTurn(userId: string, message: string): boolean {
+    if (!userId || !message?.trim()) return false;
+    const pending = this.getPendingClarification(userId);
+    return mightMentionFoodOrSleep(message, Boolean(pending));
   }
 
   /**
@@ -757,6 +764,7 @@ If the user did not report actual sleep start & wake times (just asking a questi
     const deepSleepMinutes = Math.round(spec.durationMinutes * 0.24);
     const remSleepMinutes = Math.round(spec.durationMinutes * 0.22);
     const lightSleepMinutes = Math.max(0, spec.durationMinutes - deepSleepMinutes - remSleepMinutes);
+    CoachContextService.invalidateUserCache(userId);
 
     return {
       id: sleepId,
@@ -1127,6 +1135,7 @@ Rules:
       await SupabaseDb.syncMeal({ ...memoryMeal, micronutrients, healthBenefits, considerations });
       await SupabaseDb.syncDailyMacroRollup(userId, localDate);
     }
+    CoachContextService.invalidateUserCache(userId);
 
     return clientMeal;
   }

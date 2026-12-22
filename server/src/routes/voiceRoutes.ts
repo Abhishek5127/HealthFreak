@@ -775,68 +775,73 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
 
   const resolvedAuthUserId = await ChatPersistenceService.resolveUserId(req, userId);
   const effectiveUserId = resolvedAuthUserId || userId || '';
+  const pool = SupabaseDb.getPool();
+  const effectiveVoiceCallId = callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
+  const isLegacySyntheticInMem =
+    Boolean(effectiveUserId) &&
+    ((!SupabaseDb.isTestPool() && config.privacy.syntheticDataMode && effectiveUserId.startsWith('usr_')) ||
+      (!pool && config.privacy.syntheticDataMode));
 
-  // Immediately persist user message to PostgreSQL as soon as it arrives
-  if (effectiveUserId) {
-    await ChatPersistenceService.saveMessage({
-      userId: effectiveUserId,
-      speaker: 'user',
-      text: message,
-      messageId: userMessageId,
-      sessionId,
-    });
-  }
+  // Parallelize user message persistence, profile name lookup, and voice call mode resolution
+  const saveUserMsgPromise = effectiveUserId
+    ? ChatPersistenceService.saveMessage({
+        userId: effectiveUserId,
+        speaker: 'user',
+        text: message,
+        messageId: userMessageId,
+        sessionId,
+      })
+    : Promise.resolve();
+
+  const [_, dbNameRow, modeResolution] = await Promise.all([
+    saveUserMsgPromise,
+    pool && effectiveUserId
+      ? pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [effectiveUserId]).catch(() => ({ rows: [] as any[] }))
+      : Promise.resolve({ rows: [] as any[] }),
+    effectiveUserId && effectiveVoiceCallId && !isLegacySyntheticInMem
+      ? OnboardingSessionService.resolveCallMode(effectiveUserId)
+      : Promise.resolve(null),
+  ]);
 
   let dbName = '';
-  const pool = SupabaseDb.getPool();
-  if (pool && effectiveUserId) {
-    try {
-      const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [effectiveUserId]);
-      if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
-    } catch { }
-  }
+  if (dbNameRow.rows[0]?.name) dbName = dbNameRow.rows[0].name.split(' ')[0];
   const user = effectiveUserId ? db.getUser(effectiveUserId) : null;
   const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
   const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
 
   // Route active voice call turns through authoritative onboarding state machine when in onboarding mode
-  const effectiveVoiceCallId = callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
-  if (effectiveUserId && effectiveVoiceCallId) {
-    const isLegacySyntheticInMem =
-      (!SupabaseDb.isTestPool() && config.privacy.syntheticDataMode && effectiveUserId.startsWith('usr_')) ||
-      (!pool && config.privacy.syntheticDataMode);
+  if (effectiveUserId && effectiveVoiceCallId && modeResolution) {
+    if (modeResolution.mode === 'signup_incomplete') {
+      sendEvent('response_complete', { durationMs: Date.now() - startTime, end: true, signupIncomplete: true });
+      res.end();
+      return;
+    }
+    if (modeResolution.mode === 'onboarding_new' || modeResolution.mode === 'onboarding_resume') {
+      let callStartedAt = new Date();
+      const memSess = db.getCallSession(effectiveVoiceCallId);
+      if (memSess?.startedAt) callStartedAt = new Date(memSess.startedAt);
 
-    if (!isLegacySyntheticInMem) {
-      const modeResolution = await OnboardingSessionService.resolveCallMode(effectiveUserId);
-      if (modeResolution.mode === 'signup_incomplete') {
-        sendEvent('response_complete', { durationMs: Date.now() - startTime, end: true, signupIncomplete: true });
-        res.end();
-        return;
-      }
-      if (modeResolution.mode === 'onboarding_new' || modeResolution.mode === 'onboarding_resume') {
-        await CallService.createOrGetCall({
+      const [, , completedCallsCount] = await Promise.all([
+        CallService.createOrGetCall({
           callId: effectiveVoiceCallId,
           userId: effectiveUserId,
           channel: 'app',
           purpose: 'checkin',
           callMode: modeResolution.mode,
-        });
-        if (!modeResolution.session?.active_call_id) {
-          await OnboardingSessionService.startOrResumeSession(effectiveUserId, effectiveVoiceCallId);
-        }
+        }),
+        !modeResolution.session?.active_call_id
+          ? OnboardingSessionService.startOrResumeSession(effectiveUserId, effectiveVoiceCallId)
+          : Promise.resolve(),
+        CallService.getCompletedCallsCount(effectiveUserId),
+      ]);
 
-        let callStartedAt = new Date();
-        const memSess = db.getCallSession(effectiveVoiceCallId);
-        if (memSess?.startedAt) callStartedAt = new Date(memSess.startedAt);
-
-        const completedCallsCount = await CallService.getCompletedCallsCount(effectiveUserId);
-        const limitDecision = CallLimitEnforcer.evaluateLimits({
-          callStartedAt,
-          completedCallsCount,
-          callMode: modeResolution.mode,
-          isCrisis: false,
-          isAlreadyEnded: false,
-        });
+      const limitDecision = CallLimitEnforcer.evaluateLimits({
+        callStartedAt,
+        completedCallsCount,
+        callMode: modeResolution.mode,
+        isCrisis: false,
+        isAlreadyEnded: false,
+      });
 
         const onbResult = await runOnboardingVoiceTurn({
           userId: effectiveUserId,
@@ -907,7 +912,6 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
         });
         res.end();
         return;
-      }
     }
   }
 
@@ -959,10 +963,7 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     return;
   }
 
-  // 2. Long-term contextual memory retrieval (< 35 ms)
-  const healthContext = await HealthMemoryEngine.getRelevantContext(effectiveUserId, message, activityContext);
-
-  // 3. Asynchronously ingest symptoms without blocking the response path
+  // 2. Parallelize context retrieval, voice transcript fallback recovery, and workout/logging classification
   HealthMemoryEngine.scheduleSymptomIngestion(effectiveUserId, message);
 
   let cleanHistory = history && Array.isArray(history) && history.length > 0
@@ -974,44 +975,78 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
       .filter((h: any) => h.content.length > 0)
     : [];
 
-  // Recover recent voice call transcript turns when a live call stream omits client history
-  if (cleanHistory.length === 0 && effectiveVoiceCallId) {
-    const memTurns = db.getCallSession(effectiveVoiceCallId)?.transcript || [];
-    if (memTurns.length > 0) {
-      cleanHistory = memTurns
-        .slice(-8)
-        .map((t: any) => ({
-          role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
-          content: String(t.text || '').trim(),
-        }))
-        .filter((t: any) => t.content.length > 0);
-    } else if (pool) {
-      try {
-        const tRes = await pool.query(
-          `SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 8;`,
-          [effectiveVoiceCallId]
-        );
-        const rows = [...tRes.rows].reverse();
-        cleanHistory = rows
-          .map((r: any) => ({
-            role: r.role === 'agent' ? 'assistant' : 'user',
-            content: String(r.text || '').trim(),
-          }))
-          .filter((t: any) => t.content.length > 0);
-      } catch {}
-    }
-    if (
-      cleanHistory.length > 0 &&
-      cleanHistory[cleanHistory.length - 1].role === 'user' &&
-      cleanHistory[cleanHistory.length - 1].content === message.trim()
-    ) {
-      cleanHistory.pop();
-    }
+  const needsHistoryRecovery = cleanHistory.length === 0 && Boolean(effectiveVoiceCallId);
+  const memTurns = needsHistoryRecovery && effectiveVoiceCallId ? db.getCallSession(effectiveVoiceCallId)?.transcript || [] : [];
+  if (needsHistoryRecovery && memTurns.length > 0) {
+    cleanHistory = memTurns
+      .slice(-8)
+      .map((t: any) => ({
+        role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
+        content: String(t.text || '').trim(),
+      }))
+      .filter((t: any) => t.content.length > 0);
   }
 
-  // 3b. If user asked Coach to recommend exercises / create a workout plan, build a real Workout Activity
-  let generatedWorkout: GeneratedWorkoutActivity | null = null;
-  if (effectiveUserId && isWorkoutCreationRequest(message)) {
+  const wantsWorkout = Boolean(effectiveUserId && isWorkoutCreationRequest(message));
+  const shouldLogTurn = Boolean(
+    effectiveUserId && !wantsWorkout && ConversationalLoggingService.shouldProcessTurn(effectiveUserId, message)
+  );
+
+  const [healthContext, recoveredRows, preGeneratedWorkout, preConvLog] = await Promise.all([
+    HealthMemoryEngine.getRelevantContext(effectiveUserId, message, activityContext),
+    needsHistoryRecovery && memTurns.length === 0 && pool && effectiveVoiceCallId
+      ? pool
+          .query(
+            `SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 8;`,
+            [effectiveVoiceCallId]
+          )
+          .catch(() => ({ rows: [] as any[] }))
+      : Promise.resolve({ rows: [] as any[] }),
+    wantsWorkout && (!needsHistoryRecovery || memTurns.length > 0)
+      ? WorkoutPlanService.generateAndSaveWorkoutActivity({
+          userId: effectiveUserId,
+          userMessage: message,
+          conversationHistory: cleanHistory,
+          mood: typeof mood === 'string' ? mood : activityContext?.mood,
+          source: 'ai_coach',
+        }).catch((wErr: any) => {
+          console.warn('[VoiceRoutes/Stream] Workout activity generation warning:', wErr?.message);
+          return null;
+        })
+      : Promise.resolve(null),
+    shouldLogTurn && (!needsHistoryRecovery || memTurns.length > 0)
+      ? ConversationalLoggingService.processConversationalTurn({
+          userId: effectiveUserId,
+          message,
+          channel: callId ? 'call' : 'chat',
+          recentHistory: cleanHistory,
+        }).catch((cErr: any) => {
+          console.warn('[VoiceRoutes/Stream] Conversational food/sleep logging warning:', cErr?.message);
+          return { promptDirective: '' } as Awaited<ReturnType<typeof ConversationalLoggingService.processConversationalTurn>>;
+        })
+      : Promise.resolve({ promptDirective: '' } as Awaited<ReturnType<typeof ConversationalLoggingService.processConversationalTurn>>),
+  ]);
+
+  if (needsHistoryRecovery && memTurns.length === 0 && recoveredRows.rows.length > 0) {
+    const rows = [...recoveredRows.rows].reverse();
+    cleanHistory = rows
+      .map((r: any) => ({
+        role: r.role === 'agent' ? 'assistant' : 'user',
+        content: String(r.text || '').trim(),
+      }))
+      .filter((t: any) => t.content.length > 0);
+  }
+  if (
+    needsHistoryRecovery &&
+    cleanHistory.length > 0 &&
+    cleanHistory[cleanHistory.length - 1].role === 'user' &&
+    cleanHistory[cleanHistory.length - 1].content === message.trim()
+  ) {
+    cleanHistory.pop();
+  }
+
+  let generatedWorkout: GeneratedWorkoutActivity | null = preGeneratedWorkout;
+  if (wantsWorkout && needsHistoryRecovery && memTurns.length === 0) {
     try {
       generatedWorkout = await WorkoutPlanService.generateAndSaveWorkoutActivity({
         userId: effectiveUserId,
@@ -1025,11 +1060,8 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
     }
   }
 
-  // 3c. Extract & log meals (with button clarification for uncounted staples) and sleep times
-  let convLog: Awaited<ReturnType<typeof ConversationalLoggingService.processConversationalTurn>> = {
-    promptDirective: '',
-  };
-  if (effectiveUserId && !generatedWorkout) {
+  let convLog = preConvLog;
+  if (shouldLogTurn && !generatedWorkout && needsHistoryRecovery && memTurns.length === 0) {
     try {
       convLog = await ConversationalLoggingService.processConversationalTurn({
         userId: effectiveUserId,
@@ -1737,30 +1769,30 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
       history,
     } = req.body;
 
-    let dbName = '';
-    const pool = SupabaseDb.getPool();
-    if (pool && userId) {
-      try {
-        const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
-        if (pRes.rows[0]?.name) dbName = pRes.rows[0].name.split(' ')[0];
-      } catch { }
-    }
-    const user = userId ? db.getUser(userId) : null;
-    const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
-    const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
-
     if (!audioBase64) {
       res.status(400).json({ error: 'audioBase64 is required' });
       return;
     }
 
-    // Authoritative server-side mode resolution (ignores any client-forced mode)
+    const pool = SupabaseDb.getPool();
     const isLegacySyntheticInMem =
       (!SupabaseDb.isTestPool() && config.privacy.syntheticDataMode && userId.startsWith('usr_')) ||
       (!pool && config.privacy.syntheticDataMode);
-    const modeResolution = isLegacySyntheticInMem
-      ? { mode: 'normal' as const, signupProfile: null, healthProfile: null, session: null }
-      : await OnboardingSessionService.resolveCallMode(userId);
+
+    // Parallelize profile name lookup + authoritative mode resolution
+    const [pRes, modeResolution] = await Promise.all([
+      pool && userId
+        ? pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]).catch(() => ({ rows: [] as any[] }))
+        : Promise.resolve({ rows: [] as any[] }),
+      isLegacySyntheticInMem
+        ? Promise.resolve({ mode: 'normal' as const, signupProfile: null, healthProfile: null, session: null })
+        : OnboardingSessionService.resolveCallMode(userId),
+    ]);
+
+    const dbName = pRes.rows[0]?.name ? pRes.rows[0].name.split(' ')[0] : '';
+    const user = userId ? db.getUser(userId) : null;
+    const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
+    const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
 
     if (modeResolution.mode === 'signup_incomplete') {
       res.status(428).json({
@@ -1780,22 +1812,27 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
     let isAlreadyEnded = false;
 
     const effectiveCallId = callId || `call_${userId}_audio`;
-    if (effectiveCallId) {
-      await CallService.createOrGetCall({
-        callId: effectiveCallId,
-        userId,
-        channel: 'app',
-        purpose: 'checkin',
-        callMode,
-      });
-      if (
-        !isLegacySyntheticInMem &&
-        (callMode === 'onboarding_new' || callMode === 'onboarding_resume') &&
-        !modeResolution.session?.active_call_id
-      ) {
-        await OnboardingSessionService.startOrResumeSession(userId, effectiveCallId);
-      }
-    }
+    const [, , callRowRes, completedCallsCount] = await Promise.all([
+      effectiveCallId
+        ? CallService.createOrGetCall({
+            callId: effectiveCallId,
+            userId,
+            channel: 'app',
+            purpose: 'checkin',
+            callMode,
+          })
+        : Promise.resolve(),
+      effectiveCallId &&
+      !isLegacySyntheticInMem &&
+      (callMode === 'onboarding_new' || callMode === 'onboarding_resume') &&
+      !modeResolution.session?.active_call_id
+        ? OnboardingSessionService.startOrResumeSession(userId, effectiveCallId)
+        : Promise.resolve(),
+      pool && userId && callId
+        ? pool.query('SELECT started_at, status FROM calls WHERE id = $1 LIMIT 1;', [callId]).catch(() => ({ rows: [] as any[] }))
+        : Promise.resolve({ rows: [] as any[] }),
+      CallService.getCompletedCallsCount(userId),
+    ]);
 
     const memSession = callId ? db.getCallSession(callId) : undefined;
     if (memSession?.startedAt) {
@@ -1805,19 +1842,12 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
       }
     }
 
-    if (pool && userId && callId) {
-      try {
-        const callRow = await pool.query('SELECT started_at, status FROM calls WHERE id = $1 LIMIT 1;', [callId]);
-        if (callRow.rows[0]?.started_at) {
-          callStartedAt = new Date(callRow.rows[0].started_at);
-          if (callRow.rows[0].status === 'completed') {
-            isAlreadyEnded = true;
-          }
-        }
-      } catch {}
+    if (callRowRes.rows[0]?.started_at) {
+      callStartedAt = new Date(callRowRes.rows[0].started_at);
+      if (callRowRes.rows[0].status === 'completed') {
+        isAlreadyEnded = true;
+      }
     }
-
-    const completedCallsCount = await CallService.getCompletedCallsCount(userId);
 
     const limitDecision = CallLimitEnforcer.evaluateLimits({
       callStartedAt,
@@ -1993,8 +2023,7 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
       return;
     }
 
-    // 5. Context Retrieval and Background Symptom Ingestion
-    const healthContext = await HealthMemoryEngine.getRelevantContext(userId, userTranscript);
+    // 5. Parallelize context retrieval, history recovery, and optional conversational food/sleep extraction
     HealthMemoryEngine.scheduleSymptomIngestion(userId, userTranscript);
 
     const sessionKey = callId || userId || 'default';
@@ -2011,36 +2040,50 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
         .filter((h: any) => h.content.length > 0)
       : [];
 
-    // Recover call transcript context if client did not send history (multi-turn call food clarification)
-    if (cleanHistory.length === 0 && callId) {
-      const memTurns = db.getCallSession(callId)?.transcript || [];
-      if (memTurns.length > 1) {
-        cleanHistory = memTurns.slice(-9, -1).map((t: any) => ({
-          role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
-          content: String(t.text || '').trim(),
-        })).filter((t: any) => t.content.length > 0);
-      } else if (pool) {
-        try {
-          const tRes = await pool.query(
-            `SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 9;`,
-            [callId]
-          );
-          const rows = [...tRes.rows].reverse();
-          if (rows.length > 1) {
-            cleanHistory = rows.slice(0, -1).map((r: any) => ({
-              role: r.role === 'agent' ? 'assistant' : 'user',
-              content: String(r.text || '').trim(),
-            })).filter((t: any) => t.content.length > 0);
-          }
-        } catch {}
-      }
+    const needsAudioHistRecovery = cleanHistory.length === 0 && Boolean(callId);
+    const memAudioTurns = needsAudioHistRecovery && callId ? db.getCallSession(callId)?.transcript || [] : [];
+    if (needsAudioHistRecovery && memAudioTurns.length > 1) {
+      cleanHistory = memAudioTurns.slice(-9, -1).map((t: any) => ({
+        role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
+        content: String(t.text || '').trim(),
+      })).filter((t: any) => t.content.length > 0);
     }
 
-    // 5b. Extract & log food/sleep mentioned on call into Postgres + app state
-    let convLog: Awaited<ReturnType<typeof ConversationalLoggingService.processConversationalTurn>> = {
-      promptDirective: '',
-    };
-    if (userId) {
+    const shouldProcessConvAudio = Boolean(userId && ConversationalLoggingService.shouldProcessTurn(userId, userTranscript));
+
+    const [healthContext, audioTurnRows, preConvAudio] = await Promise.all([
+      HealthMemoryEngine.getRelevantContext(userId, userTranscript),
+      needsAudioHistRecovery && memAudioTurns.length <= 1 && pool && callId
+        ? pool
+            .query(
+              `SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 9;`,
+              [callId]
+            )
+            .catch(() => ({ rows: [] as any[] }))
+        : Promise.resolve({ rows: [] as any[] }),
+      shouldProcessConvAudio && (!needsAudioHistRecovery || memAudioTurns.length > 1)
+        ? ConversationalLoggingService.processConversationalTurn({
+            userId,
+            message: userTranscript,
+            channel: 'call',
+            recentHistory: cleanHistory,
+          }).catch((cErr: any) => {
+            console.warn('[VoiceRoutes/AudioTurn] Conversational food/sleep logging warning:', cErr?.message);
+            return { promptDirective: '' } as Awaited<ReturnType<typeof ConversationalLoggingService.processConversationalTurn>>;
+          })
+        : Promise.resolve({ promptDirective: '' } as Awaited<ReturnType<typeof ConversationalLoggingService.processConversationalTurn>>),
+    ]);
+
+    if (needsAudioHistRecovery && memAudioTurns.length <= 1 && audioTurnRows.rows.length > 1) {
+      const rows = [...audioTurnRows.rows].reverse();
+      cleanHistory = rows.slice(0, -1).map((r: any) => ({
+        role: r.role === 'agent' ? 'assistant' : 'user',
+        content: String(r.text || '').trim(),
+      })).filter((t: any) => t.content.length > 0);
+    }
+
+    let convLog = preConvAudio;
+    if (shouldProcessConvAudio && needsAudioHistRecovery && memAudioTurns.length <= 1) {
       try {
         convLog = await ConversationalLoggingService.processConversationalTurn({
           userId,

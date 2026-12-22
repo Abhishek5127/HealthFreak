@@ -9,6 +9,7 @@ import { HealthSnapshotService } from '../services/healthSnapshotService.js';
 import { DailyActivityEntity } from '../types/healthMemory.js';
 import { db } from '../db/index.js';
 import { HealthMemoryEngine } from '../services/healthMemoryEngine.js';
+import { CoachContextService } from '../services/coachContextService.js';
 import {
   saveTranscriptTurn,
   getCallTranscriptTurns,
@@ -96,6 +97,7 @@ coachRouter.post('/log-meal', async (req: Request, res: Response): Promise<void>
       status: 'saved',
     };
     const savedMeal = MealStore.getInstance().saveMeal(mealData);
+    CoachContextService.invalidateUserCache(userId);
 
     // 2. Save into HealthMemoryStore 50-entity model
     MealFollowupService.addMealFromVoice({
@@ -202,6 +204,7 @@ coachRouter.post('/log-workout', async (req: Request, res: Response): Promise<vo
       source: 'coach_call',
     });
 
+    CoachContextService.invalidateUserCache(userId);
     res.json({
       success: true,
       message: `Logged ${duration} mins of ${exercise_name}`,
@@ -274,6 +277,7 @@ coachRouter.post('/resolve-issue', async (req: Request, res: Response): Promise<
 
     const cleanId = String(issue_id).replace(/^\[id:/i, '').replace(/\]$/, '').trim();
     const purgeResult = await MemoryPurgeService.purgeResolvedIssue(userId, cleanId);
+    CoachContextService.invalidateUserCache(userId);
 
     res.json({ success: true, purged: purgeResult });
   } catch (err: any) {
@@ -705,6 +709,7 @@ coachRouter.post('/onboarding/submit', async (req: Request, res: Response): Prom
       res.status(409).json({ success: false, ...result });
       return;
     }
+    CoachContextService.invalidateUserCache(userId);
     res.json({ success: result.ok, ...result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to submit onboarding answer' });
@@ -728,6 +733,7 @@ coachRouter.post('/onboarding/confirm', async (req: Request, res: Response): Pro
       res.status(409).json({ success: false, ...result });
       return;
     }
+    CoachContextService.invalidateUserCache(userId);
     res.json({ success: result.ok, ...result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to confirm onboarding answer' });
@@ -750,6 +756,7 @@ coachRouter.post('/onboarding/defer', async (req: Request, res: Response): Promi
       res.status(409).json({ success: false, ...result });
       return;
     }
+    CoachContextService.invalidateUserCache(userId);
     res.json({ success: result.ok, ...result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to defer question' });

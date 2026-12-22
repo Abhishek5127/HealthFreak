@@ -95,53 +95,65 @@ export class HealthMemoryEngine {
     let historicalIssues: RetrievedHealthContext['historicalIssues'] = [];
     let commitments: string[] = [];
 
-    // Query database if pool available
-    if (pool) {
-      try {
-        // Query active and recent issues
-        const res = await pool.query(
-          `SELECT id, title, category, severity, status, first_reported_at, last_mentioned_at, mention_count, resolved_at, notes
-           FROM user_issues
-           WHERE user_id = $1
-           ORDER BY last_mentioned_at DESC
-           LIMIT 10;`,
-          [userId]
-        );
+    // Run all independent DB lookups in ONE Promise.all and reuse builtPack.health_profile
+    // to eliminate duplicate health_profiles queries and serial waterfalls.
+    const [builtPack, issuesRes, notesRes, dbReports] = await Promise.all([
+      CoachContextService.buildContextPack(userId).catch(() => undefined),
+      pool
+        ? pool
+            .query(
+              `SELECT id, title, category, severity, status, first_reported_at, last_mentioned_at, mention_count, resolved_at, notes
+               FROM user_issues
+               WHERE user_id = $1
+               ORDER BY last_mentioned_at DESC
+               LIMIT 10;`,
+              [userId]
+            )
+            .catch((err: any) => {
+              console.warn('[HealthMemoryEngine] DB issues retrieval notice:', err.message);
+              return { rows: [] as any[] };
+            })
+        : Promise.resolve({ rows: [] as any[] }),
+      pool
+        ? pool
+            .query(
+              `SELECT note FROM call_notes
+               WHERE user_id = $1 AND checkpoint_type = 'commitment_made'
+               ORDER BY created_at DESC LIMIT 3;`,
+              [userId]
+            )
+            .catch((err: any) => {
+              console.warn('[HealthMemoryEngine] DB notes retrieval notice:', err.message);
+              return { rows: [] as any[] };
+            })
+        : Promise.resolve({ rows: [] as any[] }),
+      userId && userId !== 'default'
+        ? LabReportStore.getInstance().getReportsForUser(userId, 3).catch(() => [] as any[])
+        : Promise.resolve([] as any[]),
+    ]);
 
-        for (const row of res.rows) {
-          if (row.status === 'open' || row.status === 'improving') {
-            activeIssues.push({
-              id: row.id,
-              title: row.title,
-              category: row.category,
-              severity: row.severity,
-              firstReported: row.first_reported_at ? new Date(row.first_reported_at).toLocaleDateString() : 'earlier',
-              lastMentioned: row.last_mentioned_at ? new Date(row.last_mentioned_at).toLocaleDateString() : 'recently',
-              mentionCount: row.mention_count || 1,
-              notes: Array.isArray(row.notes) ? row.notes.slice(-2).map((n: any) => typeof n === 'string' ? n : n.text || JSON.stringify(n)) : [],
-            });
-          } else if (row.status === 'resolved') {
-            historicalIssues.push({
-              id: row.id,
-              title: row.title,
-              category: row.category,
-              resolvedAt: row.resolved_at ? new Date(row.resolved_at).toLocaleDateString() : 'earlier',
-            });
-          }
-        }
-
-        // Query commitments from recent calls
-        const notesRes = await pool.query(
-          `SELECT note FROM call_notes
-           WHERE user_id = $1 AND checkpoint_type = 'commitment_made'
-           ORDER BY created_at DESC LIMIT 3;`,
-          [userId]
-        );
-        commitments = notesRes.rows.map((r) => r.note);
-      } catch (err: any) {
-        console.warn('[HealthMemoryEngine] DB retrieval notice:', err.message);
+    for (const row of issuesRes.rows) {
+      if (row.status === 'open' || row.status === 'improving') {
+        activeIssues.push({
+          id: row.id,
+          title: row.title,
+          category: row.category,
+          severity: row.severity,
+          firstReported: row.first_reported_at ? new Date(row.first_reported_at).toLocaleDateString() : 'earlier',
+          lastMentioned: row.last_mentioned_at ? new Date(row.last_mentioned_at).toLocaleDateString() : 'recently',
+          mentionCount: row.mention_count || 1,
+          notes: Array.isArray(row.notes) ? row.notes.slice(-2).map((n: any) => typeof n === 'string' ? n : n.text || JSON.stringify(n)) : [],
+        });
+      } else if (row.status === 'resolved') {
+        historicalIssues.push({
+          id: row.id,
+          title: row.title,
+          category: row.category,
+          resolvedAt: row.resolved_at ? new Date(row.resolved_at).toLocaleDateString() : 'earlier',
+        });
       }
     }
+    commitments = notesRes.rows.map((r: any) => r.note);
 
     // Relevance filtering: Only include orthopedic pain when relevant to movement or if user mentions pain
     if (isDietOrMeal && !isWorkoutOrMovement && !lower.includes('pain') && !lower.includes('knee')) {
@@ -152,27 +164,23 @@ export class HealthMemoryEngine {
 
     // Format concise prompt snippet (guaranteed compact & grounded in committed health profile + daily snapshots + mood)
     const promptLines: string[] = [];
-    const committedHealthProfile = await OnboardingSessionService.getHealthProfile(userId);
-    let builtPack: CoachContextPack | undefined;
-    try {
-      builtPack = await CoachContextService.buildContextPack(userId);
+    const committedHealthProfile = builtPack?.health_profile ?? (await OnboardingSessionService.getHealthProfile(userId));
+    if (builtPack) {
       if (committedHealthProfile) {
         promptLines.push(CoachContextService.renderInstructionBlock(builtPack));
       }
-    } catch {
-      if (committedHealthProfile) {
-        if (committedHealthProfile.allergies?.length) {
-          promptLines.push(`ALLERGIES (NEVER SUGGEST): ${committedHealthProfile.allergies.join(', ')}`);
-        }
-        if (committedHealthProfile.intolerances?.length) {
-          promptLines.push(`INTOLERANCES (NEVER TRIGGER): ${committedHealthProfile.intolerances.join(', ')}`);
-        }
-        if (committedHealthProfile.food_exclusions?.length) {
-          promptLines.push(`EXCLUDED FOODS: ${committedHealthProfile.food_exclusions.join(', ')}`);
-        }
-        if (isExerciseClearancePending(committedHealthProfile)) {
-          promptLines.push('SAFETY GATE: exercise_clearance_required=true (withhold workouts until cleared).');
-        }
+    } else if (committedHealthProfile) {
+      if (committedHealthProfile.allergies?.length) {
+        promptLines.push(`ALLERGIES (NEVER SUGGEST): ${committedHealthProfile.allergies.join(', ')}`);
+      }
+      if (committedHealthProfile.intolerances?.length) {
+        promptLines.push(`INTOLERANCES (NEVER TRIGGER): ${committedHealthProfile.intolerances.join(', ')}`);
+      }
+      if (committedHealthProfile.food_exclusions?.length) {
+        promptLines.push(`EXCLUDED FOODS: ${committedHealthProfile.food_exclusions.join(', ')}`);
+      }
+      if (isExerciseClearancePending(committedHealthProfile)) {
+        promptLines.push('SAFETY GATE: exercise_clearance_required=true (withhold workouts until cleared).');
       }
     }
 
@@ -212,13 +220,10 @@ export class HealthMemoryEngine {
       );
     }
 
-    // Include stored medical/lab reports (DB + client fallback) so the AI coach can explain values, normal ranges & precautions
+    // Reuse prefetched stored medical/lab reports (DB + client fallback) so the AI coach can explain values, normal ranges & precautions
     const labSummaryParts: string[] = [];
     try {
-      let savedReports =
-        userId && userId !== 'default'
-          ? await LabReportStore.getInstance().getReportsForUser(userId, 3)
-          : [];
+      let savedReports = [...dbReports];
 
       const clientReports = Array.isArray(activityContext?.labReports)
         ? activityContext.labReports
@@ -388,6 +393,7 @@ export class HealthMemoryEngine {
               [JSON.stringify(currentNotes), existing.id]
             );
             console.log(`[HealthMemoryEngine] Resolved issue ${existing.id} from user message`);
+            CoachContextService.invalidateUserCache(userId);
           } else if (isImproving) {
             // Improvement: set status = improving, DO NOT increment mention_count or update last_mentioned_at
             await pool.query(
@@ -399,6 +405,7 @@ export class HealthMemoryEngine {
               [JSON.stringify(currentNotes), existing.id]
             );
             console.log(`[HealthMemoryEngine] Marked issue ${existing.id} as improving`);
+            CoachContextService.invalidateUserCache(userId);
           } else {
             // Active complaint: increment mention count and update last_mentioned_at
             const newCount = (existing.mention_count || 1) + 1;
@@ -412,6 +419,7 @@ export class HealthMemoryEngine {
               [newCount, JSON.stringify(currentNotes), existing.id]
             );
             console.log(`[HealthMemoryEngine] Updated existing issue ${existing.id} (mention count: ${newCount})`);
+            CoachContextService.invalidateUserCache(userId);
           }
         } else if (!isResolution && !isImproving) {
           // INSERT new issue only if it is NOT a resolution/improvement message
@@ -422,6 +430,7 @@ export class HealthMemoryEngine {
             [userId, symptom.title, symptom.category, symptom.severity || 'mild', JSON.stringify(notes)]
           );
           console.log(`[HealthMemoryEngine] Created new structured issue for user ${userId}: "${symptom.title}"`);
+          CoachContextService.invalidateUserCache(userId);
         }
       } catch (err: any) {
         console.warn('[HealthMemoryEngine] Database update error:', err.message);
@@ -472,6 +481,7 @@ export class HealthMemoryEngine {
 
     if (status === 'resolved') {
       const purgeRes = await MemoryPurgeService.purgeResolvedIssue(userId, issue.id);
+      CoachContextService.invalidateUserCache(userId);
       return { id: issue.id, status: 'resolved', purged: true, details: purgeRes };
     }
 
@@ -486,6 +496,7 @@ export class HealthMemoryEngine {
       [status, JSON.stringify(notes), issue.id, userId]
     );
 
+    CoachContextService.invalidateUserCache(userId);
     return updateRes.rows[0];
   }
 }

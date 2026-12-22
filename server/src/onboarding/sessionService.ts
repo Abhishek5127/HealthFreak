@@ -256,6 +256,21 @@ function buildHealthProfilePayload(
   return payload;
 }
 
+const profileMutationListeners = new Set<(userId: string) => void>();
+
+export function onOnboardingProfileMutated(cb: (userId: string) => void): () => void {
+  profileMutationListeners.add(cb);
+  return () => profileMutationListeners.delete(cb);
+}
+
+function notifyProfileMutated(userId: string): void {
+  for (const cb of profileMutationListeners) {
+    try {
+      cb(userId);
+    } catch {}
+  }
+}
+
 export class OnboardingSessionService {
   private static async getSignupProfile(userId: string): Promise<SignupContextProfile | null> {
     const pool = SupabaseDb.getPool();
@@ -339,8 +354,11 @@ export class OnboardingSessionService {
     userId: string,
     fallbackSignupProfile?: SignupContextProfile
   ): Promise<CallRoutingResolution> {
-    const healthProfile = await this.getHealthProfile(userId);
-    const signupProfile = (await this.getSignupProfile(userId)) || fallbackSignupProfile || null;
+    const [healthProfile, fetchedSignup] = await Promise.all([
+      this.getHealthProfile(userId),
+      this.getSignupProfile(userId),
+    ]);
+    const signupProfile = fetchedSignup || fallbackSignupProfile || null;
 
     if (healthProfile) {
       return {
@@ -1105,6 +1123,7 @@ export class OnboardingSessionService {
     }
 
     // Trigger post-commit plan generation exactly once (idempotently guarded by plans_generated_at)
+    notifyProfileMutated(userId);
     await this.triggerPostCommitPlansOnce(userId, committed);
 
     return {
@@ -1163,6 +1182,7 @@ export class OnboardingSessionService {
       if (!hp) return { ok: false, healthProfile: null, clearancePending: false };
       hp.clearance_confirmed_at = new Date().toISOString();
       memHealthProfiles.set(userId, hp);
+      notifyProfileMutated(userId);
       if (postCommitPlanHook) {
         await postCommitPlanHook(userId, hp).catch(() => {});
       }
@@ -1180,6 +1200,7 @@ export class OnboardingSessionService {
     if (res.rows.length === 0) {
       return { ok: false, healthProfile: null, clearancePending: false };
     }
+    notifyProfileMutated(userId);
     const updated: HealthProfileRecord = {
       ...res.rows[0],
       caffeine_cups_per_day: Number(res.rows[0].caffeine_cups_per_day),
