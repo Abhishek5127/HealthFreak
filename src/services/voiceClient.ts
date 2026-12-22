@@ -14,8 +14,8 @@ import {
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   streamHealthCoachAI,
+  streamAudioTurn,
   type AudioChunkPayload,
-  transcribeAndReplyAudio,
   getBackendBaseUrl,
   isSelfEcho,
   cleanCoachReplyOnly,
@@ -98,10 +98,13 @@ export class VoiceClientService {
   private cachedIndianVoices: { hindi?: string; indianEnglish?: string } = {};
   private lastCoachReply: string = '';
 
-  // Streaming Audio Chunk Queue
+  // Streaming Audio Chunk Queue + Barge-In Epoch Guard
   private audioChunkQueue: AudioChunkPayload[] = [];
   private isPlayingChunkQueue: boolean = false;
   private currentStreamAbortController: AbortController | null = null;
+  private playbackEpoch: number = 0;
+  private turnSpeechEndAt: number = 0;
+  private turnFirstPlaybackRecorded: boolean = false;
 
   // Half-Duplex Audio & Idle Silence Monitoring
   private halfDuplexEnabled: boolean = true;
@@ -247,18 +250,19 @@ export class VoiceClientService {
    * Enqueues an incremental audio chunk emitted by the streaming backend.
    * Immediately plays chunk 0 upon arrival, while sequentially chaining subsequent chunks.
    */
-  public enqueueAudioChunk(chunk: AudioChunkPayload): void {
+  public enqueueAudioChunk(chunk: AudioChunkPayload, epoch?: number): void {
     if (this.isDisconnected()) return;
+    if (typeof epoch === 'number' && epoch !== this.playbackEpoch) return;
     if (this.currentStreamAbortController?.signal.aborted) return;
     this.audioChunkQueue.push(chunk);
     this.audioChunkQueue.sort((a, b) => a.sequence - b.sequence);
 
     if (!this.isPlayingChunkQueue) {
-      this.playChunkQueue();
+      this.playChunkQueue(this.playbackEpoch);
     }
   }
 
-  private async playChunkQueue(): Promise<void> {
+  private async playChunkQueue(expectedEpoch: number): Promise<void> {
     if (this.isPlayingChunkQueue || this.isDisconnected()) {
       this.audioChunkQueue = [];
       return;
@@ -267,19 +271,23 @@ export class VoiceClientService {
 
     try {
       while (this.audioChunkQueue.length > 0) {
-        if (this.isDisconnected() || this.currentStreamAbortController?.signal.aborted) {
+        if (
+          this.isDisconnected() ||
+          expectedEpoch !== this.playbackEpoch ||
+          this.currentStreamAbortController?.signal.aborted
+        ) {
           this.audioChunkQueue = [];
           break;
         }
 
         const nextChunk = this.audioChunkQueue.shift();
         if (nextChunk && (nextChunk.audioBase64 || nextChunk.text)) {
-          if (this.isDisconnected()) break;
+          if (this.isDisconnected() || expectedEpoch !== this.playbackEpoch) break;
           this.status = 'speaking';
           this.notify();
           await this.playGeneratedAudio(
             nextChunk.audioBase64,
-            nextChunk.mimeType || 'audio/wav',
+            nextChunk.mimeType || 'audio/mp3',
             nextChunk.text,
             undefined,
             false
@@ -288,7 +296,7 @@ export class VoiceClientService {
       }
     } finally {
       this.isPlayingChunkQueue = false;
-      if (!this.isDisconnected()) {
+      if (!this.isDisconnected() && expectedEpoch === this.playbackEpoch) {
         this.finishTurnSpeaking();
       }
     }
@@ -434,7 +442,8 @@ export class VoiceClientService {
           const fullUrl = audioUrl.startsWith('http') ? audioUrl : `${getBackendBaseUrl()}${audioUrl}`;
           playerSource = fullUrl;
         } else if (audioBase64) {
-          const speechPath = `${FileSystem.cacheDirectory || ''}healthfreak_speech_${Date.now()}.wav`;
+          const ext = audioMime.toLowerCase().includes('mp3') || audioMime.toLowerCase().includes('mpeg') ? 'mp3' : 'wav';
+          const speechPath = `${FileSystem.cacheDirectory || ''}healthfreak_speech_${Date.now()}.${ext}`;
           try {
             await FileSystem.writeAsStringAsync(speechPath, audioBase64, {
               encoding: FileSystem.EncodingType.Base64,
@@ -453,6 +462,11 @@ export class VoiceClientService {
           const player = createAudioPlayer(playerSource);
           this.currentPlayer = player;
           try { player.volume = 1.0; } catch {}
+          if (!this.turnFirstPlaybackRecorded && this.turnSpeechEndAt > 0) {
+            this.turnFirstPlaybackRecorded = true;
+            const ttfaMs = Date.now() - this.turnSpeechEndAt;
+            console.log(`[VoiceClient/Latency] ttfa_ms=${ttfaMs} source=${playerSource.endsWith('.mp3') ? 'ws_mp3' : 'wav'}`);
+          }
 
           const wordCount = (fallbackText || '').split(/\s+/).length;
           const watchdogMs = Math.max(5000, wordCount * 650 + 3000);
@@ -883,22 +897,55 @@ export class VoiceClientService {
     if (this.isProcessingTurn) return;
     this.isProcessingTurn = true;
     this.status = 'connecting';
+    this.audioChunkQueue = [];
+    this.isPlayingChunkQueue = false;
+    this.playbackEpoch += 1;
+    const turnEpoch = this.playbackEpoch;
+    this.currentStreamAbortController = new AbortController();
+    this.turnSpeechEndAt = Date.now();
+    this.turnFirstPlaybackRecorded = false;
     this.notify();
 
-    const turnStartTime = Date.now();
-    try {
-      const result = await transcribeAndReplyAudio(
-        base64Data,
-        mimeType,
-        this.currentUserName || 'Abhishek',
-        ['patellofemoral_knee_pain'],
-        this.lastCoachReply,
-        this.currentUserId || '',
-        this.callId || ''
-      );
-      console.log(`[VoiceClient] Turn response received from backend in ${Date.now() - turnStartTime}ms`);
+    let receivedStreamAudio = false;
 
-      // Server-Enforced Call End (Hard Limit or Onboarding Completed)
+    try {
+      const result = await streamAudioTurn({
+        base64Audio: base64Data,
+        mimeType,
+        userName: this.currentUserName || 'Abhishek',
+        lastCoachReply: this.lastCoachReply,
+        callId: this.callId || '',
+        signal: this.currentStreamAbortController.signal,
+        onTranscript: (t) => {
+          if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
+          if (!t.isEcho && t.userTranscript) {
+            this.userTranscript = t.userTranscript;
+            this.coachTranscript = '';
+            this.notify();
+          }
+        },
+        onTextDelta: (delta) => {
+          if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
+          this.status = 'speaking';
+          this.coachTranscript += delta;
+          this.notify();
+        },
+        onAudioChunk: (chunk) => {
+          if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
+          if (chunk.audioBase64) receivedStreamAudio = true;
+          this.enqueueAudioChunk(chunk, turnEpoch);
+        },
+      });
+
+      if (turnEpoch !== this.playbackEpoch || this.currentStreamAbortController?.signal.aborted || this.isDisconnected()) {
+        return;
+      }
+
+      const completeLatencyMs = Date.now() - this.turnSpeechEndAt;
+      console.log(
+        `[VoiceClient/Latency] turn_complete_ms=${completeLatencyMs} streamed=${Boolean(result.streamed)} server_metrics=${JSON.stringify(result.metrics || {})}`
+      );
+
       if (result.signupIncomplete) {
         this.signupIncomplete = true;
         this.errorMessage = 'Please complete your signup profile first.';
@@ -918,11 +965,14 @@ export class VoiceClientService {
         this.isProcessingTurn = false;
         this.notify();
 
+        if (receivedStreamAudio) {
+          return;
+        }
         if (cleanReply) {
           if (result.audioUrl || result.audioBase64) {
             await this.playGeneratedAudio(
               result.audioBase64,
-              result.audioMime || 'audio/wav',
+              result.audioMime || 'audio/mp3',
               cleanReply,
               result.audioUrl,
               false,
@@ -941,7 +991,6 @@ export class VoiceClientService {
         return;
       }
 
-      // Anti-Echo Guard: If result is an echo of Coach's previous utterance, suppress it!
       if (
         result.isEcho ||
         !result.coachReply?.trim() ||
@@ -959,18 +1008,23 @@ export class VoiceClientService {
       this.lastCoachReply = cleanReply;
       this.userTranscript = result.userTranscript;
       this.coachTranscript = cleanReply;
-      this.status = 'speaking';
       this.isProcessingTurn = false;
       this.emitLoggedData({ loggedMeal: result.loggedMeal, loggedSleep: result.loggedSleep });
-      this.notify();
 
+      if (receivedStreamAudio) {
+        this.finishTurnSpeaking();
+        return;
+      }
+
+      this.status = 'speaking';
+      this.notify();
       if (result.audioUrl || result.audioBase64) {
-        await this.playGeneratedAudio(result.audioBase64, result.audioMime || 'audio/wav', cleanReply, result.audioUrl);
+        await this.playGeneratedAudio(result.audioBase64, result.audioMime || 'audio/mp3', cleanReply, result.audioUrl);
       } else {
         this.speakAloud(cleanReply);
       }
     } catch (err) {
-      if (this.isDisconnected()) return;
+      if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
       console.error('[VoiceClient] Audio turn error:', err);
       this.isProcessingTurn = false;
       this.coachTranscript = 'Error: Voice turn failed. Please try speaking again.';
@@ -1142,8 +1196,8 @@ export class VoiceClientService {
                 if (isQuietNow) {
                   silenceDurationMs += 80;
 
-                  // Allow natural pauses (~1.05s) so users finish complete answers uninterrupted
-                  const requiredSilenceMs = speechDurationMs >= 600 ? 1050 : 1200;
+                  // Dynamic endpointing (~560-720ms) for faster HTTP turn handoff without clipping mid-sentence
+                  const requiredSilenceMs = speechDurationMs >= 600 ? 560 : 720;
 
                   if (silenceDurationMs >= requiredSilenceMs) {
                     if (speechDurationMs < 400) {
@@ -1557,9 +1611,11 @@ export class VoiceClientService {
   }
 
   /**
-   * Instant interruption: yields floor to user immediately.
+   * Instant interruption (barge-in): stops playback, clears queued chunks,
+   * invalidates playback epoch, and aborts active SSE/WebSocket TTS stream.
    */
   public interrupt(): void {
+    this.playbackEpoch += 1;
     if (this.currentStreamAbortController) {
       try {
         this.currentStreamAbortController.abort();
@@ -1569,6 +1625,10 @@ export class VoiceClientService {
     this.audioChunkQueue = [];
     this.isPlayingChunkQueue = false;
     this.isProcessingTurn = false;
+
+    try {
+      Speech.stop().catch(() => {});
+    } catch {}
 
     if (this.currentPlayer) {
       try {
@@ -1584,12 +1644,17 @@ export class VoiceClientService {
       } catch {}
       this.currentWebAudio = null;
     }
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
     this.status = 'interrupted';
     this.notify();
 
     setTimeout(() => {
-      this.startListening();
-    }, 150);
+      if (!this.isDisconnected()) {
+        this.startListening();
+      }
+    }, 100);
   }
 
   public async replayLastReply(): Promise<void> {
@@ -1607,6 +1672,7 @@ export class VoiceClientService {
   }
 
   public endSession(): void {
+    this.playbackEpoch += 1;
     this.clearIdleSilenceTimer();
     this.consecutiveIdleSilences = 0;
     this.status = 'disconnected';

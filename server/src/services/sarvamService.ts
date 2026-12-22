@@ -1,3 +1,4 @@
+import WebSocket from 'ws';
 import { config } from '../config/index.js';
 import { OpenerBudget, detectLeadingOpener } from '../coach/style/openerBudget.js';
 import {
@@ -28,6 +29,235 @@ export function stripFormulaicOpener(text: string, userName?: string): string {
   if (!text) return '';
   const det = detectLeadingOpener(text, userName);
   return det.hasOpener ? det.remainingText : text.trim();
+}
+
+export interface WsTtsResult {
+  audioBase64: string;
+  mimeType: 'audio/mp3' | 'audio/wav';
+  ttfaMs: number;
+  connectionLatencyMs: number;
+  totalMs: number;
+  usedWarmSocket: boolean;
+}
+
+const SARVAM_TTS_WS_ENDPOINT = 'wss://api.sarvam.ai/text-to-speech/ws';
+const WARM_WS_IDLE_TIMEOUT_MS = 45_000;
+const WARM_WS_KEEPALIVE_MS = 22_000;
+
+interface WarmWsEntry {
+  ws: WebSocket;
+  model: string;
+  speaker: string;
+  createdAt: number;
+  keepaliveTimer: ReturnType<typeof setInterval>;
+  onCloseCleanup: () => void;
+  onErrorCleanup: () => void;
+}
+
+/**
+ * Manages persistent warm WebSocket connections for Sarvam Bulbul TTS.
+ * - Normal sequential turns reuse an idle socket cleanly (~0ms handshake).
+ * - On barge-in / abort, the active socket is terminated immediately (never reused)
+ *   and a fresh standby socket is pre-warmed for the next response.
+ */
+class SarvamTtsWsPool {
+  private static standby: Map<string, WarmWsEntry> = new Map();
+  private static inflightWarmups: Set<string> = new Set();
+
+  public static resolveSpeakerForModel(model: string, speaker?: string): string {
+    const requested = (speaker || config.sarvam?.speaker || 'shubh').trim();
+    if (model === 'bulbul:v4-flash') {
+      // Verified against live Bulbul v4 Flash API: bare 'shubh' fails with 422;
+      // use explicit v4 persona IDs starting with 'shubh_enhi_ads' (user A/B default).
+      if (!requested || requested.toLowerCase() === 'shubh') {
+        return process.env.SARVAM_V4_SPEAKER || 'shubh_enhi_ads';
+      }
+      return requested;
+    }
+    return requested || 'shubh';
+  }
+
+  private static makeKey(model: string, speaker: string): string {
+    return `${model}::${speaker}`;
+  }
+
+  public static prewarm(apiKey: string, model: string, speaker: string): void {
+    const key = this.makeKey(model, speaker);
+    if (this.standby.has(key) || this.inflightWarmups.has(key)) return;
+    this.inflightWarmups.add(key);
+
+    this.connectConfiguredSocket(apiKey, model, speaker)
+      .then((ws) => {
+        this.inflightWarmups.delete(key);
+        if (this.standby.has(key) || ws.readyState !== WebSocket.OPEN) {
+          try { ws.terminate(); } catch {}
+          return;
+        }
+        const entry = this.wrapStandby(ws, model, speaker);
+        this.standby.set(key, entry);
+      })
+      .catch(() => {
+        this.inflightWarmups.delete(key);
+      });
+  }
+
+  private static wrapStandby(ws: WebSocket, model: string, speaker: string): WarmWsEntry {
+    const key = this.makeKey(model, speaker);
+    const keepaliveTimer = setInterval(() => {
+      const current = this.standby.get(key);
+      if (!current || current.ws !== ws || ws.readyState !== WebSocket.OPEN) {
+        clearInterval(keepaliveTimer);
+        return;
+      }
+      if (Date.now() - current.createdAt > WARM_WS_IDLE_TIMEOUT_MS) {
+        this.discardEntry(key, current);
+        return;
+      }
+      try {
+        ws.send(JSON.stringify({ type: 'ping' }));
+      } catch {
+        this.discardEntry(key, current);
+      }
+    }, WARM_WS_KEEPALIVE_MS);
+
+    if (typeof keepaliveTimer.unref === 'function') {
+      keepaliveTimer.unref();
+    }
+
+    const onCloseCleanup = () => {
+      clearInterval(keepaliveTimer);
+      if (this.standby.get(key)?.ws === ws) {
+        this.standby.delete(key);
+      }
+    };
+    const onErrorCleanup = () => {
+      clearInterval(keepaliveTimer);
+      if (this.standby.get(key)?.ws === ws) {
+        this.standby.delete(key);
+      }
+    };
+
+    const entry: WarmWsEntry = {
+      ws,
+      model,
+      speaker,
+      createdAt: Date.now(),
+      keepaliveTimer,
+      onCloseCleanup,
+      onErrorCleanup,
+    };
+
+    ws.once('close', onCloseCleanup);
+    ws.once('error', onErrorCleanup);
+
+    return entry;
+  }
+
+  private static discardEntry(key: string, entry: WarmWsEntry): void {
+    clearInterval(entry.keepaliveTimer);
+    entry.ws.removeListener('close', entry.onCloseCleanup);
+    entry.ws.removeListener('error', entry.onErrorCleanup);
+    if (this.standby.get(key) === entry) {
+      this.standby.delete(key);
+    }
+    try {
+      entry.ws.terminate();
+    } catch {}
+  }
+
+  private static connectConfiguredSocket(
+    apiKey: string,
+    model: string,
+    speaker: string,
+    timeoutMs: number = 5000
+  ): Promise<WebSocket> {
+    const wsUrl = `${SARVAM_TTS_WS_ENDPOINT}?model=${encodeURIComponent(model)}&send_completion_event=true`;
+    return new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(wsUrl, {
+        headers: {
+          'Api-Subscription-Key': apiKey,
+        },
+      });
+
+      const timer = setTimeout(() => {
+        try { ws.terminate(); } catch {}
+        reject(new Error(`Sarvam TTS WS connect timeout (${model})`));
+      }, timeoutMs);
+
+      ws.once('open', () => {
+        clearTimeout(timer);
+        const cfgData: Record<string, any> = {
+          target_language_code: 'hi-IN',
+          speaker,
+          pace: 1.0,
+          speech_sample_rate: 22050,
+          output_audio_codec: 'mp3',
+          min_buffer_size: 30,
+          max_chunk_length: 150,
+        };
+        if (model === 'bulbul:v4-flash') {
+          cfgData.pitch = 0.0;
+          cfgData.loudness = 1.0;
+          cfgData.enable_preprocessing = true;
+        }
+        try {
+          ws.send(JSON.stringify({ type: 'config', data: cfgData }));
+          resolve(ws);
+        } catch (err) {
+          try { ws.terminate(); } catch {}
+          reject(err);
+        }
+      });
+
+      ws.once('error', (err) => {
+        clearTimeout(timer);
+        try { ws.terminate(); } catch {}
+        reject(err);
+      });
+    });
+  }
+
+  public static async acquire(
+    apiKey: string,
+    model: string,
+    speaker: string
+  ): Promise<{ ws: WebSocket; connectionLatencyMs: number; usedWarmSocket: boolean }> {
+    const key = this.makeKey(model, speaker);
+    const existing = this.standby.get(key);
+    if (existing) {
+      this.standby.delete(key);
+      clearInterval(existing.keepaliveTimer);
+      existing.ws.removeListener('close', existing.onCloseCleanup);
+      existing.ws.removeListener('error', existing.onErrorCleanup);
+      if (existing.ws.readyState === WebSocket.OPEN) {
+        return { ws: existing.ws, connectionLatencyMs: 0, usedWarmSocket: true };
+      }
+      try { existing.ws.terminate(); } catch {}
+    }
+
+    const t0 = Date.now();
+    const ws = await this.connectConfiguredSocket(apiKey, model, speaker);
+    return { ws, connectionLatencyMs: Date.now() - t0, usedWarmSocket: false };
+  }
+
+  public static releaseClean(ws: WebSocket, apiKey: string, model: string, speaker: string): void {
+    const key = this.makeKey(model, speaker);
+    if (ws.readyState !== WebSocket.OPEN || this.standby.has(key)) {
+      try { ws.close(); } catch {}
+      return;
+    }
+    const entry = this.wrapStandby(ws, model, speaker);
+    this.standby.set(key, entry);
+  }
+
+  public static closeImmediately(ws: WebSocket, apiKey: string, model: string, speaker: string): void {
+    try {
+      ws.removeAllListeners('message');
+      ws.terminate();
+    } catch {}
+    // Pre-warm a fresh socket asynchronously so the next response after barge-in has zero handshake overhead
+    this.prewarm(apiKey, model, speaker);
+  }
 }
 
 export class SarvamService {
@@ -407,6 +637,158 @@ export class SarvamService {
   }
 
   /**
+   * Streams one utterance/sentence over a persistent Bulbul WebSocket connection
+   * (retaining bulbul:v3 + shubh by default; supports verified bulbul:v4-flash on /text-to-speech/ws).
+   * Closes the active WebSocket immediately if abortSignal aborts (barge-in safety).
+   */
+  public static async synthesizeSpeechWs(
+    text: string,
+    options?: {
+      speaker?: string;
+      model?: string;
+      abortSignal?: AbortSignal;
+      timeoutMs?: number;
+    }
+  ): Promise<WsTtsResult | undefined> {
+    const apiKey = this.getApiKey();
+    if (!apiKey || !text || !text.trim()) return undefined;
+    if (options?.abortSignal?.aborted) return undefined;
+
+    const spokenText = this.normalizeForSpokenTTS(text);
+    if (!spokenText) return undefined;
+
+    const model = options?.model || config.sarvam?.ttsModel || 'bulbul:v3';
+    const speaker = SarvamTtsWsPool.resolveSpeakerForModel(model, options?.speaker);
+    const timeoutMs = options?.timeoutMs ?? 8000;
+
+    try {
+      const { ws, connectionLatencyMs, usedWarmSocket } = await SarvamTtsWsPool.acquire(
+        apiKey,
+        model,
+        speaker
+      );
+
+      if (options?.abortSignal?.aborted) {
+        SarvamTtsWsPool.closeImmediately(ws, apiKey, model, speaker);
+        return undefined;
+      }
+
+      const synthStart = Date.now();
+      return await new Promise<WsTtsResult | undefined>((resolve, reject) => {
+        const audioBuffers: Buffer[] = [];
+        let ttfaMs: number | null = null;
+        let settled = false;
+
+        const finish = (cb: () => void) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (options?.abortSignal) {
+            options.abortSignal.removeEventListener('abort', onAbort);
+          }
+          ws.removeListener('message', onMessage);
+          ws.removeListener('error', onError);
+          ws.removeListener('close', onClose);
+          cb();
+        };
+
+        const onAbort = () => {
+          SarvamTtsWsPool.closeImmediately(ws, apiKey, model, speaker);
+          finish(() => resolve(undefined));
+        };
+
+        const timer = setTimeout(() => {
+          SarvamTtsWsPool.closeImmediately(ws, apiKey, model, speaker);
+          finish(() => reject(new Error(`Sarvam WS TTS timeout (${model})`)));
+        }, timeoutMs);
+
+        const onMessage = (raw: WebSocket.RawData) => {
+          try {
+            const payload = JSON.parse(raw.toString());
+            if (payload?.type === 'audio' && payload?.data?.audio) {
+              if (ttfaMs === null) {
+                ttfaMs = Date.now() - synthStart;
+              }
+              audioBuffers.push(Buffer.from(payload.data.audio, 'base64'));
+            } else if (payload?.type === 'event' && payload?.data?.event_type === 'final') {
+              const totalMs = Date.now() - synthStart;
+              const combined = Buffer.concat(audioBuffers);
+              SarvamTtsWsPool.releaseClean(ws, apiKey, model, speaker);
+              // Pre-warm backup socket asynchronously if needed in multi-sentence turns
+              finish(() =>
+                resolve(
+                  combined.length > 0
+                    ? {
+                        audioBase64: combined.toString('base64'),
+                        mimeType: 'audio/mp3',
+                        ttfaMs: ttfaMs ?? totalMs,
+                        connectionLatencyMs,
+                        totalMs,
+                        usedWarmSocket,
+                      }
+                    : undefined
+                )
+              );
+            } else if (payload?.type === 'error') {
+              const errMsg = payload?.data?.message || JSON.stringify(payload);
+              SarvamTtsWsPool.closeImmediately(ws, apiKey, model, speaker);
+              finish(() => reject(new Error(`Sarvam WS TTS error: ${errMsg}`)));
+            }
+          } catch (parseErr: any) {
+            SarvamTtsWsPool.closeImmediately(ws, apiKey, model, speaker);
+            finish(() => reject(parseErr));
+          }
+        };
+
+        const onError = (err: Error) => {
+          SarvamTtsWsPool.closeImmediately(ws, apiKey, model, speaker);
+          finish(() => reject(err));
+        };
+
+        const onClose = () => {
+          if (!settled) {
+            SarvamTtsWsPool.prewarm(apiKey, model, speaker);
+            finish(() => reject(new Error('Sarvam WS TTS socket closed before final event')));
+          }
+        };
+
+        if (options?.abortSignal) {
+          options.abortSignal.addEventListener('abort', onAbort, { once: true });
+        }
+        ws.on('message', onMessage);
+        ws.on('error', onError);
+        ws.on('close', onClose);
+
+        ws.send(JSON.stringify({ type: 'text', data: { text: spokenText } }));
+        ws.send(JSON.stringify({ type: 'flush' }));
+      });
+    } catch (err: any) {
+      if (options?.abortSignal?.aborted) return undefined;
+      console.warn(`[SarvamService] WS TTS (${model}) fallback notice:`, err?.message || err);
+      const restStart = Date.now();
+      const restAudio = await this.synthesizeSpeech(text, options?.speaker);
+      if (!restAudio || options?.abortSignal?.aborted) return undefined;
+      const totalMs = Date.now() - restStart;
+      return {
+        audioBase64: restAudio,
+        mimeType: 'audio/wav',
+        ttfaMs: totalMs,
+        connectionLatencyMs: 0,
+        totalMs,
+        usedWarmSocket: false,
+      };
+    }
+  }
+
+  public static prewarmTtsSocket(speaker: string = 'shubh', model?: string): void {
+    const apiKey = this.getApiKey();
+    if (!apiKey) return;
+    const resolvedModel = model || config.sarvam?.ttsModel || 'bulbul:v3';
+    const resolvedSpeaker = SarvamTtsWsPool.resolveSpeakerForModel(resolvedModel, speaker);
+    SarvamTtsWsPool.prewarm(apiKey, resolvedModel, resolvedSpeaker);
+  }
+
+  /**
    * Synthesizes audio using Sarvam AI Bulbul neural TTS (single consistent identity: Shubh).
    */
   public static async synthesizeSpeech(text: string, speaker?: string): Promise<string | undefined> {
@@ -483,25 +865,52 @@ export class SentenceTTSBuffer {
   private buffer: string = '';
   private sequence: number = 0;
   private isFinished: boolean = false;
+  private pendingChain: Promise<void> = Promise.resolve();
   private readonly onChunkReady: (chunk: AudioChunkEvent) => void;
   private readonly speaker: string;
+  private readonly model?: string;
+  private readonly abortSignal?: AbortSignal;
+  private readonly onFirstChunkMetrics?: (metrics: {
+    ttsConnectionMs: number;
+    ttsFirstAudioMs: number;
+    usedWarmSocket: boolean;
+    ttsTotalMs: number;
+  }) => void;
+  private reportedFirstMetrics = false;
 
-  constructor(onChunkReady: (chunk: AudioChunkEvent) => void, speaker: string = 'shubh') {
+  constructor(
+    onChunkReady: (chunk: AudioChunkEvent) => void,
+    speaker: string = 'shubh',
+    options?: {
+      model?: string;
+      abortSignal?: AbortSignal;
+      onFirstChunkMetrics?: (metrics: {
+        ttsConnectionMs: number;
+        ttsFirstAudioMs: number;
+        usedWarmSocket: boolean;
+        ttsTotalMs: number;
+      }) => void;
+    }
+  ) {
     this.onChunkReady = onChunkReady;
     this.speaker = speaker;
+    this.model = options?.model;
+    this.abortSignal = options?.abortSignal;
+    this.onFirstChunkMetrics = options?.onFirstChunkMetrics;
   }
 
   /**
    * Feeds a newly arrived text token into the buffer.
    */
-  public async addToken(token: string): Promise<void> {
-    if (this.isFinished) return;
+  public addToken(token: string): void {
+    if (this.isFinished || this.abortSignal?.aborted) return;
     this.buffer += token;
 
-    // Check for natural sentence boundaries
-    const sentence = this.extractNextSentence();
-    if (sentence) {
-      await this.synthesizeAndEmit(sentence);
+    // Drain all complete natural sentence boundaries onto the sequential synthesis chain
+    let sentence: string | null;
+    while ((sentence = this.extractNextSentence()) !== null) {
+      const targetSentence = sentence;
+      this.pendingChain = this.pendingChain.then(() => this.synthesizeAndEmit(targetSentence));
     }
   }
 
@@ -512,9 +921,10 @@ export class SentenceTTSBuffer {
     this.isFinished = true;
     const remaining = this.buffer.trim();
     this.buffer = '';
-    if (remaining) {
-      await this.synthesizeAndEmit(remaining);
+    if (remaining && !this.abortSignal?.aborted) {
+      this.pendingChain = this.pendingChain.then(() => this.synthesizeAndEmit(remaining));
     }
+    await this.pendingChain;
   }
 
   private extractNextSentence(): string | null {
@@ -526,9 +936,9 @@ export class SentenceTTSBuffer {
       return sentence;
     }
 
-    // Secondary boundary: comma or semicolon with >= 8 words buffered
+    // Secondary boundary: comma or semicolon with >= 6 words buffered so chunk 0 starts earlier
     const words = this.buffer.trim().split(/\s+/);
-    if (words.length >= 8) {
+    if (words.length >= 6) {
       const commaMatch = this.buffer.match(/^(.*?[,;])\s+/s);
       if (commaMatch) {
         const sentence = commaMatch[1].trim();
@@ -541,26 +951,42 @@ export class SentenceTTSBuffer {
   }
 
   private async synthesizeAndEmit(text: string): Promise<void> {
+    if (this.abortSignal?.aborted) return;
     const currentSeq = this.sequence++;
     const normalized = SarvamService.normalizeForSpokenTTS(text);
     if (!normalized) return;
 
     try {
-      const audioBase64 = await SarvamService.synthesizeSpeech(normalized, this.speaker);
+      const wsResult = await SarvamService.synthesizeSpeechWs(normalized, {
+        speaker: this.speaker,
+        model: this.model,
+        abortSignal: this.abortSignal,
+      });
+      if (this.abortSignal?.aborted) return;
+      if (wsResult && !this.reportedFirstMetrics) {
+        this.reportedFirstMetrics = true;
+        this.onFirstChunkMetrics?.({
+          ttsConnectionMs: wsResult.connectionLatencyMs,
+          ttsFirstAudioMs: wsResult.ttfaMs,
+          usedWarmSocket: wsResult.usedWarmSocket,
+          ttsTotalMs: wsResult.totalMs,
+        });
+      }
       this.onChunkReady({
         sequence: currentSeq,
         text: normalized,
-        audioBase64,
-        mimeType: 'audio/wav',
+        audioBase64: wsResult?.audioBase64,
+        mimeType: wsResult?.mimeType || 'audio/mp3',
         sampleRate: 22050,
       });
     } catch (err: any) {
+      if (this.abortSignal?.aborted) return;
       console.warn(`[SentenceTTSBuffer] Chunk ${currentSeq} synthesis failed:`, err?.message || err);
       // Emit text chunk even if voice synthesis fails
       this.onChunkReady({
         sequence: currentSeq,
         text: normalized,
-        mimeType: 'audio/wav',
+        mimeType: 'audio/mp3',
         sampleRate: 22050,
       });
     }
