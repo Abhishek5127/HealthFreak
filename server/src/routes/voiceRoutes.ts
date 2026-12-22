@@ -1306,16 +1306,19 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
   await Promise.all([ttsBuffer.flush(), saveCoachPromise]);
 
   sendEvent('audio_complete', { totalChunks: totalAudioChunks });
+  const streamLatency = {
+    route: '/chat/stream',
+    safetyValidatedMs: safetyCheckedAt - startTime,
+    contextReadyMs: contextReadyAt - startTime,
+    llmFirstTokenMs: llmFirstTokenAt ? llmFirstTokenAt - startTime : null,
+    ttsFirstChunkMs: ttsFirstChunkAt ? ttsFirstChunkAt - startTime : null,
+    totalMs: Date.now() - startTime,
+    ...(firstTtsDetails || {}),
+  };
+  console.log('[VoiceRoutes/Latency]', JSON.stringify(streamLatency));
   sendEvent('response_complete', {
-    durationMs: Date.now() - startTime,
-    metrics: {
-      safetyValidatedMs: safetyCheckedAt - startTime,
-      contextReadyMs: contextReadyAt - startTime,
-      llmFirstTokenMs: llmFirstTokenAt ? llmFirstTokenAt - startTime : null,
-      ttsFirstChunkMs: ttsFirstChunkAt ? ttsFirstChunkAt - startTime : null,
-      totalMs: Date.now() - startTime,
-      ...(firstTtsDetails || {}),
-    },
+    durationMs: streamLatency.totalMs,
+    metrics: streamLatency,
   });
   res.end();
 });
@@ -2735,20 +2738,23 @@ voiceRouter.post('/audio-turn-stream', authenticateSupabaseToken as any, async (
     await Promise.all([ttsBuffer.flush(), recordCoachPromise]);
 
     sendEvent('audio_complete', { totalChunks: totalAudioChunks });
+    const audioStreamLatency = {
+      route: '/audio-turn-stream',
+      sttMs: sttDoneAt - sttStart,
+      safetyValidatedMs: safetyValidatedAt - turnStart,
+      contextReadyMs: contextReadyAt - turnStart,
+      llmFirstTokenMs: llmFirstTokenAt ? llmFirstTokenAt - turnStart : null,
+      ttsFirstChunkMs: ttsFirstChunkAt ? ttsFirstChunkAt - turnStart : null,
+      totalMs: Date.now() - turnStart,
+      ...(firstTtsDetails || {}),
+    };
+    console.log('[VoiceRoutes/Latency]', JSON.stringify(audioStreamLatency));
     sendEvent('response_complete', {
-      durationMs: Date.now() - turnStart,
+      durationMs: audioStreamLatency.totalMs,
       userTranscript,
       wrap_up: limitDecision.wrap_up,
       end: limitDecision.end,
-      metrics: {
-        sttMs: sttDoneAt - sttStart,
-        safetyValidatedMs: safetyValidatedAt - turnStart,
-        contextReadyMs: contextReadyAt - turnStart,
-        llmFirstTokenMs: llmFirstTokenAt ? llmFirstTokenAt - turnStart : null,
-        ttsFirstChunkMs: ttsFirstChunkAt ? ttsFirstChunkAt - turnStart : null,
-        totalMs: Date.now() - turnStart,
-        ...(firstTtsDetails || {}),
-      },
+      metrics: audioStreamLatency,
     });
     res.end();
   } catch (err: any) {
