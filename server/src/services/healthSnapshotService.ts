@@ -59,17 +59,17 @@ export class HealthSnapshotService {
              $11, $12, $13, $14, NOW(), NOW()
            )
            ON CONFLICT (user_id, local_date) DO UPDATE SET
-             steps = EXCLUDED.steps,
+             steps = GREATEST(daily_health_snapshots.steps, EXCLUDED.steps),
              step_goal = EXCLUDED.step_goal,
-             calories_in = EXCLUDED.calories_in,
-             calorie_target = EXCLUDED.calorie_target,
-             protein_g = EXCLUDED.protein_g,
-             carbs_g = EXCLUDED.carbs_g,
-             fat_g = EXCLUDED.fat_g,
-             fiber_g = EXCLUDED.fiber_g,
-             water_ml = EXCLUDED.water_ml,
-             workouts_done = EXCLUDED.workouts_done,
-             plan_day_completed = EXCLUDED.plan_day_completed,
+             calories_in = CASE WHEN EXCLUDED.calories_in > 0 THEN EXCLUDED.calories_in ELSE daily_health_snapshots.calories_in END,
+             calorie_target = COALESCE(NULLIF(EXCLUDED.calorie_target, 0), daily_health_snapshots.calorie_target),
+             protein_g = CASE WHEN EXCLUDED.protein_g > 0 THEN EXCLUDED.protein_g ELSE daily_health_snapshots.protein_g END,
+             carbs_g = CASE WHEN EXCLUDED.carbs_g > 0 THEN EXCLUDED.carbs_g ELSE daily_health_snapshots.carbs_g END,
+             fat_g = CASE WHEN EXCLUDED.fat_g > 0 THEN EXCLUDED.fat_g ELSE daily_health_snapshots.fat_g END,
+             fiber_g = CASE WHEN EXCLUDED.fiber_g > 0 THEN EXCLUDED.fiber_g ELSE daily_health_snapshots.fiber_g END,
+             water_ml = GREATEST(COALESCE(daily_health_snapshots.water_ml, 0), EXCLUDED.water_ml),
+             workouts_done = GREATEST(COALESCE(daily_health_snapshots.workouts_done, 0), EXCLUDED.workouts_done),
+             plan_day_completed = COALESCE(daily_health_snapshots.plan_day_completed, FALSE) OR EXCLUDED.plan_day_completed,
              source = EXCLUDED.source,
              synced_at = NOW(),
              updated_at = NOW()

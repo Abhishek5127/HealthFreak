@@ -153,6 +153,71 @@ class SessionOpenerState:
         self.sentences_since_last_opener = min_gap  # Allows turn 0 opener
         self.last_opener_used: Optional[str] = None
         self.turn_index = 0
+        self.self_intro_used = False
+
+
+_SELF_INTRO_PATTERNS = [
+    r"(?:मैं|main)\s+(?:coach\s+mack|कोच\s+मैक)\s+(?:हूँ|हुँ|हूं|hoon|hu|bol\s+raha\s+hoon|बोल\s+रहा\s+हूँ|बोल\s+रही\s+हूँ)",
+    r"मेरा\s+नाम\s+(?:coach\s+mack|कोच\s+मैक)\s+है",
+    r"(?:i\s+am|i'm|this\s+is|my\s+name\s+is)\s+coach\s+mack",
+    r"coach\s+mack\s+(?:here|speaking|this\s+side)",
+]
+_SELF_INTRO_LEADING_RE = re.compile(
+    rf"^(?:{'|'.join(_SELF_INTRO_PATTERNS)})\s*[.?!।,:-]*\s*",
+    re.IGNORECASE,
+)
+_SELF_INTRO_PREFIXES = (
+    "मैं",
+    "मेरा",
+    "main",
+    "i am",
+    "i'm",
+    "this is",
+    "my name is",
+    "coach mack",
+)
+
+
+def detect_self_introduction(text: str) -> OpenerMatchResult:
+    """Detects repetitive Coach Mack self-introductions at the start of a reply."""
+    if not text or not text.strip():
+        return OpenerMatchResult(False, "", text)
+    trimmed = text.strip()
+    m = _SELF_INTRO_LEADING_RE.match(trimmed)
+    if not m:
+        return OpenerMatchResult(False, "", text)
+    clause = m.group(0)
+    rem = trimmed[len(clause):].strip()
+    if rem:
+        rem = rem[0].upper() + rem[1:]
+    return OpenerMatchResult(True, clause, rem)
+
+_SELF_INTRO_INLINE_RE = re.compile(
+    rf"(?:^|(?<=[.?!।\s]))(?:{'|'.join(_SELF_INTRO_PATTERNS)})\s*[.?!।,:-]*\s*",
+    re.IGNORECASE,
+)
+
+
+def strip_midcall_self_intro(text: str) -> tuple[str, bool]:
+    """Removes 'मैं Coach Mack हूँ' / 'I am Coach Mack' anywhere in a reply cleanly."""
+    if not text or not text.strip():
+        return text, False
+    cleaned, n = _SELF_INTRO_INLINE_RE.subn(" ", text)
+    if n == 0:
+        return text, False
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    cleaned = re.sub(r"^[.?!।,:-]+\s*", "", cleaned).strip()
+    if cleaned:
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    return cleaned, True
+
+
+def _is_self_intro_prefix(trimmed_lower: str) -> bool:
+    for pref in _SELF_INTRO_PREFIXES:
+        if pref.startswith(trimmed_lower) or trimmed_lower.startswith(pref):
+            return True
+    return False
+
 
 class OpenerBudget:
     _sessions: dict[str, SessionOpenerState] = {}
@@ -190,26 +255,36 @@ class OpenerBudget:
         path: str = "voice_agent",
         lang: str = "hi"
     ) -> tuple[str, str, int]:
-        """Processes a reply, enforcing the opener budget.
+        """Processes a reply, enforcing the opener budget & stripping repeated self-intros.
         Returns: (cleaned_text, action, sentence_count) where action in ('allowed', 'stripped', 'none').
         """
         state = cls.get_state(session_id)
         min_gap = cls.get_min_gap()
-        detection = detect_leading_opener(text, user_name)
-        sent_count = count_sentences(detection.remaining_text if detection.has_opener else text)
 
         result_text = text
-        action = "none"
+        stripped_intro = False
+        if state.turn_index >= 1 or state.self_intro_used:
+            result_text, stripped_intro = strip_midcall_self_intro(result_text)
+        else:
+            intro_det = detect_self_introduction(result_text)
+            if intro_det.has_opener:
+                state.self_intro_used = True
+
+        detection = detect_leading_opener(result_text, user_name)
+        sent_count = count_sentences(detection.remaining_text if detection.has_opener else result_text)
+
+        action = "stripped" if stripped_intro else "none"
 
         if detection.has_opener:
             if state.turn_index == 0 or state.sentences_since_last_opener >= min_gap:
-                action = "allowed"
+                action = "allowed" if not stripped_intro else "stripped"
                 state.sentences_since_last_opener = 0
                 state.last_opener_used = detection.matched_clause.strip()
-                result_text = text
             else:
                 action = "stripped"
                 result_text = detection.remaining_text
+                if state.turn_index >= 1 or state.self_intro_used:
+                    result_text, _ = strip_midcall_self_intro(result_text)
 
             cls.record_telemetry({
                 "path": path,
@@ -244,18 +319,23 @@ class OpenerBudget:
 
     @classmethod
     def sanitize_history(cls, messages: list[dict], user_name: Optional[str] = None) -> list[dict]:
-        """Strips leading opener clauses from earlier assistant turns."""
+        """Strips leading opener clauses and repeated self-intros from earlier assistant turns."""
         sanitized = []
-        for m in messages:
+        for idx, m in enumerate(messages):
             if m.get("role") in ("assistant", "coach"):
                 content = m.get("content") or m.get("text") or ""
-                det = detect_leading_opener(content, user_name)
+                updated = content
+                if idx > 0:
+                    updated, _ = strip_midcall_self_intro(updated)
+                det = detect_leading_opener(updated, user_name)
                 if det.has_opener:
+                    updated = det.remaining_text
+                if updated != content:
                     new_m = dict(m)
                     if "content" in new_m:
-                        new_m["content"] = det.remaining_text
+                        new_m["content"] = updated
                     if "text" in new_m:
-                        new_m["text"] = det.remaining_text
+                        new_m["text"] = updated
                     sanitized.append(new_m)
                     continue
             sanitized.append(m)
@@ -268,13 +348,30 @@ async def filter_streaming_opener(
     path: str = "voice_agent",
     lang: str = "hi"
 ) -> AsyncGenerator[str, None]:
-    """Buffers initial tokens only while the text so far is a prefix of a detection pattern.
-    If budget allows an opener, skips filtering entirely and yields immediately.
+    """Buffers initial tokens only while the text so far is a prefix of a detection pattern or self-intro.
+    Streams normal replies immediately while stripping repeated openers & mid-call self-introductions.
     """
-    if OpenerBudget.can_use_opener(session_id):
-        # Skip filtering entirely
+    state = OpenerBudget.get_state(session_id)
+    can_bypass_opener = OpenerBudget.can_use_opener(session_id) and state.turn_index == 0 and not state.self_intro_used
+    if can_bypass_opener:
+        # Turn 0 only: check quickly if model used self-intro, mark it, yield without blocking
+        first_chunk_seen = False
+        prefix_buf = ""
         async for chunk in text_stream:
-            yield chunk
+            if not first_chunk_seen:
+                prefix_buf += chunk
+                if len(prefix_buf) >= 24 or any(p in prefix_buf for p in (".", "।", "!", "?")):
+                    first_chunk_seen = True
+                    if detect_self_introduction(prefix_buf).has_opener:
+                        state.self_intro_used = True
+                    yield prefix_buf
+            else:
+                yield chunk
+        if not first_chunk_seen and prefix_buf:
+            if detect_self_introduction(prefix_buf).has_opener:
+                state.self_intro_used = True
+            yield prefix_buf
+        state.turn_index += 1
         return
 
     patterns_data = _load_patterns()
@@ -293,7 +390,13 @@ async def filter_streaming_opener(
 
     async for chunk in text_stream:
         if prefix_decided:
-            yield chunk
+            # Also strip mid-sentence self-intros if streamed after sentence boundaries
+            if "coach mack" in chunk.lower() or "कोच मैक" in chunk:
+                cleaned_chunk, _ = strip_midcall_self_intro(chunk)
+                if cleaned_chunk:
+                    yield cleaned_chunk
+            else:
+                yield chunk
             continue
 
         buffer += chunk
@@ -301,10 +404,28 @@ async def filter_streaming_opener(
         if not trimmed:
             continue
 
-        is_prefix = any(p.startswith(trimmed) for p in candidate_patterns)
-        if is_prefix:
+        is_opener_pref = any(p.startswith(trimmed) for p in candidate_patterns)
+        is_intro_pref = _is_self_intro_prefix(trimmed) and len(trimmed) < 35 and not any(
+            sep in trimmed for sep in (".", "।", "?", "!")
+        )
+
+        if is_opener_pref or is_intro_pref:
+            det_intro = detect_self_introduction(buffer)
+            if det_intro.has_opener:
+                cleaned, _, _ = OpenerBudget.process_reply(
+                    session_id=session_id,
+                    text=buffer,
+                    user_name=user_name,
+                    path=path,
+                    lang=lang,
+                )
+                if cleaned:
+                    yield cleaned
+                buffer = ""
+                prefix_decided = True
+                continue
             det = detect_leading_opener(buffer, user_name)
-            if det.has_opener:
+            if det.has_opener and not _is_self_intro_prefix(det.remaining_text.lstrip().lower()[:20]):
                 cleaned, _, _ = OpenerBudget.process_reply(
                     session_id=session_id,
                     text=buffer,
@@ -321,7 +442,8 @@ async def filter_streaming_opener(
         # Not a prefix of any pattern: flush immediately
         prefix_decided = True
         det = detect_leading_opener(buffer, user_name)
-        if det.has_opener:
+        det_intro = detect_self_introduction(buffer)
+        if det.has_opener or det_intro.has_opener:
             cleaned, _, _ = OpenerBudget.process_reply(
                 session_id=session_id,
                 text=buffer,
@@ -332,6 +454,7 @@ async def filter_streaming_opener(
             if cleaned:
                 yield cleaned
         else:
+            state.turn_index += 1
             yield buffer
         buffer = ""
 

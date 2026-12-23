@@ -134,6 +134,7 @@ exports.aiCallRouter.post('/token', async (req, res) => {
             providerOverride: 'gemini',
             callIdOverride: callId,
             roomNameOverride: roomName,
+            dispatchAgent: true,
         });
         if (!result.success) {
             const status = result.errorCode === 'SIGNUP_INCOMPLETE' ? 428 : 400;
@@ -191,36 +192,46 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
             status: 'connected',
             startedAt,
         });
+        // Set up tokens + call mode resolution AND prefetch health context in parallel
         const scheduledCallDbId = session.scheduledCallDbId || dbMeta?.dbId || null;
-        await callService_js_1.CallService.createOrGetCall({
+        const callRecordPromise = callService_js_1.CallService.createOrGetCall({
             callId: session.id,
             userId: session.userId,
             channel: 'app',
             purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
             scheduledCallId: scheduledCallDbId,
+        }).then(async () => {
+            if (scheduledCallDbId || dbMeta) {
+                await aiCallScheduler_js_1.AICallScheduler.updateScheduledCallOutcome(callId, 'completed', session.id);
+            }
         });
-        if (scheduledCallDbId || dbMeta) {
-            await aiCallScheduler_js_1.AICallScheduler.updateScheduledCallOutcome(callId, 'completed', session.id);
-        }
-        if (index_js_2.config.voiceProvider === 'openai' && index_js_2.config.openai.apiKey) {
-            await openaiRealtimeBridge_js_1.OpenAIRealtimeBridge.startSession({
+        const realtimeBridgePromise = index_js_2.config.voiceProvider === 'openai' && index_js_2.config.openai.apiKey
+            ? openaiRealtimeBridge_js_1.OpenAIRealtimeBridge.startSession({
                 callId: session.id,
                 userId: session.userId,
                 roomName: session.roomName,
                 onError: (err) => {
                     console.warn(`[AICallRoutes] Realtime bridge error on ${callId}:`, err);
                 },
-            });
-        }
-        // Set up session tokens & resolve authoritative call mode once answered
-        const tokenResult = await tokenService_js_1.LiveKitTokenService.createCallSessionAndToken({
-            userId: session.userId,
-            callType: 'in_app',
-            callIdOverride: session.id,
-            roomNameOverride: session.roomName,
-            purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
-            scheduledCallId: scheduledCallDbId || undefined,
-        });
+            })
+            : Promise.resolve();
+        // Preload health context AND prewarm Bulbul v3 WebSocket + Sarvam chat TLS in parallel before Turn 1 starts
+        sarvamService_js_1.SarvamService.prewarmTtsSocket('shubh');
+        sarvamService_js_1.SarvamService.prewarmChatConnection();
+        const [, , tokenResult, resolvedCtx] = await Promise.all([
+            callRecordPromise,
+            realtimeBridgePromise,
+            tokenService_js_1.LiveKitTokenService.createCallSessionAndToken({
+                userId: session.userId,
+                callType: 'in_app',
+                callIdOverride: session.id,
+                roomNameOverride: session.roomName,
+                purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
+                scheduledCallId: scheduledCallDbId || undefined,
+                dispatchAgent: true,
+            }),
+            healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(session.userId, '').catch(() => null),
+        ]);
         if (!tokenResult.success && tokenResult.errorCode === 'SIGNUP_INCOMPLETE') {
             res.status(428).json({
                 error: tokenResult.errorMessage,
@@ -229,17 +240,23 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
             });
             return;
         }
-        // Preload health context in parallel so first spoken user turn has full memory immediately ready
-        const contextPromise = healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(session.userId, '').catch(() => null);
         const user = index_js_1.db.getUser(session.userId) || { name: 'there' };
-        const resolvedCtx = await contextPromise;
         const contextFirstName = resolvedCtx?.contextPack?.profile?.first_name?.trim();
         const firstName = contextFirstName || (user.name ? user.name.split(' ')[0] : 'there');
         const lang = session.language || dbMeta?.language || 'English';
+        let onboardingProgress = tokenResult.data?.onboardingProgress;
         let greeting = `Hello ${firstName}! Coach Mack here. How is your energy and body feeling today?`;
         if (tokenResult.data?.callMode === 'onboarding_new' || tokenResult.data?.callMode === 'onboarding_resume') {
-            const resolution = await sessionService_js_1.OnboardingSessionService.resolveCallMode(session.userId);
-            const state = await sessionService_js_1.OnboardingSessionService.getPublicState(session.userId);
+            const [resolution, state] = await Promise.all([
+                sessionService_js_1.OnboardingSessionService.resolveCallMode(session.userId),
+                sessionService_js_1.OnboardingSessionService.getPublicState(session.userId),
+            ]);
+            onboardingProgress = {
+                answeredCount: state.answeredCount,
+                totalQuestions: state.totalQuestions,
+                remainingCount: state.completed ? 0 : Math.max(0, state.totalQuestions - state.answeredCount),
+                completed: state.completed,
+            };
             greeting = (0, onboardingCoach_js_1.buildOnboardingGreeting)({
                 name: resolution.signupProfile?.name || firstName,
                 mode: tokenResult.data.callMode,
@@ -264,8 +281,9 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
             success: true,
             message: 'Call accepted and connected',
             call: index_js_1.db.getCallSession(callId),
-            livekit: tokenResult.data,
+            livekit: tokenResult.data ? { ...tokenResult.data, ...(onboardingProgress ? { onboardingProgress } : {}) } : undefined,
             greeting,
+            ...(onboardingProgress ? { onboardingProgress } : {}),
         });
     }
     catch (err) {

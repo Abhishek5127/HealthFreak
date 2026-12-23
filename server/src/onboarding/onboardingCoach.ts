@@ -1047,7 +1047,10 @@ export const OnboardingAgentTools = {
     const state = await OnboardingSessionService.getPublicState(userId);
     return {
       mode: resolution.mode,
+      firstName: resolution.signupProfile?.name || 'Friend',
+      signupProfile: resolution.signupProfile,
       signup_profile: resolution.signupProfile,
+      preferredLanguage: state.preferredLanguage,
       state,
       system_prompt:
         resolution.mode === 'onboarding_new' || resolution.mode === 'onboarding_resume'

@@ -30,11 +30,11 @@ const migrationsDir = fs_1.default.existsSync(path_1.default.resolve(process.cwd
 const SAMPLE_ANSWERS = {
     q01: { value: 'Reduce belly fat and feel more energetic daily', raw: 'Reduce belly fat and feel more energetic daily' },
     q02: { value: { has_target: true, description: 'Gradual 3 months', duration_weeks: 12 }, raw: 'Over the next 3 months' },
-    q05: { value: [], raw: 'none', confirm: true },
-    q06: { value: [], raw: 'none', confirm: true },
-    q07: { value: { doctor_restricted: false, symptoms: [], note: 'none' }, raw: 'No doctor restriction and no chest pain or dizziness', confirm: true },
-    q09: { value: { has: false }, raw: 'no', confirm: true },
-    q11: { value: { allergies: ['peanuts', 'marshmallows'], intolerances: ['lactose'] }, raw: 'Peanuts and marshmallows allergy, lactose intolerant', confirm: true },
+    q05: { value: [], raw: 'none' },
+    q06: { value: [], raw: 'none' },
+    q07: { value: { doctor_restricted: false, symptoms: [], note: 'none' }, raw: 'No doctor restriction and no chest pain or dizziness' },
+    q09: { value: { has: false }, raw: 'no' },
+    q11: { value: { allergies: ['peanuts', 'marshmallows'], intolerances: ['lactose'] }, raw: 'Peanuts and marshmallows allergy, lactose intolerant' },
     q13: { value: ['karela'], raw: 'karela' },
     q14: { value: ['family'], raw: 'family cooks at home' },
     q16: {
@@ -172,10 +172,10 @@ async function runOnboardingAcceptanceTests() {
         await test('AT1-6 & AT12: Drop after 7th, drop mid-confirm q11, 3 drops, kill app, no premature health_profiles, atomic idempotent commit, then normal mode', async () => {
             const uid = '11111111-1111-1111-1111-111111111101';
             await seedProfile(pg, uid);
-            // Call 1: Drop after 6 confirmed + q11 awaiting confirmation (mid-confirmation drop: AT2)
+            // Call 1: Drop after 7th answer (q11) is accepted directly without confirmation
             const call1 = 'call_at1_1';
             await sessionService_js_1.OnboardingSessionService.startOrResumeSession(uid, call1);
-            await answerRange(uid, call1, ['q01', 'q02', 'q05', 'q06', 'q07', 'q09', 'q11'], 'q11');
+            await answerRange(uid, call1, ['q01', 'q02', 'q05', 'q06', 'q07', 'q09', 'q11']);
             let preCount = (await pg.query(`SELECT COUNT(*)::int AS c FROM health_profiles WHERE user_id = $1`, [uid])).rows[0];
             assert_1.default.strictEqual(preCount.c, 0, 'AT5: No health_profiles row may exist before completion');
             // Simulate abrupt drop & resume in Call 2
@@ -184,10 +184,7 @@ async function runOnboardingAcceptanceTests() {
             const call2 = 'call_at1_2';
             await sessionService_js_1.OnboardingSessionService.startOrResumeSession(uid, call2);
             const stateAfterDrop = await sessionService_js_1.OnboardingSessionService.getPublicState(uid);
-            assert_1.default.strictEqual(stateAfterDrop.pendingConfirmation?.question_id, 'q11', 'AT2: Next call must confirm q11 first');
-            // Confirm q11 -> next should be q13 (8th question! AT1)
-            const conf11 = await sessionService_js_1.OnboardingSessionService.confirmAnswer({ userId: uid, callId: call2, questionId: 'q11', confirmed: true });
-            assert_1.default.strictEqual(conf11.nextQuestionId, 'q13', 'AT1: After 7th answer (q11), next starts at 8th (q13)');
+            assert_1.default.strictEqual(stateAfterDrop.currentQuestion?.id, 'q13', 'AT1: After 7th answer (q11), next starts at 8th (q13)');
             // Answer up to q18 then drop again (Drop 2 -> AT3)
             await answerRange(uid, call2, ['q13', 'q14', 'q16', 'q18']);
             // Simulate app kill right after accepted q18 -> DB must have it immediately (AT4)
@@ -304,7 +301,7 @@ async function runOnboardingAcceptanceTests() {
                 signupProfile: { age: 26, height_cm: 170, weight_kg: 70, target_weight_kg: 65 },
             });
             assert_1.default.strictEqual(res.accepted, true);
-            assert_1.default.strictEqual(res.needsConfirmation, true);
+            assert_1.default.strictEqual(res.needsConfirmation, false);
             assert_1.default.deepStrictEqual(res.normalizedValue.allergies, ['peanuts', 'marshmallows']);
             assert_1.default.deepStrictEqual(res.normalizedValue.intolerances, ['lactose']);
         });
@@ -504,7 +501,7 @@ async function runOnboardingAcceptanceTests() {
                     note: 'Doctor paused vigorous workouts for checkup',
                 };
                 const sample = q.id === 'q07'
-                    ? { value: customQ07, raw: 'Doctor restricted exercise and I felt dizziness', confirm: true }
+                    ? { value: customQ07, raw: 'Doctor restricted exercise and I felt dizziness' }
                     : SAMPLE_ANSWERS[q.id];
                 const sub = await sessionService_js_1.OnboardingSessionService.submitAnswer({
                     userId: uid,
@@ -704,6 +701,23 @@ async function runOnboardingAcceptanceTests() {
                 signupProfile: { age: 25, height_cm: 174, weight_kg: 74, target_weight_kg: 68 },
             });
             assert_1.default.strictEqual(validHindi.accepted, true);
+        });
+        await test('Extra: Colloquial negatives like "not really, nothing too much" accepted directly without re-confirmation', () => {
+            const q06Casual = (0, validator_js_1.validateQuestionAnswer)({
+                questionId: 'q06',
+                extraction: {
+                    question_id: 'q06',
+                    verdict: 'valid',
+                    value: [],
+                    raw_utterance: 'not really, nothing too much',
+                    reason: '',
+                    confidence: 0.9,
+                },
+                signupProfile: { age: 26, height_cm: 175, weight_kg: 74, target_weight_kg: 68 },
+            });
+            assert_1.default.strictEqual(q06Casual.accepted, true);
+            assert_1.default.strictEqual(q06Casual.needsConfirmation, false);
+            assert_1.default.deepStrictEqual(q06Casual.normalizedValue, []);
         });
         await test('Stream endpoint (/api/voice/chat/stream with callId) routes onboarding calls cleanly without "aage bataun?"', async () => {
             const uid = '11111111-1111-1111-1111-111111111198';

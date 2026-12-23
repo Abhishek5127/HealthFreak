@@ -951,7 +951,34 @@ export function validateQuestionAnswer(params: {
 
     case 'q18': {
       const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
-      const cups = typeof obj.caffeine_cups_per_day === 'number' && !isNaN(obj.caffeine_cups_per_day) ? obj.caffeine_cups_per_day : undefined;
+      const periodRaw = normalizeText(obj.caffeine_period || obj.period).toLowerCase();
+      const rawWeekly =
+        typeof obj.caffeine_cups_per_week === 'number' && !isNaN(obj.caffeine_cups_per_week)
+          ? obj.caffeine_cups_per_week
+          : undefined;
+      let cups =
+        typeof obj.caffeine_cups_per_day === 'number' && !isNaN(obj.caffeine_cups_per_day)
+          ? obj.caffeine_cups_per_day
+          : undefined;
+
+      if (rawWeekly !== undefined && rawWeekly >= 0) {
+        if (rawWeekly > 105) {
+          return {
+            accepted: false,
+            verdict: 'unrealistic',
+            needsConfirmation: false,
+            normalizedValue: null,
+            reason: 'Weekly tea or coffee cups look unrealistic (max 15 per day / 105 per week).',
+          };
+        }
+        cups = rawWeekly === 0 ? 0 : Math.max(0.1, Math.round((rawWeekly / 7) * 100) / 100);
+      } else if (periodRaw === 'week' && cups !== undefined && cups > 0 && cups === Math.trunc(cups)) {
+        // Keep exact weekly equivalent if caller passed count with period='week'
+        const wk = cups;
+        cups = Math.max(0.1, Math.round((wk / 7) * 100) / 100);
+        obj.caffeine_cups_per_week = wk;
+      }
+
       const sugarRaw = normalizeText(obj.sugar_intake).toLowerCase();
       const validSugar = new Set(['none', 'low', 'moderate', 'high']);
 
@@ -959,6 +986,8 @@ export function validateQuestionAnswer(params: {
         const partial: Record<string, any> = {};
         if (cups !== undefined && cups >= REALISM_CONFIG.caffeineMinCups && cups <= REALISM_CONFIG.caffeineMaxCups) {
           partial.caffeine_cups_per_day = cups;
+          if (obj.caffeine_cups_per_week !== undefined) partial.caffeine_cups_per_week = obj.caffeine_cups_per_week;
+          if (periodRaw) partial.caffeine_period = periodRaw;
         }
         if (validSugar.has(sugarRaw)) partial.sugar_intake = sugarRaw;
         return {
@@ -969,7 +998,7 @@ export function validateQuestionAnswer(params: {
           partialValue: partial,
           reason:
             cups === undefined
-              ? 'Please tell me how many cups of tea or coffee you have per day (0 to 15).'
+              ? 'Please tell me how many cups of tea or coffee you have per day or per week (0 to 15 per day).'
               : 'Please also tell me whether your sugary food/drink intake is none, low, moderate, or high.',
         };
       }
@@ -984,7 +1013,16 @@ export function validateQuestionAnswer(params: {
         };
       }
 
-      const normalized = { caffeine_cups_per_day: Math.round(cups * 10) / 10, sugar_intake: sugarRaw };
+      const normalized: Record<string, any> = {
+        caffeine_cups_per_day: cups > 0 && cups < 1 ? Math.round(cups * 100) / 100 : Math.round(cups * 10) / 10,
+        sugar_intake: sugarRaw,
+      };
+      if (periodRaw === 'week' || obj.caffeine_cups_per_week !== undefined) {
+        normalized.caffeine_period = 'week';
+        if (obj.caffeine_cups_per_week !== undefined) {
+          normalized.caffeine_cups_per_week = obj.caffeine_cups_per_week;
+        }
+      }
       return {
         accepted: true,
         verdict: 'valid',
@@ -1078,8 +1116,20 @@ export function validateQuestionAnswer(params: {
 
     case 'q23': {
       const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
+      const rawEquipStr = typeof obj.equipment === 'string' ? normalizeText(obj.equipment).toLowerCase() : '';
+      const strNoneEquip = /^(none|no|nothing|nil|na|n\/a|no equipments?|zero equipment|bodyweight(?: only)?|koi equipment nahi|kuch nahi)$/.test(
+        rawEquipStr
+      );
+      if (typeof obj.equipment === 'string') {
+        obj.equipment = strNoneEquip
+          ? []
+          : rawEquipStr
+              .split(/,|and/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+      }
       const mentionsGym = /\b(gym|fitness center|health club)\b/i.test(raw) && !/\b(no gym|not going to gym|don'?t go to gym)\b/i.test(raw);
-      const noEquipPhrase = /\b(no equipment|zero equipment|bodyweight only|nothing at home|kuch nahi)\b/i.test(raw);
+      const noEquipPhrase = /\b(no equipments?|zero equipment|bodyweight only|nothing at home|kuch nahi|koi equipment nahi)\b/i.test(raw) || strNoneEquip;
       const equipmentProvided = Array.isArray(obj.equipment) || noEquipPhrase || Array.isArray(existingPartial?.equipment) || mentionsGym;
       const equipment = noEquipPhrase && !Array.isArray(existingPartial?.equipment) && !mentionsGym
         ? []

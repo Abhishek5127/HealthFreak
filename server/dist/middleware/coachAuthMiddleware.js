@@ -111,12 +111,15 @@ async function verifyCoachSignature(req, res, next) {
         return;
     }
     // 5. Load call row for X-Coach-Call-Id and check active status
+    const pathOnly = pathWithQuery.split('?')[0];
+    const isPostDisconnectHook = pathOnly === '/api/coach/call-ended' || pathOnly === '/api/coach/transcript-turn';
     const callRecord = await fetchCallRecord(callId);
     if (!callRecord) {
         res.status(403).json({ success: false, error: `Call session '${callId}' does not exist` });
         return;
     }
-    if (INACTIVE_STATUSES.has((callRecord.status || '').toLowerCase())) {
+    const normalizedStatus = (callRecord.status || '').toLowerCase();
+    if (INACTIVE_STATUSES.has(normalizedStatus) && !isPostDisconnectHook) {
         res.status(403).json({
             success: false,
             error: `Call session '${callId}' is not active (current status: ${callRecord.status})`,

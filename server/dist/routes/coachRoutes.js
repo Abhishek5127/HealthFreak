@@ -3,14 +3,11 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.coachRouter = void 0;
 const express_1 = require("express");
 const coachAuthMiddleware_js_1 = require("../middleware/coachAuthMiddleware.js");
-const mealStore_js_1 = require("../db/mealStore.js");
 const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
-const nutritionDatabase_js_1 = require("../services/nutritionDatabase.js");
-const mealFollowupService_js_1 = require("../nutrition/mealFollowupService.js");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
-const healthSnapshotService_js_1 = require("../services/healthSnapshotService.js");
 const index_js_1 = require("../db/index.js");
 const healthMemoryEngine_js_1 = require("../services/healthMemoryEngine.js");
+const coachContextService_js_1 = require("../services/coachContextService.js");
 const postCallExtraction_js_1 = require("../coach/postCallExtraction.js");
 const exerciseCatalog_js_1 = require("../coach/exerciseCatalog.js");
 const workoutPlanService_js_1 = require("../exercises/workoutPlanService.js");
@@ -19,89 +16,77 @@ const purgeService_js_1 = require("../coach/memory/purgeService.js");
 const pendingOpsManager_js_1 = require("../coach/memory/pendingOpsManager.js");
 const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
+const conversationalLoggingService_js_1 = require("../services/conversationalLoggingService.js");
+const bulkSyncService_js_1 = require("../services/bulkSyncService.js");
 exports.coachRouter = (0, express_1.Router)();
 exports.coachRouter.use(coachAuthMiddleware_js_1.verifyCoachSignature);
+function parseWaterMlInput(amountMlRaw, amountTextRaw) {
+    if (typeof amountMlRaw === 'number' && !isNaN(amountMlRaw) && amountMlRaw > 0) {
+        return Math.min(5000, Math.round(amountMlRaw));
+    }
+    const numDirect = parseFloat(String(amountMlRaw ?? ''));
+    if (!isNaN(numDirect) && numDirect > 0 && !amountTextRaw) {
+        return Math.min(5000, Math.round(numDirect));
+    }
+    const txt = String(amountTextRaw || amountMlRaw || '').toLowerCase().trim();
+    if (!txt)
+        return 250;
+    const wordNumMap = {
+        a: 1, an: 1, one: 1, ek: 1, एक: 1,
+        two: 2, do: 2, दो: 2,
+        three: 3, teen: 3, तीन: 3,
+        four: 4, char: 4, chaar: 4, चार: 4,
+        half: 0.5, aadha: 0.5, आधा: 0.5,
+    };
+    const m = txt.match(/(\d+(?:\.\d+)?|a|an|one|ek|एक|two|do|दो|three|teen|तीन|four|char|chaar|चार|half|aadha|आधा)/iu);
+    const qty = m ? (/^\d/.test(m[1]) ? parseFloat(m[1]) : wordNumMap[m[1].toLowerCase()] ?? 1) : 1;
+    if (/(liter|litre|ltr|\bl\b|लीटर)/iu.test(txt))
+        return Math.min(5000, Math.round(qty * 1000));
+    if (/(bottle|बोतल)/iu.test(txt))
+        return Math.min(5000, Math.round(qty * 1000));
+    if (/(glass|गिलास|cup|कप)/iu.test(txt))
+        return Math.min(5000, Math.round(qty * 250));
+    return Math.min(5000, Math.max(50, Math.round(qty >= 30 ? qty : qty * 250)));
+}
 /**
  * POST /api/coach/log-meal
- * Real DB write for coach agent function tool
+ * Multi-dish IFCT/USDA conversational meal logging for voice calls (with staple clarification & Postgres rollup)
  */
 exports.coachRouter.post('/log-meal', async (req, res) => {
     try {
         const coachReq = req;
         const userId = coachReq.coachUserId;
-        const { food_name, quantity, meal_type = 'snack' } = req.body;
-        if (!food_name) {
-            res.status(400).json({ success: false, error: 'food_name is required' });
+        const { food_text, food_name, quantity, meal_type } = req.body;
+        const combinedText = String(food_text ||
+            [quantity, food_name]
+                .filter((v) => typeof v === 'string' && v.trim().length > 0)
+                .join(' ')).trim();
+        if (!combinedText) {
+            res.status(400).json({ success: false, error: 'food_text or food_name is required' });
             return;
         }
-        // Estimate portion in grams
-        let estimatedGrams = 100;
-        const qtyLower = (quantity || '').toLowerCase();
-        const numMatch = qtyLower.match(/(\d+(\.\d+)?)/);
-        const count = numMatch ? parseFloat(numMatch[1]) : 1;
-        if (qtyLower.includes('roti') || qtyLower.includes('chapati')) {
-            estimatedGrams = Math.round(count * 40);
-        }
-        else if (qtyLower.includes('katori') || qtyLower.includes('bowl')) {
-            estimatedGrams = Math.round(count * 150);
-        }
-        else if (qtyLower.includes('glass') || qtyLower.includes('cup')) {
-            estimatedGrams = Math.round(count * 200);
-        }
-        else if (qtyLower.includes('gram') || qtyLower.includes('g')) {
-            estimatedGrams = Math.round(count);
-        }
-        else if (count > 1) {
-            estimatedGrams = Math.round(count * 80);
-        }
-        const nutrition = nutritionDatabase_js_1.MealNutritionService.calculateItemNutrition(food_name, estimatedGrams);
-        const mealId = `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        const timestamp = new Date().toISOString();
-        const localDate = timestamp.split('T')[0];
-        // 1. Save to MealStore (for client /api/meals routes)
-        const mealData = {
-            id: mealId,
+        const result = await conversationalLoggingService_js_1.ConversationalLoggingService.logMealFromVoiceTool({
             userId,
-            timestamp,
-            mealName: food_name,
-            mealType: meal_type,
-            foods: [
-                {
-                    id: `food_${Date.now()}`,
-                    name: food_name,
-                    localizedName: food_name,
-                    estimatedWeightGrams: estimatedGrams,
-                    servingDescription: quantity || `${estimatedGrams}g`,
-                    confidence: 0.95,
-                    nutrition,
-                },
-            ],
-            totalNutrition: {
-                calories: nutrition.calories,
-                proteinGrams: nutrition.protein,
-                carbsGrams: nutrition.carbs,
-                fatGrams: nutrition.fat,
-                fiberGrams: nutrition.fiber,
-                sodiumMg: nutrition.sodium,
-                potassiumMg: nutrition.potassium,
-            },
-            coachInsight: 'Logged via voice coach call.',
-            status: 'saved',
-        };
-        const savedMeal = mealStore_js_1.MealStore.getInstance().saveMeal(mealData);
-        // 2. Save into HealthMemoryStore 50-entity model
-        mealFollowupService_js_1.MealFollowupService.addMealFromVoice({
-            userId,
-            mealCategory: (meal_type === 'breakfast' || meal_type === 'lunch' || meal_type === 'dinner') ? meal_type : 'snack',
-            dateStr: localDate,
-            foodItems: [{ name: food_name, estimatedWeightGrams: estimatedGrams }],
-            notes: `Logged by Coach during call ${coachReq.coachCallId}`,
-            sessionId: coachReq.coachCallId,
+            foodText: combinedText,
+            mealCategory: typeof meal_type === 'string' ? meal_type : undefined,
+            notes: `Logged by Coach during call ${coachReq.coachCallId || 'live'}`,
         });
+        if (result.needsClarification) {
+            res.json({
+                success: true,
+                needsClarification: true,
+                clarificationQuestion: result.clarificationQuestion,
+                mealClarification: result.mealClarification,
+                message: result.clarificationQuestion,
+            });
+            return;
+        }
         res.json({
             success: true,
-            message: `Saved ${quantity || ''} ${food_name} to ${meal_type}`,
-            meal: savedMeal,
+            needsClarification: false,
+            message: `Saved ${result.loggedMeal?.mealName || combinedText}`,
+            meal: result.loggedMeal,
+            dailyTotals: result.dailyTotals || null,
         });
     }
     catch (err) {
@@ -109,8 +94,104 @@ exports.coachRouter.post('/log-meal', async (req, res) => {
     }
 });
 /**
+ * POST /api/coach/log-sleep
+ * Logs user's sleep times or duration into PostgreSQL `sleep_logs`
+ */
+exports.coachRouter.post('/log-sleep', async (req, res) => {
+    try {
+        const coachReq = req;
+        const userId = coachReq.coachUserId;
+        const { raw_text, bed_time, wake_time, duration_hours, duration_minutes, quality_rating } = req.body;
+        const loggedSleep = await conversationalLoggingService_js_1.ConversationalLoggingService.logSleepFromVoiceTool({
+            userId,
+            rawText: typeof raw_text === 'string' ? raw_text : undefined,
+            bedTimeStr: typeof bed_time === 'string' ? bed_time : undefined,
+            wakeTimeStr: typeof wake_time === 'string' ? wake_time : undefined,
+            durationHours: typeof duration_hours === 'number' ? duration_hours : Number(duration_hours) || undefined,
+            durationMinutes: typeof duration_minutes === 'number' ? duration_minutes : Number(duration_minutes) || undefined,
+            qualityRating: typeof quality_rating === 'number' ? quality_rating : undefined,
+        });
+        if (!loggedSleep) {
+            res.status(400).json({
+                success: false,
+                error: 'Could not extract sleep duration or bedtime/wake time. Ask user what time they slept and woke up.',
+            });
+            return;
+        }
+        res.json({
+            success: true,
+            message: `Logged sleep ${loggedSleep.bedtimeFormatted} to ${loggedSleep.wakeTimeFormatted}`,
+            loggedSleep,
+        });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err?.message || 'Failed to log sleep' });
+    }
+});
+/**
+ * POST /api/coach/log-water
+ * Logs water intake into PostgreSQL `water_intake_logs` and additively updates `daily_health_snapshots.water_ml`
+ */
+exports.coachRouter.post('/log-water', async (req, res) => {
+    try {
+        const coachReq = req;
+        const userId = coachReq.coachUserId;
+        const { amount_ml, amount_text } = req.body;
+        const addedMl = parseWaterMlInput(amount_ml, amount_text);
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        let tz = 'Asia/Kolkata';
+        if (pool) {
+            try {
+                const tzRes = await pool.query(`SELECT timezone FROM profiles WHERE id = $1 LIMIT 1;`, [userId]);
+                if (tzRes.rows[0]?.timezone)
+                    tz = tzRes.rows[0].timezone;
+            }
+            catch { }
+        }
+        const localDate = bulkSyncService_js_1.BulkSyncService.getTodayInTimezone(tz);
+        const key = `${userId}_${localDate}`;
+        const memoryStore = healthMemoryStore_js_1.HealthMemoryStore.getInstance();
+        const existing = memoryStore.dailyActivities.get(key);
+        let totalWaterMl = (existing?.waterIntakeMl || 0) + addedMl;
+        const eventId = `water_coach_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        if (pool) {
+            await pool.query(`INSERT INTO profiles (id, height_cm, created_at, updated_at)
+         VALUES ($1, NULL, NOW(), NOW())
+         ON CONFLICT (id) DO NOTHING;`, [userId]);
+            await pool.query(`INSERT INTO water_intake_logs (id, user_id, local_date, amount_ml, logged_at)
+         VALUES ($1, $2, $3, $4, NOW())
+         ON CONFLICT (id) DO NOTHING;`, [eventId, userId, localDate, addedMl]);
+            const snapRes = await pool.query(`INSERT INTO daily_health_snapshots (user_id, local_date, water_ml, synced_at, updated_at)
+         VALUES ($1, $2, $3, NOW(), NOW())
+         ON CONFLICT (user_id, local_date) DO UPDATE SET
+           water_ml = COALESCE(daily_health_snapshots.water_ml, 0) + EXCLUDED.water_ml,
+           synced_at = NOW(),
+           updated_at = NOW()
+         RETURNING water_ml;`, [userId, localDate, addedMl]);
+            if (snapRes.rows[0]?.water_ml !== undefined) {
+                totalWaterMl = Number(snapRes.rows[0].water_ml);
+            }
+        }
+        if (existing) {
+            existing.waterIntakeMl = totalWaterMl;
+            existing.updatedAt = new Date().toISOString();
+        }
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
+        res.json({
+            success: true,
+            addedMl,
+            totalWaterMl,
+            localDate,
+            message: `Added ${addedMl} ml water (total ${totalWaterMl} ml today).`,
+        });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err?.message || 'Failed to log water' });
+    }
+});
+/**
  * POST /api/coach/log-workout
- * Real DB write for coach agent function tool
+ * Real DB write into activity_logs + additive snapshot update (never clobbering daily macros)
  */
 exports.coachRouter.post('/log-workout', async (req, res) => {
     try {
@@ -122,7 +203,25 @@ exports.coachRouter.post('/log-workout', async (req, res) => {
             res.status(400).json({ success: false, error: 'exercise_name and positive duration_minutes are required' });
             return;
         }
-        const today = new Date().toISOString().split('T')[0];
+        const nameLower = String(exercise_name).toLowerCase();
+        if (/\b(sleep|sleeping|soya|neend|restorative\s+sleep)\b/i.test(nameLower) && !/(stretch|yoga|mobility|walk)/i.test(nameLower)) {
+            res.status(400).json({
+                success: false,
+                error: 'Sleep sessions cannot be logged as workouts. Call log_sleep instead.',
+            });
+            return;
+        }
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        let tz = 'Asia/Kolkata';
+        if (pool) {
+            try {
+                const tzRes = await pool.query(`SELECT timezone FROM profiles WHERE id = $1 LIMIT 1;`, [userId]);
+                if (tzRes.rows[0]?.timezone)
+                    tz = tzRes.rows[0].timezone;
+            }
+            catch { }
+        }
+        const today = bulkSyncService_js_1.BulkSyncService.getTodayInTimezone(tz);
         const key = `${userId}_${today}`;
         const memoryStore = healthMemoryStore_js_1.HealthMemoryStore.getInstance();
         const existing = memoryStore.dailyActivities.get(key);
@@ -148,42 +247,33 @@ exports.coachRouter.post('/log-workout', async (req, res) => {
             updatedAt: new Date().toISOString(),
         };
         memoryStore.dailyActivities.set(key, activityEntity);
-        // Sync to PostgreSQL / Supabase
-        if (supabaseClient_js_1.SupabaseDb.isConfigured()) {
-            try {
-                const client = supabaseClient_js_1.SupabaseDb.getClient();
-                await client.from('daily_activity').upsert({
-                    user_id: userId,
-                    activity_date: today,
-                    steps: safeSteps,
-                    step_goal: stepGoal,
-                    distance_meters: activityEntity.distanceMeters,
-                    active_minutes: activeMinutes,
-                    calories_burned: caloriesBurned,
-                    water_intake_ml: activityEntity.waterIntakeMl,
-                    water_target_ml: activityEntity.waterTargetMl,
-                    source: 'coach_call',
-                    updated_at: new Date().toISOString(),
-                }, { onConflict: 'user_id,activity_date' });
-            }
-            catch { }
+        if (pool) {
+            const logId = `act_coach_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+            await pool.query(`INSERT INTO profiles (id, height_cm, created_at, updated_at)
+         VALUES ($1, NULL, NOW(), NOW())
+         ON CONFLICT (id) DO NOTHING;`, [userId]);
+            await pool.query(`INSERT INTO activity_logs (id, user_id, local_date, activity_type, duration_minutes, intensity, calories_burned, notes, completed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW());`, [
+                logId,
+                userId,
+                today,
+                String(exercise_name).slice(0, 120),
+                addedMinutes,
+                'moderate',
+                addedCalories,
+                `Logged via Coach Mack call ${coachReq.coachCallId || ''}`.trim(),
+            ]);
+            await pool.query(`INSERT INTO daily_health_snapshots (
+           user_id, local_date, active_minutes, workouts_done, plan_day_completed, source, synced_at, updated_at
+         ) VALUES ($1, $2, $3, 1, TRUE, 'coach_call', NOW(), NOW())
+         ON CONFLICT (user_id, local_date) DO UPDATE SET
+           active_minutes = COALESCE(daily_health_snapshots.active_minutes, 0) + EXCLUDED.active_minutes,
+           workouts_done = COALESCE(daily_health_snapshots.workouts_done, 0) + 1,
+           plan_day_completed = TRUE,
+           synced_at = NOW(),
+           updated_at = NOW();`, [userId, today, addedMinutes]);
         }
-        // Sync snapshot
-        await healthSnapshotService_js_1.HealthSnapshotService.syncDailySnapshot(userId, {
-            local_date: today,
-            steps: safeSteps,
-            step_goal: stepGoal,
-            calories_in: 0,
-            calorie_target: 2000,
-            protein_g: 0,
-            carbs_g: 0,
-            fat_g: 0,
-            fiber_g: 0,
-            water_ml: activityEntity.waterIntakeMl ?? 0,
-            workouts_done: 1,
-            plan_day_completed: true,
-            source: 'coach_call',
-        });
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
         res.json({
             success: true,
             message: `Logged ${duration} mins of ${exercise_name}`,
@@ -191,6 +281,7 @@ exports.coachRouter.post('/log-workout', async (req, res) => {
                 exerciseName: exercise_name,
                 durationMinutes: duration,
                 caloriesBurned: addedCalories,
+                localDate: today,
             },
         });
     }
@@ -251,6 +342,7 @@ exports.coachRouter.post('/resolve-issue', async (req, res) => {
         }
         const cleanId = String(issue_id).replace(/^\[id:/i, '').replace(/\]$/, '').trim();
         const purgeResult = await purgeService_js_1.MemoryPurgeService.purgeResolvedIssue(userId, cleanId);
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
         res.json({ success: true, purged: purgeResult });
     }
     catch (err) {
@@ -368,7 +460,7 @@ exports.coachRouter.post('/suggest-workout', async (req, res) => {
     try {
         const coachReq = req;
         const userId = coachReq.coachUserId;
-        const { body_part = 'full_body', duration_minutes = 20, level = 'beginner' } = req.body;
+        const { body_part = 'full_body', user_request = '', duration_minutes = 20, level = 'beginner', mood } = req.body;
         const pool = supabaseClient_js_1.SupabaseDb.getPool();
         let openIssues = [];
         let conditions = [];
@@ -376,9 +468,9 @@ exports.coachRouter.post('/suggest-workout', async (req, res) => {
             try {
                 const issuesRes = await pool.query(`SELECT title, category FROM user_issues WHERE user_id = $1 AND status IN ('open', 'improving');`, [userId]);
                 openIssues = issuesRes.rows;
-                const profRes = await pool.query(`SELECT known_conditions FROM profiles WHERE id = $1 LIMIT 1;`, [userId]);
-                if (profRes.rows[0]?.known_conditions && Array.isArray(profRes.rows[0].known_conditions)) {
-                    conditions = profRes.rows[0].known_conditions;
+                const condRes = await pool.query(`SELECT condition_name FROM health_conditions WHERE user_id = $1 AND active = TRUE;`, [userId]);
+                if (condRes.rows.length > 0) {
+                    conditions = condRes.rows.map((r) => r.condition_name).filter(Boolean);
                 }
             }
             catch (err) {
@@ -415,12 +507,16 @@ exports.coachRouter.post('/suggest-workout', async (req, res) => {
         }
         let workoutActivity = null;
         let exercises = [];
+        const promptRequest = [String(body_part || ''), String(user_request || '')]
+            .filter((s) => s && s !== 'undefined')
+            .join(' ')
+            .trim() || 'full_body';
         if (pool) {
             try {
                 workoutActivity = await workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
                     userId,
-                    userMessage: String(body_part || ''),
-                    mood: typeof req.body.mood === 'string' ? req.body.mood : undefined,
+                    userMessage: promptRequest,
+                    mood: typeof mood === 'string' ? mood : undefined,
                     source: 'voice_coach',
                     exerciseCount: typeof req.body.exerciseCount === 'number' ? req.body.exerciseCount : undefined,
                 });
@@ -439,7 +535,7 @@ exports.coachRouter.post('/suggest-workout', async (req, res) => {
                 console.warn('[CoachRoutes/suggest-workout] Library plan error:', err?.message);
             }
         }
-        if (exercises.length === 0 && !workoutActivity?.safetyFlags?.noSafeExercises && !pool) {
+        if (exercises.length === 0 && !workoutActivity?.safetyFlags?.noSafeExercises) {
             exercises = (0, exerciseCatalog_js_1.getSuggestedExercises)({
                 body_part: String(body_part),
                 userIssues: openIssues,
@@ -465,7 +561,7 @@ exports.coachRouter.post('/suggest-workout', async (req, res) => {
 });
 /**
  * POST /api/coach/create-plan-draft
- * Calls existing plan draft service behind /api/plans/generate-draft
+ * Generates a persisted plan draft AND playable workout activity right away when workouts are cleared.
  */
 exports.coachRouter.post('/create-plan-draft', async (req, res) => {
     try {
@@ -473,18 +569,29 @@ exports.coachRouter.post('/create-plan-draft', async (req, res) => {
         const userId = coachReq.coachUserId;
         const { requestedLevel = 2, reason = 'Voice coach generated draft routine' } = req.body;
         const healthProfile = await sessionService_js_1.OnboardingSessionService.getHealthProfile(userId);
-        const result = await planGenerationService_js_1.PlanGenerationService.generatePersonalizedPlanDraft({
-            userId,
-            requestedLevel,
-            triggerReason: reason,
-        });
+        const clearancePending = (0, sessionService_js_1.isExerciseClearancePending)(healthProfile);
+        const [result, workoutActivity] = await Promise.all([
+            planGenerationService_js_1.PlanGenerationService.generatePersonalizedPlanDraft({
+                userId,
+                requestedLevel,
+                triggerReason: reason,
+            }),
+            !clearancePending && supabaseClient_js_1.SupabaseDb.getPool()
+                ? workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
+                    userId,
+                    userMessage: reason,
+                    source: 'voice_coach',
+                }).catch(() => null)
+                : Promise.resolve(null),
+        ]);
         res.json({
             success: true,
-            message: (0, sessionService_js_1.isExerciseClearancePending)(healthProfile)
+            message: clearancePending
                 ? 'Meal plan draft saved; workouts withheld pending doctor clearance.'
                 : 'draft saved, approve it in the app',
-            exercise_clearance_required: (0, sessionService_js_1.isExerciseClearancePending)(healthProfile),
+            exercise_clearance_required: clearancePending,
             draft: result,
+            workoutActivity,
         });
     }
     catch (err) {
@@ -636,6 +743,7 @@ exports.coachRouter.post('/onboarding/submit', async (req, res) => {
             res.status(409).json({ success: false, ...result });
             return;
         }
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
         res.json({ success: result.ok, ...result });
     }
     catch (err) {
@@ -659,6 +767,7 @@ exports.coachRouter.post('/onboarding/confirm', async (req, res) => {
             res.status(409).json({ success: false, ...result });
             return;
         }
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
         res.json({ success: result.ok, ...result });
     }
     catch (err) {
@@ -681,9 +790,34 @@ exports.coachRouter.post('/onboarding/defer', async (req, res) => {
             res.status(409).json({ success: false, ...result });
             return;
         }
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
         res.json({ success: result.ok, ...result });
     }
     catch (err) {
         res.status(500).json({ success: false, error: err?.message || 'Failed to defer question' });
+    }
+});
+exports.coachRouter.post('/onboarding/meta', async (req, res) => {
+    try {
+        const coachReq = req;
+        const userId = coachReq.coachUserId;
+        const callId = coachReq.coachCallId;
+        const { partial_question_id, partial_value, preferred_language } = req.body || {};
+        const result = await sessionService_js_1.OnboardingSessionService.saveDraftMeta({
+            userId,
+            callId,
+            partialQuestionId: partial_question_id ? String(partial_question_id) : undefined,
+            partialValue: partial_value && typeof partial_value === 'object' ? partial_value : undefined,
+            preferredLanguage: preferred_language ? String(preferred_language) : undefined,
+        });
+        if (result.staleCall) {
+            res.status(409).json({ success: false, ...result });
+            return;
+        }
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
+        res.json({ success: result.ok, ...result });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err?.message || 'Failed to save onboarding draft metadata' });
     }
 });

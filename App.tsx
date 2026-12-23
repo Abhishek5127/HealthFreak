@@ -53,6 +53,7 @@ import { NutritionResultScreen } from './src/features/scanner/NutritionResultScr
 import { ScheduleCallModal } from './src/features/coach/ScheduleCallModal';
 import { IncomingCallModal } from './src/features/coach/IncomingCallModal';
 import { LiveKitVoiceCallScreen } from './src/features/coach/LiveKitVoiceCallScreen';
+import { MinimizedCallBanner } from './src/features/coach/MinimizedCallBanner';
 import { LoadingOverlay } from './src/components/common/LoadingScreen';
 import { AutoSleepPromptModal } from './src/features/dashboard/components/AutoSleepPromptModal';
 
@@ -65,9 +66,12 @@ const MainAppContent: React.FC = () => {
     setActiveModal,
     activeIncomingCall,
     activeLiveKitCall,
+    isLiveKitCallMinimized,
     triggerIncomingCallScreen,
     acceptIncomingCall,
     declineIncomingCall,
+    minimizeActiveLiveKitCall,
+    expandActiveLiveKitCall,
     endActiveLiveKitCall,
     globalLoading,
     goBack,
@@ -238,15 +242,31 @@ const MainAppContent: React.FC = () => {
         </View>
       )}
 
-      {activeModal === 'livekit_call' && resolvedLiveKitCall && (
-        <View style={styles.modalOverlay}>
+      {/* Persistent LiveKit Call Host: stays mounted when minimized so WebRTC audio never drops */}
+      {resolvedLiveKitCall && (
+        <View
+          style={isLiveKitCallMinimized ? styles.minimizedCallHost : styles.modalOverlay}
+          pointerEvents={isLiveKitCallMinimized ? 'none' : 'auto'}
+        >
           <LiveKitVoiceCallScreen
             call={resolvedLiveKitCall}
             livekitData={activeLiveKitCall?.livekit}
             greeting={activeLiveKitCall?.greeting}
+            isMinimized={isLiveKitCallMinimized}
+            onMinimize={minimizeActiveLiveKitCall}
             onCallEnded={endActiveLiveKitCall}
           />
         </View>
+      )}
+
+      {/* WhatsApp-style Top Active Call Bar when minimized */}
+      {resolvedLiveKitCall && isLiveKitCallMinimized && (
+        <MinimizedCallBanner
+          call={resolvedLiveKitCall}
+          livekitData={activeLiveKitCall?.livekit}
+          onExpand={expandActiveLiveKitCall}
+          onEndCall={endActiveLiveKitCall}
+        />
       )}
 
       {activeModal === 'activity_detail' && (
@@ -394,5 +414,14 @@ const styles = StyleSheet.create({
     bottom: 0,
     zIndex: 99999,
     backgroundColor: Colors.background,
+  },
+  minimizedCallHost: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: 0,
+    height: 0,
+    opacity: 0,
+    overflow: 'hidden',
   },
 });

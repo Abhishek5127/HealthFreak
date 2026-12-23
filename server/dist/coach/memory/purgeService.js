@@ -4,6 +4,7 @@ exports.MemoryPurgeService = void 0;
 const supabaseClient_js_1 = require("../../db/supabaseClient.js");
 const healthMemoryStore_js_1 = require("../../db/healthMemoryStore.js");
 const index_js_1 = require("../../db/index.js");
+const coachContextService_js_1 = require("../../services/coachContextService.js");
 class MemoryPurgeService {
     /**
      * Completely purges a resolved issue and all its historical mentions, follow-ups,
@@ -201,6 +202,7 @@ class MemoryPurgeService {
         }
         // F4: Purge in-memory stores in the same function call
         this.purgeInMemory(userId, issueId, result.issueTitle);
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
         return result;
     }
     /**
@@ -241,6 +243,7 @@ class MemoryPurgeService {
         if (facts) {
             healthMemoryStore_js_1.healthMemoryStore.profileFacts.set(userId, facts.filter((f) => f.key.toLowerCase() !== factKey.toLowerCase()));
         }
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
         return { success: true, count };
     }
     /**

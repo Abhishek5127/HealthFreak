@@ -278,8 +278,36 @@ exports.CURATED_3D_NAMES_BY_PART = {
 };
 function getAllowed3DExerciseCatalogPromptSnippet(userMessage = '') {
     const m = String(userMessage || '').toLowerCase();
+    if (m.trim() &&
+        !/\b(workout|exercise|exercises|routine|gym|stretch|mobility|yoga|squat|pushup|push-up|pullup|pull-up|plank|dip|curl|press|row|fly|fore[- ]?arms?|forarms?|wrist|biceps?|triceps?|chest|back|shoulders?|legs?|abs|core|glutes?|calves|hamstrings?|quads?|neck|pain|dard|injury|knee|shoulder|kसरत|कसरत)\b/i.test(m)) {
+        return 'not needed for this topic (direct user to Workouts section in app; never invent exercises)';
+    }
     const isHomeOnly = /\b(home|no equipment|bodyweight|without equipment|ghar)\b/i.test(m);
-    const parts = Object.entries(exports.CURATED_3D_NAMES_BY_PART)
+    const partFilter = [];
+    if (/\b(chest|pectorals?|push[- ]?up)\b/i.test(m))
+        partFilter.push('chest');
+    if (/\b(back|lats?|pull[- ]?up|row|spine)\b/i.test(m))
+        partFilter.push('back');
+    if (/\b(shoulder|delts?)\b/i.test(m))
+        partFilter.push('shoulders');
+    if (/\b(fore[- ]?arms?|forarms?|wrist|grip)\b/i.test(m))
+        partFilter.push('lower arms', 'upper arms');
+    if (/\b(biceps?|triceps?|arms?)\b/i.test(m))
+        partFilter.push('upper arms', 'lower arms');
+    if (/\b(legs?|thighs?|quads?|hamstrings?|glutes?|squat|knee)\b/i.test(m))
+        partFilter.push('upper legs', 'lower legs');
+    if (/\b(calves?|ankle)\b/i.test(m))
+        partFilter.push('lower legs');
+    if (/\b(abs|core|belly|waist|plank|crunch)\b/i.test(m))
+        partFilter.push('waist');
+    if (/\b(neck)\b/i.test(m))
+        partFilter.push('neck');
+    if (/\b(cardio|fat|weight|hiit|stamina|run|walk)\b/i.test(m))
+        partFilter.push('cardio');
+    const entries = partFilter.length > 0
+        ? Object.entries(exports.CURATED_3D_NAMES_BY_PART).filter(([bp]) => partFilter.includes(bp))
+        : Object.entries(exports.CURATED_3D_NAMES_BY_PART);
+    const parts = entries
         .map(([bp, names]) => {
         const subset = isHomeOnly
             ? names.filter((n) => !/\b(barbell|ez[\s-]?bar|smith|cable|lever|machine)\b/i.test(n))

@@ -217,12 +217,19 @@ interface AppContextType {
   // Scheduled & Incoming LiveKit AI Calls
   activeIncomingCall: ScheduledAICall | null;
   activeLiveKitCall: { call: ScheduledAICall; livekit?: LiveKitTokenData; greeting?: string } | null;
+  isLiveKitCallMinimized: boolean;
   openScheduleCallModal: () => void;
   startCall: (customGreeting?: string) => Promise<void>;
   triggerIncomingCallScreen: (call: ScheduledAICall) => void;
   acceptIncomingCall: (call: ScheduledAICall) => Promise<void>;
   declineIncomingCall: (callId: string) => Promise<void>;
+  minimizeActiveLiveKitCall: () => void;
+  expandActiveLiveKitCall: () => void;
   endActiveLiveKitCall: () => void;
+  applyExternallyLoggedMeal: (meal: MealAnalysisResult) => void;
+  applyExternallyLoggedSleep: (loggedSleep: LoggedSleepPayload) => Promise<void>;
+  applyExternallyLoggedWater: (payload: { addedMl?: number; totalWaterMl?: number; localDate?: string }) => void;
+  applyExternallyLoggedWorkout: (payload: { exerciseName: string; durationMinutes: number; caloriesBurned?: number }) => void;
 
   // Live Pedometer & Physical Activity
   pedometerState: PedometerState;
@@ -316,6 +323,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isVoiceActive, setIsVoiceActiveState] = useState<boolean>(false);
   const [activeIncomingCall, setActiveIncomingCall] = useState<ScheduledAICall | null>(null);
   const [activeLiveKitCall, setActiveLiveKitCall] = useState<{ call: ScheduledAICall; livekit?: LiveKitTokenData; greeting?: string } | null>(null);
+  const [isLiveKitCallMinimized, setIsLiveKitCallMinimized] = useState<boolean>(false);
 
   // Meal Scanner & Nutrition Diary State (starts at 0 for clean baseline)
   const [todaysNutrition, setTodaysNutrition] = useState<DailyNutritionState>({
@@ -423,6 +431,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   }, []);
 
+  const applyExternallyLoggedWater = useCallback(
+    (payload: { addedMl?: number; totalWaterMl?: number; localDate?: string }) => {
+      const today = getLocalDateString();
+      setWaterLoggedMl((prev) => {
+        const added = Number(payload?.addedMl || 0);
+        const totalFromServer = Number(payload?.totalWaterMl || 0);
+        const next = Math.max(prev + Math.max(0, added), totalFromServer);
+        expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', next.toString()).catch(() => {});
+        expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
+        syncWidgetStateToHomeScreen(next, waterTargetMl, added).catch(() => {});
+        syncService.updateImmediateState({ water_ml: next });
+        return next;
+      });
+    },
+    [waterTargetMl]
+  );
+
+  const applyExternallyLoggedWorkout = useCallback(
+    (payload: { exerciseName: string; durationMinutes: number; caloriesBurned?: number }) => {
+      if (!payload?.exerciseName) return;
+      const loggedItem: DailyActivityItem = {
+        id: `activity_logged_${Date.now()}`,
+        title: payload.exerciseName,
+        category: 'movement',
+        description: `Completed ${payload.durationMinutes || 20} min session via Coach Mack`,
+        iconName: 'dumbbell',
+        duration: `${payload.durationMinutes || 20} min`,
+        calories: payload.caloriesBurned || Math.round((payload.durationMinutes || 20) * 7),
+        completed: true,
+        time: 'Done',
+        tags: ['Logged', 'Workout'],
+      };
+      setActivities((prev) => {
+        const next = [loggedItem, ...prev.filter((a) => a.id !== loggedItem.id)];
+        setMetrics(computeProgressMetrics(pedometerService.getState().steps, next));
+        return next;
+      });
+    },
+    []
+  );
+
   const refreshTodayDataFromCloud = useCallback(async () => {
     if (!authProfile?.id) return;
     try {
@@ -460,8 +509,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSleepSession(sleepService.getSession());
         setSleepHistory(sleepService.getHistory());
       }
+
+      if (bundle.todaySnapshot && Number(bundle.todaySnapshot.water_ml || 0) > 0) {
+        const cloudWater = Number(bundle.todaySnapshot.water_ml);
+        setWaterLoggedMl((prev) => {
+          const next = Math.max(prev, cloudWater);
+          expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', next.toString()).catch(() => {});
+          expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
+          syncWidgetStateToHomeScreen(next, waterTargetMl).catch(() => {});
+          return next;
+        });
+      }
     } catch {}
-  }, [authProfile?.id]);
+  }, [authProfile?.id, waterTargetMl]);
 
   // Listen for live meal/sleep updates logged during phone calls
   useEffect(() => {
@@ -947,6 +1007,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             };
             setActivities([planActivity]);
             setMetrics(computeProgressMetrics(pedometerService.getState().steps, [planActivity]));
+          } else if (Array.isArray(plan.items) && plan.items.length > 0) {
+            const movementItems = plan.items.filter((i: any) => i.category === 'movement');
+            const mappedActivities: DailyActivityItem[] = plan.items.map((pi: any) => ({
+              id: `activity_plan_${pi.id}`,
+              title: pi.name,
+              category:
+                pi.category === 'nutrition'
+                  ? 'nutrition'
+                  : pi.category === 'recovery'
+                  ? 'habit'
+                  : 'movement',
+              description: pi.details || pi.groundingReason || 'Personalized recommendation',
+              iconName: pi.category === 'nutrition' ? 'utensils' : pi.category === 'recovery' ? 'heart' : 'dumbbell',
+              duration: '20 min',
+              calories: pi.category === 'movement' ? 180 : 0,
+              completed: completedHabitKeysRef.current.has(`activity_plan_${pi.id}`),
+              time: pi.timing || 'Today',
+              tags: [pi.category === 'movement' ? 'Movement' : pi.category === 'nutrition' ? 'Nutrition' : 'Recovery'],
+            }));
+            if (movementItems.length > 0) {
+              setFeaturedWorkout({
+                id: `workout_${plan.id}`,
+                title: plan.title || "Today's Workout",
+                subtitle: plan.overview || 'Tailored for your goal',
+                timeSlot: movementItems[0]?.timing || 'Today',
+                durationMinutes: 25,
+                intensity: 'Moderate',
+                trainerName: 'Coach Mack',
+                tags: ['Personalized', 'Home'],
+                steps: movementItems.map((m: any) => ({
+                  title: m.name,
+                  durationSeconds: 180,
+                  instructions: m.details || '',
+                  postureTip: 'Maintain steady breathing and controlled form.',
+                })),
+              });
+            } else {
+              setFeaturedWorkout(null);
+            }
+            setActivities(mappedActivities);
+            setMetrics(computeProgressMetrics(pedometerService.getState().steps, mappedActivities));
           } else {
             setActivities([]);
             setFeaturedWorkout(null);
@@ -2030,6 +2131,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!greetingText && res?.greeting) greetingText = res.greeting;
     } catch {}
 
+    setIsLiveKitCallMinimized(false);
     setActiveLiveKitCall({
       call: directCall,
       livekit: livekitData,
@@ -2049,6 +2151,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const resolvedCall = res.call || { ...call, status: 'connected' as const };
     setActiveIncomingCall(null);
     navManagerRef.current.removeModalFromStack('incoming_call');
+    setIsLiveKitCallMinimized(false);
     setActiveLiveKitCall({ call: resolvedCall, livekit: res.livekit, greeting: res.greeting });
     setActiveModal('livekit_call');
   };
@@ -2062,8 +2165,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveModalState(currentTop.modal);
   };
 
+  const minimizeActiveLiveKitCall = () => {
+    if (!activeLiveKitCall) return;
+    triggerHaptic('selection');
+    setIsLiveKitCallMinimized(true);
+    navManagerRef.current.removeModalFromStack('livekit_call');
+    const currentTop = navManagerRef.current.getTopEntry();
+    setActiveTabState(currentTop.tab);
+    setActiveModalState(currentTop.modal === 'livekit_call' ? null : currentTop.modal);
+  };
+
+  const expandActiveLiveKitCall = () => {
+    if (!activeLiveKitCall) return;
+    triggerHaptic('selection');
+    setIsLiveKitCallMinimized(false);
+    setActiveModal('livekit_call');
+  };
+
   const endActiveLiveKitCall = () => {
     const endingCallId = activeLiveKitCall?.call?.id;
+    const wasFullscreenModal = activeModal === 'livekit_call';
     voiceClient.endSession();
     livekitVoiceClient.disconnect();
     if (endingCallId) {
@@ -2072,20 +2193,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       Speech.stop().catch(() => {});
     } catch {}
+    setIsLiveKitCallMinimized(false);
     setActiveLiveKitCall(null);
     navManagerRef.current.removeModalFromStack('livekit_call');
-    const currentTop = navManagerRef.current.getTopEntry();
-    setActiveTabState(currentTop.tab);
-    setActiveModalState(currentTop.modal);
-    // Sync any meals or sleep logged during the call from Postgres
+    if (wasFullscreenModal) {
+      const currentTop = navManagerRef.current.getTopEntry();
+      setActiveTabState(currentTop.tab);
+      setActiveModalState(currentTop.modal === 'livekit_call' ? null : currentTop.modal);
+    }
+    // Sync any meals, water, sleep, or workout plans logged during the call from Postgres
     setTimeout(() => {
       refreshTodayDataFromCloud().catch(() => {});
+      fetchActivePlan().catch(() => {});
     }, 350);
   };
 
   const goBack = (): boolean => {
     if (activeModal === 'livekit_call') {
-      endActiveLiveKitCall();
+      minimizeActiveLiveKitCall();
       return true;
     }
     if (activeModal === 'incoming_call') {
@@ -2327,12 +2452,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resetWaterLogged,
         activeIncomingCall,
         activeLiveKitCall,
+        isLiveKitCallMinimized,
         openScheduleCallModal,
         startCall,
         triggerIncomingCallScreen,
         acceptIncomingCall,
         declineIncomingCall,
+        minimizeActiveLiveKitCall,
+        expandActiveLiveKitCall,
         endActiveLiveKitCall,
+        applyExternallyLoggedMeal,
+        applyExternallyLoggedSleep,
+        applyExternallyLoggedWater,
+        applyExternallyLoggedWorkout,
         pedometerState,
         addSimulatedSteps,
         resetPedometerSteps,

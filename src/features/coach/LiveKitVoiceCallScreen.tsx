@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import {
   VolumeX,
   PhoneOff,
   Lock,
+  Minimize2,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import * as Speech from 'expo-speech';
@@ -38,6 +39,10 @@ import {
   OnboardingProgress,
 } from '../../services/aiCallService';
 import { useApp } from '../../state/AppContext';
+import { MealClarificationCard } from './components/MealClarificationCard';
+import { MealClarificationData } from '../../types';
+import { MealType } from '../../types/meal';
+import { MealScannerService } from '../../services/mealScannerService';
 
 const CALLING_LOGO = require('../../../assets/callLogo/callingLogo.png');
 
@@ -45,6 +50,8 @@ interface LiveKitVoiceCallScreenProps {
   call: ScheduledAICall;
   livekitData?: LiveKitTokenData;
   greeting?: string;
+  isMinimized?: boolean;
+  onMinimize?: () => void;
   onCallEnded: () => void;
 }
 
@@ -52,10 +59,20 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   call,
   livekitData,
   greeting,
+  isMinimized = false,
+  onMinimize,
   onCallEnded,
 }) => {
   const insets = useSafeAreaInsets();
-  const { userProfile, openWorkoutActivity, fetchActivePlan } = useApp();
+  const {
+    userProfile,
+    openWorkoutActivity,
+    fetchActivePlan,
+    applyExternallyLoggedMeal,
+    applyExternallyLoggedSleep,
+    applyExternallyLoggedWater,
+    applyExternallyLoggedWorkout,
+  } = useApp();
   const [sessionState, setSessionState] = useState<VoiceSessionState>(voiceClient.getState());
   const [lkState, setLkState] = useState<LiveKitCallState>(livekitVoiceClient.getState());
   const [activeTransport, setActiveTransport] = useState<'connecting' | 'livekit' | 'http_stream'>('connecting');
@@ -63,6 +80,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const [onboardingProgress, setOnboardingProgress] = useState<OnboardingProgress | null>(
     livekitData?.onboardingProgress ?? null
   );
+  const [activeClarification, setActiveClarification] = useState<MealClarificationData | null>(null);
 
   const waveScale1 = useSharedValue(1);
   const waveScale2 = useSharedValue(1);
@@ -78,11 +96,27 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const onCallEndedRef = useRef(onCallEnded);
   const openWorkoutActivityRef = useRef(openWorkoutActivity);
   const fetchActivePlanRef = useRef(fetchActivePlan);
+  const applyMealRef = useRef(applyExternallyLoggedMeal);
+  const applySleepRef = useRef(applyExternallyLoggedSleep);
+  const applyWaterRef = useRef(applyExternallyLoggedWater);
+  const applyWorkoutRef = useRef(applyExternallyLoggedWorkout);
   useEffect(() => {
     onCallEndedRef.current = onCallEnded;
     openWorkoutActivityRef.current = openWorkoutActivity;
     fetchActivePlanRef.current = fetchActivePlan;
-  }, [onCallEnded, openWorkoutActivity, fetchActivePlan]);
+    applyMealRef.current = applyExternallyLoggedMeal;
+    applySleepRef.current = applyExternallyLoggedSleep;
+    applyWaterRef.current = applyExternallyLoggedWater;
+    applyWorkoutRef.current = applyExternallyLoggedWorkout;
+  }, [
+    onCallEnded,
+    openWorkoutActivity,
+    fetchActivePlan,
+    applyExternallyLoggedMeal,
+    applyExternallyLoggedSleep,
+    applyExternallyLoggedWater,
+    applyExternallyLoggedWorkout,
+  ]);
 
   // Primary: Connect genuine LiveKit WebRTC when token + native WebRTC exist;
   // Automatic Fallback: Phase 2 SSE/WS streaming voiceClient for Expo Go or WebRTC unavailability.
@@ -96,6 +130,18 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     const effectiveUserId = callUserId || currentProfile?.id || '';
 
     const handledEndRef = { current: false };
+    const finishFromRemote = () => {
+      if (handledEndRef.current || disposed || !isMountedRef.current) return;
+      handledEndRef.current = true;
+      voiceClient.endSession();
+      livekitVoiceClient.disconnect();
+      try {
+        Speech.stop().catch(() => {});
+      } catch {}
+      AICallService.endCall(callId).catch(() => {});
+      onCallEndedRef.current();
+    };
+
     const unsubHttp = voiceClient.subscribe((state) => {
       if (isMountedRef.current) {
         setSessionState(state);
@@ -116,6 +162,9 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     const unsubLk = livekitVoiceClient.subscribe((state) => {
       if (isMountedRef.current) {
         setLkState(state);
+        if (state.endedByRemote && !handledEndRef.current) {
+          finishFromRemote();
+        }
       }
     });
 
@@ -123,7 +172,26 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
       if (!isMountedRef.current) return;
       if (ev.type === 'workout_activity' && ev.workoutActivity) {
         openWorkoutActivityRef.current(ev.workoutActivity, false);
-      } else if (ev.type === 'logged_meal' || ev.type === 'logged_workout') {
+        fetchActivePlanRef.current().catch(() => {});
+      } else if (ev.type === 'plan_draft') {
+        fetchActivePlanRef.current().catch(() => {});
+      } else if (ev.type === 'logged_meal' && ev.loggedMeal) {
+        setActiveClarification(null);
+        applyMealRef.current(ev.loggedMeal);
+      } else if (ev.type === 'meal_clarification' && ev.mealClarification) {
+        setActiveClarification(ev.mealClarification);
+      } else if (ev.type === 'logged_sleep' && ev.loggedSleep) {
+        applySleepRef.current(ev.loggedSleep).catch(() => {});
+      } else if (ev.type === 'logged_water') {
+        applyWaterRef.current({
+          addedMl: ev.addedMl,
+          totalWaterMl: ev.totalWaterMl,
+          localDate: ev.localDate,
+        });
+      } else if (ev.type === 'logged_workout') {
+        if (ev.workout) {
+          applyWorkoutRef.current(ev.workout);
+        }
         fetchActivePlanRef.current().catch(() => {});
       } else if (ev.type === 'onboarding_progress') {
         setOnboardingProgress({
@@ -132,6 +200,8 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
           remainingCount: Number(ev.remainingCount ?? 0),
           completed: Boolean(ev.completed),
         });
+      } else if (ev.type === 'call_ended') {
+        finishFromRemote();
       }
     });
 
@@ -180,7 +250,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const handleEndCall = async () => {
+  const handleEndCall = useCallback(() => {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     } catch {}
@@ -191,16 +261,21 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     } catch {}
     AICallService.endCall(call.id).catch(() => {});
     onCallEnded();
-  };
+  }, [call.id, onCallEnded]);
 
-  // Intercept Android hardware back button during call to hang up cleanly
+  // Intercept Android hardware back button while fullscreen: minimize like WhatsApp when supported
   useEffect(() => {
+    if (isMinimized) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      handleEndCall();
+      if (onMinimize) {
+        onMinimize();
+      } else {
+        handleEndCall();
+      }
       return true;
     });
     return () => sub.remove();
-  }, [call.id, onCallEnded]);
+  }, [call.id, handleEndCall, onMinimize, isMinimized]);
 
   const effectiveStatus =
     activeTransport === 'livekit'
@@ -356,12 +431,35 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const ringDashOffset = ringCircumference * (1 - progressRatio);
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 20 }]}>
-      {/* Top Header - WhatsApp Call Header */}
+    <View style={[styles.container, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 20 }]}>
+      {/* Top Header - WhatsApp Call Header with Minimize button */}
       <View style={styles.topSection}>
-        <View style={styles.secureBadge}>
-          <Lock size={12} color="#7C8E7F" />
-          <Text style={styles.secureText}>End-to-end encrypted audio call</Text>
+        <View style={styles.topActionsRow}>
+          {onMinimize ? (
+            <Pressable
+              style={styles.minimizeBtn}
+              onPress={() => {
+                try {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                } catch {}
+                onMinimize();
+              }}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Minimize call to top bar"
+            >
+              <Minimize2 size={18} color="#DCEEE0" />
+            </Pressable>
+          ) : (
+            <View style={styles.topActionPlaceholder} />
+          )}
+
+          <View style={styles.secureBadge}>
+            <Lock size={12} color="#7C8E7F" />
+            <Text style={styles.secureText}>End-to-end encrypted audio call</Text>
+          </View>
+
+          <View style={styles.topActionPlaceholder} />
         </View>
 
         <Text style={styles.coachName}>HealthFreak AI Coach</Text>
@@ -381,7 +479,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
         {showOnboardingRing && effectiveOnboardingProgress && (
           <View style={styles.onboardingRingPill}>
             <View style={styles.onboardingRingBox}>
-              <Svg width={ringSize} height={ringSize}>
+              <Svg width={ringSize} height={ringSize} style={{ transform: [{ rotate: '-90deg' }] }}>
                 <Circle
                   cx={ringSize / 2}
                   cy={ringSize / 2}
@@ -399,8 +497,6 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
                   strokeDasharray={`${ringCircumference} ${ringCircumference}`}
                   strokeDashoffset={ringDashOffset}
                   strokeLinecap="round"
-                  rotation="-90"
-                  origin={`${ringSize / 2}, ${ringSize / 2}`}
                   fill="none"
                 />
               </Svg>
@@ -479,6 +575,25 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
         </View>
       </View>
 
+      {activeClarification && activeClarification.status !== 'logged' && (
+        <View style={styles.inCallClarificationWrap}>
+          <MealClarificationCard
+            messageId={`call_clarify_${activeClarification.id}`}
+            clarification={activeClarification}
+            onConfirm={async (_msgId, clar, category: MealType, items) => {
+              const saved = await MealScannerService.logMealFromChat({
+                mealCategory: category,
+                items,
+                notes: clar.originalText,
+                mealClarification: clar,
+              });
+              applyExternallyLoggedMeal(saved);
+              setActiveClarification(null);
+            }}
+          />
+        </View>
+      )}
+
       {/* Bottom Controls: WhatsApp-style Call Action Bar */}
       <View style={styles.bottomSection}>
         <View style={styles.controlsRow}>
@@ -533,13 +648,37 @@ const styles = StyleSheet.create({
   topSection: {
     alignItems: 'center',
     width: '100%',
-    marginTop: 12,
+    marginTop: 4,
+  },
+  topActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    marginBottom: 12,
+  },
+  minimizeBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(29, 51, 37, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(74, 184, 122, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topActionPlaceholder: {
+    width: 38,
+    height: 38,
+  },
+  inCallClarificationWrap: {
+    width: '100%',
+    marginBottom: 12,
   },
   secureBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 12,
     opacity: 0.85,
   },
   secureText: {

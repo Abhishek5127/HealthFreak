@@ -123,6 +123,10 @@ exports.voiceRouter.post('/session', authMiddleware_js_1.authenticateSupabaseTok
     try {
         const userId = req.userId;
         const { providerOverride, purpose, scheduledCallId, client_state } = req.body;
+        if (sarvamService_js_1.SarvamService.isConfigured()) {
+            sarvamService_js_1.SarvamService.prewarmTtsSocket('shubh');
+            sarvamService_js_1.SarvamService.prewarmChatConnection();
+        }
         // Upsert client_state if provided so context pack has today's latest data
         if (client_state) {
             const localDate = client_state.local_date || new Date().toISOString().slice(0, 10);
@@ -502,6 +506,12 @@ exports.voiceRouter.post('/greeting', async (req, res) => {
                     audioMime: 'audio/wav',
                     provider: 'sarvam',
                     mode: resolution.mode,
+                    onboardingProgress: {
+                        answeredCount: state.answeredCount,
+                        totalQuestions: state.totalQuestions,
+                        remainingCount: state.completed ? 0 : Math.max(0, state.totalQuestions - state.answeredCount),
+                        completed: state.completed,
+                    },
                 });
                 return;
             }
@@ -674,134 +684,171 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     };
     const resolvedAuthUserId = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, userId);
     const effectiveUserId = resolvedAuthUserId || userId || '';
-    // Immediately persist user message to PostgreSQL as soon as it arrives
-    if (effectiveUserId) {
+    const pool = supabaseClient_js_1.SupabaseDb.getPool();
+    const effectiveVoiceCallId = callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
+    const isLegacySyntheticInMem = Boolean(effectiveUserId) &&
+        ((!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && effectiveUserId.startsWith('usr_')) ||
+            (!pool && index_js_2.config.privacy.syntheticDataMode));
+    const saveVoiceOrChatTurn = async (opts) => {
+        if (!effectiveUserId || !opts.text?.trim())
+            return;
+        if (effectiveVoiceCallId) {
+            await callService_js_1.CallService.recordTurn({
+                callId: effectiveVoiceCallId,
+                userId: effectiveUserId,
+                role: opts.speaker === 'coach' ? 'agent' : 'user',
+                text: opts.text,
+            });
+            return;
+        }
         await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
             userId: effectiveUserId,
-            speaker: 'user',
-            text: message,
-            messageId: userMessageId,
+            speaker: opts.speaker,
+            text: opts.text,
+            messageId: opts.messageId,
             sessionId,
+            provider: opts.provider,
+            metadata: opts.metadata,
         });
-    }
+    };
+    // Fire-and-forget turn persistence (call_transcript_turns for calls, conversation_messages for text chats)
+    // so remote Postgres INSERT roundtrips never block safety validation or TTS streaming.
+    const saveUserMsgPromise = saveVoiceOrChatTurn({
+        speaker: 'user',
+        text: message,
+        messageId: userMessageId,
+    }).catch((err) => {
+        console.warn('[VoiceRoutes/Stream] Non-fatal user turn save warning:', err?.message);
+    });
+    const skipExtraNameQuery = Boolean(incomingUserName?.trim()) || !pool || !effectiveUserId;
+    const [dbNameRow, modeResolution] = await Promise.all([
+        skipExtraNameQuery
+            ? Promise.resolve({ rows: [] })
+            : pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [effectiveUserId]).catch(() => ({ rows: [] })),
+        effectiveUserId && effectiveVoiceCallId && !isLegacySyntheticInMem
+            ? sessionService_js_1.OnboardingSessionService.resolveCallMode(effectiveUserId)
+            : Promise.resolve(null),
+    ]);
     let dbName = '';
-    const pool = supabaseClient_js_1.SupabaseDb.getPool();
-    if (pool && effectiveUserId) {
-        try {
-            const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [effectiveUserId]);
-            if (pRes.rows[0]?.name)
-                dbName = pRes.rows[0].name.split(' ')[0];
-        }
-        catch { }
-    }
+    if (dbNameRow.rows[0]?.name)
+        dbName = dbNameRow.rows[0].name.split(' ')[0];
     const user = effectiveUserId ? index_js_1.db.getUser(effectiveUserId) : null;
     const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
     const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
     // Route active voice call turns through authoritative onboarding state machine when in onboarding mode
-    const effectiveVoiceCallId = callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
-    if (effectiveUserId && effectiveVoiceCallId) {
-        const isLegacySyntheticInMem = (!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && effectiveUserId.startsWith('usr_')) ||
-            (!pool && index_js_2.config.privacy.syntheticDataMode);
-        if (!isLegacySyntheticInMem) {
-            const modeResolution = await sessionService_js_1.OnboardingSessionService.resolveCallMode(effectiveUserId);
-            if (modeResolution.mode === 'signup_incomplete') {
-                sendEvent('response_complete', { durationMs: Date.now() - startTime, end: true, signupIncomplete: true });
-                res.end();
-                return;
-            }
-            if (modeResolution.mode === 'onboarding_new' || modeResolution.mode === 'onboarding_resume') {
-                await callService_js_1.CallService.createOrGetCall({
+    if (effectiveUserId && effectiveVoiceCallId && modeResolution) {
+        if (modeResolution.mode === 'signup_incomplete') {
+            sendEvent('response_complete', { durationMs: Date.now() - startTime, end: true, signupIncomplete: true });
+            res.end();
+            return;
+        }
+        if (modeResolution.mode === 'onboarding_new' || modeResolution.mode === 'onboarding_resume') {
+            let callStartedAt = new Date();
+            const memSess = index_js_1.db.getCallSession(effectiveVoiceCallId);
+            if (memSess?.startedAt)
+                callStartedAt = new Date(memSess.startedAt);
+            const [, , completedCallsCount] = await Promise.all([
+                callService_js_1.CallService.createOrGetCall({
                     callId: effectiveVoiceCallId,
                     userId: effectiveUserId,
                     channel: 'app',
                     purpose: 'checkin',
                     callMode: modeResolution.mode,
-                });
-                if (!modeResolution.session?.active_call_id) {
-                    await sessionService_js_1.OnboardingSessionService.startOrResumeSession(effectiveUserId, effectiveVoiceCallId);
-                }
-                let callStartedAt = new Date();
-                const memSess = index_js_1.db.getCallSession(effectiveVoiceCallId);
-                if (memSess?.startedAt)
-                    callStartedAt = new Date(memSess.startedAt);
-                const completedCallsCount = await callService_js_1.CallService.getCompletedCallsCount(effectiveUserId);
-                const limitDecision = callLimitEnforcer_js_1.CallLimitEnforcer.evaluateLimits({
-                    callStartedAt,
-                    completedCallsCount,
-                    callMode: modeResolution.mode,
-                    isCrisis: false,
-                    isAlreadyEnded: false,
-                });
-                const onbResult = await (0, onboardingCoach_js_1.runOnboardingVoiceTurn)({
-                    userId: effectiveUserId,
-                    callId: effectiveVoiceCallId,
-                    mode: modeResolution.mode,
-                    userTranscript: message,
-                    signupProfile: modeResolution.signupProfile,
-                    limitDecision,
-                    turnId: userMessageId,
-                });
-                if (onbResult.staleCall) {
-                    sendEvent('response_complete', { durationMs: Date.now() - startTime, staleCall: true, end: true });
-                    res.end();
-                    return;
-                }
-                if (onbResult.coachReply) {
-                    await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
-                        userId: effectiveUserId,
-                        speaker: 'coach',
-                        text: onbResult.coachReply,
-                        messageId: coachMessageId,
-                        sessionId,
-                        provider: 'sarvam',
-                    });
-                    await callService_js_1.CallService.recordTurn({
-                        callId: effectiveVoiceCallId,
-                        userId: effectiveUserId,
-                        role: 'agent',
-                        text: onbResult.coachReply,
-                    });
-                }
-                if (onbResult.end) {
-                    await callService_js_1.CallService.endCall({
-                        callId: effectiveVoiceCallId,
-                        userId: effectiveUserId,
-                        reason: onbResult.completed ? 'client_ended' : 'hard_limit',
-                    });
-                }
-                sendEvent('response_start', { timestamp: Date.now(), mode: modeResolution.mode });
-                sendEvent('text_delta', { delta: onbResult.coachReply });
-                sendEvent('text_complete', {
-                    fullText: onbResult.coachReply,
-                    suggestions: [],
-                    end: onbResult.end,
-                    completed: onbResult.completed,
-                });
-                let totalChunks = 0;
-                if (sarvamService_js_1.SarvamService.isConfigured() && onbResult.coachReply) {
-                    try {
-                        const audio = await sarvamService_js_1.SarvamService.synthesizeSpeech(onbResult.coachReply, 'shubh');
-                        if (audio) {
-                            totalChunks = 1;
-                            sendEvent('audio_chunk', { sequence: 0, text: onbResult.coachReply, audioBase64: audio, sampleRate: 22050, mimeType: 'audio/wav' });
-                        }
-                    }
-                    catch { }
-                }
-                sendEvent('audio_complete', { totalChunks });
-                sendEvent('response_complete', {
-                    durationMs: Date.now() - startTime,
-                    end: onbResult.end,
-                    completed: onbResult.completed,
-                    mode: modeResolution.mode,
-                });
+                }),
+                !modeResolution.session?.active_call_id
+                    ? sessionService_js_1.OnboardingSessionService.startOrResumeSession(effectiveUserId, effectiveVoiceCallId)
+                    : Promise.resolve(),
+                callService_js_1.CallService.getCompletedCallsCount(effectiveUserId),
+            ]);
+            const limitDecision = callLimitEnforcer_js_1.CallLimitEnforcer.evaluateLimits({
+                callStartedAt,
+                completedCallsCount,
+                callMode: modeResolution.mode,
+                isCrisis: false,
+                isAlreadyEnded: false,
+            });
+            const onbResult = await (0, onboardingCoach_js_1.runOnboardingVoiceTurn)({
+                userId: effectiveUserId,
+                callId: effectiveVoiceCallId,
+                mode: modeResolution.mode,
+                userTranscript: message,
+                signupProfile: modeResolution.signupProfile,
+                limitDecision,
+                turnId: userMessageId,
+            });
+            if (onbResult.staleCall) {
+                sendEvent('response_complete', { durationMs: Date.now() - startTime, staleCall: true, end: true });
                 res.end();
                 return;
             }
+            if (onbResult.coachReply) {
+                await callService_js_1.CallService.recordTurn({
+                    callId: effectiveVoiceCallId,
+                    userId: effectiveUserId,
+                    role: 'agent',
+                    text: onbResult.coachReply,
+                });
+            }
+            if (onbResult.end) {
+                await callService_js_1.CallService.endCall({
+                    callId: effectiveVoiceCallId,
+                    userId: effectiveUserId,
+                    reason: onbResult.completed ? 'client_ended' : 'hard_limit',
+                });
+            }
+            const onbProgress = {
+                answeredCount: onbResult.state.answeredCount,
+                totalQuestions: onbResult.state.totalQuestions,
+                remainingCount: onbResult.completed
+                    ? 0
+                    : Math.max(0, onbResult.state.totalQuestions - onbResult.state.answeredCount),
+                completed: onbResult.completed,
+            };
+            sendEvent('response_start', { timestamp: Date.now(), mode: modeResolution.mode });
+            sendEvent('text_delta', { delta: onbResult.coachReply });
+            sendEvent('text_complete', {
+                fullText: onbResult.coachReply,
+                suggestions: [],
+                end: onbResult.end,
+                completed: onbResult.completed,
+                onboardingProgress: onbProgress,
+            });
+            let totalChunks = 0;
+            let onbTtsMetrics = {};
+            if (sarvamService_js_1.SarvamService.isConfigured() && onbResult.coachReply) {
+                try {
+                    const wsRes = await sarvamService_js_1.SarvamService.synthesizeSpeechWs(onbResult.coachReply, {
+                        speaker: 'shubh',
+                        abortSignal: abortController.signal,
+                    });
+                    if (wsRes?.audioBase64) {
+                        totalChunks = 1;
+                        onbTtsMetrics = {
+                            ttsConnectionMs: wsRes.connectionLatencyMs,
+                            ttsFirstAudioMs: wsRes.ttfaMs,
+                            usedWarmSocket: wsRes.usedWarmSocket,
+                        };
+                        sendEvent('audio_chunk', { sequence: 0, text: onbResult.coachReply, audioBase64: wsRes.audioBase64, sampleRate: 22050, mimeType: wsRes.mimeType });
+                    }
+                }
+                catch { }
+            }
+            sendEvent('audio_complete', { totalChunks });
+            sendEvent('response_complete', {
+                durationMs: Date.now() - startTime,
+                end: onbResult.end,
+                completed: onbResult.completed,
+                mode: modeResolution.mode,
+                onboardingProgress: onbProgress,
+                metrics: onbTtsMetrics,
+            });
+            res.end();
+            return;
         }
     }
     const lowerMsg = message.toLowerCase();
-    // 1. Critical Health Safety & Red Flag Escalation
+    // 1. Critical Health Safety & Red Flag Escalation (deterministic check before LLM)
+    const safetyCheckedAt = Date.now();
     const isRedFlag = lowerMsg.includes('chest pain') ||
         lowerMsg.includes('chhati') ||
         lowerMsg.includes('chhaati') ||
@@ -815,12 +862,10 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
             ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`
             : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious medical condition ke lakshan ho sakte hain. Kripya turant kisi physician ya emergency room se consult karein aur saare workouts immediately rok dein.`;
         if (effectiveUserId) {
-            await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
-                userId: effectiveUserId,
+            await saveVoiceOrChatTurn({
                 speaker: 'coach',
                 text: safetyReply,
                 messageId: coachMessageId,
-                sessionId,
                 provider: 'safety_guard',
             });
         }
@@ -832,21 +877,29 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         });
         if (sarvamService_js_1.SarvamService.isConfigured()) {
             try {
-                const audio = await sarvamService_js_1.SarvamService.synthesizeSpeech(safetyReply);
-                if (audio) {
-                    sendEvent('audio_chunk', { sequence: 0, text: safetyReply, audioBase64: audio, sampleRate: 22050, mimeType: 'audio/wav' });
+                const wsRes = await sarvamService_js_1.SarvamService.synthesizeSpeechWs(safetyReply, {
+                    speaker: 'shubh',
+                    abortSignal: abortController.signal,
+                });
+                if (wsRes?.audioBase64) {
+                    sendEvent('audio_chunk', { sequence: 0, text: safetyReply, audioBase64: wsRes.audioBase64, sampleRate: 22050, mimeType: wsRes.mimeType });
                 }
             }
             catch { }
         }
         sendEvent('audio_complete', { totalChunks: 1 });
-        sendEvent('response_complete', { durationMs: Date.now() - startTime });
+        sendEvent('response_complete', {
+            durationMs: Date.now() - startTime,
+            metrics: { safetyValidatedMs: safetyCheckedAt - startTime },
+        });
         res.end();
         return;
     }
-    // 2. Long-term contextual memory retrieval (< 35 ms)
-    const healthContext = await healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(effectiveUserId, message, activityContext);
-    // 3. Asynchronously ingest symptoms without blocking the response path
+    // Pre-warm Bulbul v3 WebSocket concurrently with context fetch
+    if (sarvamService_js_1.SarvamService.isConfigured()) {
+        sarvamService_js_1.SarvamService.prewarmTtsSocket('shubh');
+    }
+    // 2. Parallelize context retrieval, voice transcript fallback recovery, and workout/logging classification
     healthMemoryEngine_js_1.HealthMemoryEngine.scheduleSymptomIngestion(effectiveUserId, message);
     let cleanHistory = history && Array.isArray(history) && history.length > 0
         ? openerBudget_js_1.OpenerBudget.sanitizeHistory(history.slice(-10), userName)
@@ -856,40 +909,67 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         }))
             .filter((h) => h.content.length > 0)
         : [];
-    // Recover recent voice call transcript turns when a live call stream omits client history
-    if (cleanHistory.length === 0 && effectiveVoiceCallId) {
-        const memTurns = index_js_1.db.getCallSession(effectiveVoiceCallId)?.transcript || [];
-        if (memTurns.length > 0) {
-            cleanHistory = memTurns
-                .slice(-8)
-                .map((t) => ({
-                role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
-                content: String(t.text || '').trim(),
-            }))
-                .filter((t) => t.content.length > 0);
-        }
-        else if (pool) {
-            try {
-                const tRes = await pool.query(`SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 8;`, [effectiveVoiceCallId]);
-                const rows = [...tRes.rows].reverse();
-                cleanHistory = rows
-                    .map((r) => ({
-                    role: r.role === 'agent' ? 'assistant' : 'user',
-                    content: String(r.text || '').trim(),
-                }))
-                    .filter((t) => t.content.length > 0);
-            }
-            catch { }
-        }
-        if (cleanHistory.length > 0 &&
-            cleanHistory[cleanHistory.length - 1].role === 'user' &&
-            cleanHistory[cleanHistory.length - 1].content === message.trim()) {
-            cleanHistory.pop();
-        }
+    const needsHistoryRecovery = cleanHistory.length === 0 && Boolean(effectiveVoiceCallId);
+    const memTurns = needsHistoryRecovery && effectiveVoiceCallId ? index_js_1.db.getCallSession(effectiveVoiceCallId)?.transcript || [] : [];
+    if (needsHistoryRecovery && memTurns.length > 0) {
+        cleanHistory = memTurns
+            .slice(-8)
+            .map((t) => ({
+            role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
+            content: String(t.text || '').trim(),
+        }))
+            .filter((t) => t.content.length > 0);
     }
-    // 3b. If user asked Coach to recommend exercises / create a workout plan, build a real Workout Activity
-    let generatedWorkout = null;
-    if (effectiveUserId && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message)) {
+    const wantsWorkout = Boolean(effectiveUserId && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message));
+    const shouldLogTurn = Boolean(effectiveUserId && !wantsWorkout && conversationalLoggingService_js_1.ConversationalLoggingService.shouldProcessTurn(effectiveUserId, message));
+    const [healthContext, recoveredRows, preGeneratedWorkout, preConvLog] = await Promise.all([
+        healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(effectiveUserId, message, activityContext),
+        needsHistoryRecovery && memTurns.length === 0 && pool && effectiveVoiceCallId
+            ? pool
+                .query(`SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 8;`, [effectiveVoiceCallId])
+                .catch(() => ({ rows: [] }))
+            : Promise.resolve({ rows: [] }),
+        wantsWorkout && (!needsHistoryRecovery || memTurns.length > 0)
+            ? workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
+                userId: effectiveUserId,
+                userMessage: message,
+                conversationHistory: cleanHistory,
+                mood: typeof mood === 'string' ? mood : activityContext?.mood,
+                source: 'ai_coach',
+            }).catch((wErr) => {
+                console.warn('[VoiceRoutes/Stream] Workout activity generation warning:', wErr?.message);
+                return null;
+            })
+            : Promise.resolve(null),
+        shouldLogTurn && (!needsHistoryRecovery || memTurns.length > 0)
+            ? conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
+                userId: effectiveUserId,
+                message,
+                channel: callId ? 'call' : 'chat',
+                recentHistory: cleanHistory,
+            }).catch((cErr) => {
+                console.warn('[VoiceRoutes/Stream] Conversational food/sleep logging warning:', cErr?.message);
+                return { promptDirective: '' };
+            })
+            : Promise.resolve({ promptDirective: '' }),
+    ]);
+    if (needsHistoryRecovery && memTurns.length === 0 && recoveredRows.rows.length > 0) {
+        const rows = [...recoveredRows.rows].reverse();
+        cleanHistory = rows
+            .map((r) => ({
+            role: r.role === 'agent' ? 'assistant' : 'user',
+            content: String(r.text || '').trim(),
+        }))
+            .filter((t) => t.content.length > 0);
+    }
+    if (needsHistoryRecovery &&
+        cleanHistory.length > 0 &&
+        cleanHistory[cleanHistory.length - 1].role === 'user' &&
+        cleanHistory[cleanHistory.length - 1].content === message.trim()) {
+        cleanHistory.pop();
+    }
+    let generatedWorkout = preGeneratedWorkout;
+    if (wantsWorkout && needsHistoryRecovery && memTurns.length === 0) {
         try {
             generatedWorkout = await workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
                 userId: effectiveUserId,
@@ -903,11 +983,8 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
             console.warn('[VoiceRoutes/Stream] Workout activity generation warning:', wErr?.message);
         }
     }
-    // 3c. Extract & log meals (with button clarification for uncounted staples) and sleep times
-    let convLog = {
-        promptDirective: '',
-    };
-    if (effectiveUserId && !generatedWorkout) {
+    let convLog = preConvLog;
+    if (shouldLogTurn && !generatedWorkout && needsHistoryRecovery && memTurns.length === 0) {
         try {
             convLog = await conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
                 userId: effectiveUserId,
@@ -952,11 +1029,23 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         exerciseCatalog,
     });
     const isWeeklySummary = (0, promptFragments_js_1.isWeeklySummaryRequest)(message);
+    const contextReadyAt = Date.now();
+    let llmFirstTokenAt = null;
+    let ttsFirstChunkAt = null;
+    let firstTtsDetails = null;
     let totalAudioChunks = 0;
     const ttsBuffer = new sarvamService_js_1.SentenceTTSBuffer((chunk) => {
+        if (ttsFirstChunkAt === null && chunk.audioBase64) {
+            ttsFirstChunkAt = Date.now();
+        }
         totalAudioChunks++;
         sendEvent('audio_chunk', chunk);
-    }, 'shubh');
+    }, 'shubh', {
+        abortSignal: abortController.signal,
+        onFirstChunkMetrics: (m) => {
+            firstTtsDetails = m;
+        },
+    });
     let fullGeneratedText = '';
     const streamFilter = new openerBudget_js_1.StreamingOpenerFilter({
         sessionId: sessionKey,
@@ -964,6 +1053,9 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         path: '/chat/stream',
         lang: 'hi',
         onToken: (filteredToken) => {
+            if (llmFirstTokenAt === null && filteredToken) {
+                llmFirstTokenAt = Date.now();
+            }
             fullGeneratedText += filteredToken;
             sendEvent('text_delta', { delta: filteredToken });
             ttsBuffer.addToken(filteredToken);
@@ -1059,13 +1151,11 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     // 8. Finalize text, persist coach reply to DB immediately, and flush sentence audio buffer
     const suggestions = [];
     const finalCoachText = fullGeneratedText.trim();
-    if (effectiveUserId && finalCoachText) {
-        await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
-            userId: effectiveUserId,
+    const saveCoachPromise = effectiveUserId && finalCoachText
+        ? saveVoiceOrChatTurn({
             speaker: 'coach',
             text: finalCoachText,
             messageId: coachMessageId,
-            sessionId,
             provider: sarvamSuccess ? 'sarvam' : 'gemini',
             metadata: {
                 ...(workoutForCard
@@ -1083,8 +1173,10 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
                 ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
                 suggestions,
             },
-        });
-    }
+        }).catch((err) => {
+            console.warn('[VoiceRoutes/Stream] Non-fatal coach turn save warning:', err?.message);
+        })
+        : Promise.resolve();
     sendEvent('text_complete', {
         fullText: finalCoachText,
         suggestions,
@@ -1094,8 +1186,22 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
     });
     await ttsBuffer.flush();
+    void Promise.all([saveUserMsgPromise, saveCoachPromise]);
     sendEvent('audio_complete', { totalChunks: totalAudioChunks });
-    sendEvent('response_complete', { durationMs: Date.now() - startTime });
+    const streamLatency = {
+        route: '/chat/stream',
+        safetyValidatedMs: safetyCheckedAt - startTime,
+        contextReadyMs: contextReadyAt - startTime,
+        llmFirstTokenMs: llmFirstTokenAt ? llmFirstTokenAt - startTime : null,
+        ttsFirstChunkMs: ttsFirstChunkAt ? ttsFirstChunkAt - startTime : null,
+        totalMs: Date.now() - startTime,
+        ...(firstTtsDetails || {}),
+    };
+    console.log('[VoiceRoutes/Latency]', JSON.stringify(streamLatency));
+    sendEvent('response_complete', {
+        durationMs: streamLatency.totalMs,
+        metrics: streamLatency,
+    });
     res.end();
 });
 // 14. Health Coach Chat Turn (Synchronous JSON Fallback)
@@ -1109,13 +1215,34 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         }
         const resolvedAuthUserId = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, userId);
         const canonicalUserId = resolvedAuthUserId || userId || '';
-        if (canonicalUserId) {
+        const effectiveVoiceCallId = req.body.callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
+        const persistChatOrCall = async (opts) => {
+            if (!canonicalUserId || !opts.text?.trim())
+                return;
+            if (effectiveVoiceCallId) {
+                await callService_js_1.CallService.recordTurn({
+                    callId: effectiveVoiceCallId,
+                    userId: canonicalUserId,
+                    role: opts.speaker === 'coach' ? 'agent' : 'user',
+                    text: opts.text,
+                });
+                return;
+            }
             await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
                 userId: canonicalUserId,
+                speaker: opts.speaker,
+                text: opts.text,
+                messageId: opts.messageId,
+                sessionId,
+                provider: opts.provider,
+                metadata: opts.metadata,
+            });
+        };
+        if (canonicalUserId) {
+            await persistChatOrCall({
                 speaker: 'user',
                 text: message,
                 messageId: userMessageId,
-                sessionId,
             });
         }
         if (canonicalUserId && client_state) {
@@ -1137,7 +1264,6 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         const user = canonicalUserId ? index_js_1.db.getUser(canonicalUserId) : null;
         const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
         const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
-        const effectiveVoiceCallId = req.body.callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
         if (canonicalUserId && effectiveVoiceCallId) {
             const isLegacySyntheticInMem = (!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && canonicalUserId.startsWith('usr_')) ||
                 (!pool && index_js_2.config.privacy.syntheticDataMode);
@@ -1170,6 +1296,14 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                         res.status(409).json({ text: '', staleCall: true, end: true });
                         return;
                     }
+                    if (onbResult.coachReply) {
+                        await callService_js_1.CallService.recordTurn({
+                            callId: effectiveVoiceCallId,
+                            userId: canonicalUserId,
+                            role: 'agent',
+                            text: onbResult.coachReply,
+                        });
+                    }
                     let audioBase64Onb;
                     if (sarvamService_js_1.SarvamService.isConfigured() && onbResult.coachReply) {
                         audioBase64Onb = await sarvamService_js_1.SarvamService.synthesizeSpeech(onbResult.coachReply, 'shubh');
@@ -1183,6 +1317,14 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                         mode: modeResolution.mode,
                         end: onbResult.end,
                         completed: onbResult.completed,
+                        onboardingProgress: {
+                            answeredCount: onbResult.state.answeredCount,
+                            totalQuestions: onbResult.state.totalQuestions,
+                            remainingCount: onbResult.completed
+                                ? 0
+                                : Math.max(0, onbResult.state.totalQuestions - onbResult.state.answeredCount),
+                            completed: onbResult.completed,
+                        },
                     });
                     return;
                 }
@@ -1195,12 +1337,10 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`
                 : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious signs hain. Turant kisi emergency medical center se contact karein aur sabhi exercises band kar dein.`;
             if (canonicalUserId) {
-                await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
-                    userId: canonicalUserId,
+                await persistChatOrCall({
                     speaker: 'coach',
                     text: safetyReply,
                     messageId: coachMessageId,
-                    sessionId,
                     provider: 'safety_guard',
                 });
             }
@@ -1337,12 +1477,10 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             if (sarvamResult) {
                 const finalSuggestions = [];
                 if (canonicalUserId && sarvamResult.text) {
-                    await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
-                        userId: canonicalUserId,
+                    await persistChatOrCall({
                         speaker: 'coach',
                         text: sarvamResult.text,
                         messageId: coachMessageId,
-                        sessionId,
                         provider: 'sarvam',
                         metadata: {
                             ...(workoutForCard
@@ -1470,12 +1608,10 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         const finalReply = replyText.trim();
         const finalSuggestions = [];
         if (canonicalUserId && finalReply) {
-            await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
-                userId: canonicalUserId,
+            await persistChatOrCall({
                 speaker: 'coach',
                 text: finalReply,
                 messageId: coachMessageId,
-                sessionId,
                 provider: 'gemini',
                 metadata: {
                     ...(workoutForCard
@@ -1560,29 +1696,26 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
         res.setHeader('X-Prompt-Version', version_js_1.PROMPT_VERSION);
         const userId = req.userId;
         const { audioBase64, mimeType = 'audio/m4a', lastCoachReply = '', userName: incomingUserName, callId, history, } = req.body;
-        let dbName = '';
-        const pool = supabaseClient_js_1.SupabaseDb.getPool();
-        if (pool && userId) {
-            try {
-                const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
-                if (pRes.rows[0]?.name)
-                    dbName = pRes.rows[0].name.split(' ')[0];
-            }
-            catch { }
-        }
-        const user = userId ? index_js_1.db.getUser(userId) : null;
-        const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
-        const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
         if (!audioBase64) {
             res.status(400).json({ error: 'audioBase64 is required' });
             return;
         }
-        // Authoritative server-side mode resolution (ignores any client-forced mode)
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
         const isLegacySyntheticInMem = (!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && userId.startsWith('usr_')) ||
             (!pool && index_js_2.config.privacy.syntheticDataMode);
-        const modeResolution = isLegacySyntheticInMem
-            ? { mode: 'normal', signupProfile: null, healthProfile: null, session: null }
-            : await sessionService_js_1.OnboardingSessionService.resolveCallMode(userId);
+        // Parallelize profile name lookup + authoritative mode resolution
+        const [pRes, modeResolution] = await Promise.all([
+            pool && userId
+                ? pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]).catch(() => ({ rows: [] }))
+                : Promise.resolve({ rows: [] }),
+            isLegacySyntheticInMem
+                ? Promise.resolve({ mode: 'normal', signupProfile: null, healthProfile: null, session: null })
+                : sessionService_js_1.OnboardingSessionService.resolveCallMode(userId),
+        ]);
+        const dbName = pRes.rows[0]?.name ? pRes.rows[0].name.split(' ')[0] : '';
+        const user = userId ? index_js_1.db.getUser(userId) : null;
+        const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
+        const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
         if (modeResolution.mode === 'signup_incomplete') {
             res.status(428).json({
                 error: 'Signup profile incomplete (missing age). Please complete signup first.',
@@ -1598,20 +1731,27 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
         let callStartedAt = new Date();
         let isAlreadyEnded = false;
         const effectiveCallId = callId || `call_${userId}_audio`;
-        if (effectiveCallId) {
-            await callService_js_1.CallService.createOrGetCall({
-                callId: effectiveCallId,
-                userId,
-                channel: 'app',
-                purpose: 'checkin',
-                callMode,
-            });
-            if (!isLegacySyntheticInMem &&
+        const [, , callRowRes, completedCallsCount] = await Promise.all([
+            effectiveCallId
+                ? callService_js_1.CallService.createOrGetCall({
+                    callId: effectiveCallId,
+                    userId,
+                    channel: 'app',
+                    purpose: 'checkin',
+                    callMode,
+                })
+                : Promise.resolve(),
+            effectiveCallId &&
+                !isLegacySyntheticInMem &&
                 (callMode === 'onboarding_new' || callMode === 'onboarding_resume') &&
-                !modeResolution.session?.active_call_id) {
-                await sessionService_js_1.OnboardingSessionService.startOrResumeSession(userId, effectiveCallId);
-            }
-        }
+                !modeResolution.session?.active_call_id
+                ? sessionService_js_1.OnboardingSessionService.startOrResumeSession(userId, effectiveCallId)
+                : Promise.resolve(),
+            pool && userId && callId
+                ? pool.query('SELECT started_at, status FROM calls WHERE id = $1 LIMIT 1;', [callId]).catch(() => ({ rows: [] }))
+                : Promise.resolve({ rows: [] }),
+            callService_js_1.CallService.getCompletedCallsCount(userId),
+        ]);
         const memSession = callId ? index_js_1.db.getCallSession(callId) : undefined;
         if (memSession?.startedAt) {
             callStartedAt = new Date(memSession.startedAt);
@@ -1619,19 +1759,12 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
                 isAlreadyEnded = true;
             }
         }
-        if (pool && userId && callId) {
-            try {
-                const callRow = await pool.query('SELECT started_at, status FROM calls WHERE id = $1 LIMIT 1;', [callId]);
-                if (callRow.rows[0]?.started_at) {
-                    callStartedAt = new Date(callRow.rows[0].started_at);
-                    if (callRow.rows[0].status === 'completed') {
-                        isAlreadyEnded = true;
-                    }
-                }
+        if (callRowRes.rows[0]?.started_at) {
+            callStartedAt = new Date(callRowRes.rows[0].started_at);
+            if (callRowRes.rows[0].status === 'completed') {
+                isAlreadyEnded = true;
             }
-            catch { }
         }
-        const completedCallsCount = await callService_js_1.CallService.getCompletedCallsCount(userId);
         const limitDecision = callLimitEnforcer_js_1.CallLimitEnforcer.evaluateLimits({
             callStartedAt,
             completedCallsCount,
@@ -1652,15 +1785,21 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
         if (limitDecision.end && callId) {
             await callService_js_1.CallService.endCall({ callId, userId, reason: 'hard_limit' });
         }
+        // Pre-warm Bulbul v3 WebSocket concurrently while STT transcribes audio
+        if (sarvamService_js_1.SarvamService.isConfigured()) {
+            sarvamService_js_1.SarvamService.prewarmTtsSocket('shubh');
+        }
         const audioBuffer = Buffer.from(audioBase64, 'base64');
         console.log(`[VoiceRoutes/AudioTurn] Received audio chunk (${audioBuffer.length} bytes, ${mimeType})`);
-        // 1. Indian Spoken Speech-to-Text via Sarvam Saaras v3
+        // 1. Indian Spoken Speech-to-Text via Sarvam Saaras
+        const sttStart = Date.now();
         let userTranscript = '';
         if (sarvamService_js_1.SarvamService.isConfigured()) {
             userTranscript = await sarvamService_js_1.SarvamService.transcribeAudio(audioBuffer, mimeType);
         }
+        const sttDoneAt = Date.now();
         userTranscript = (userTranscript || '').trim();
-        console.log(`[VoiceRoutes/AudioTurn] Transcribed text in ${Date.now() - turnStart}ms: "${userTranscript}"`);
+        console.log(`[VoiceRoutes/AudioTurn] Transcribed text in ${sttDoneAt - turnStart}ms (STT ${sttDoneAt - sttStart}ms): "${userTranscript}"`);
         if (callId && userTranscript) {
             await callService_js_1.CallService.recordTurn({
                 callId,
@@ -1730,15 +1869,18 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
             }
             let audioReplyOnb;
             let audioUrlOnb;
+            let onbMime = 'audio/mp3';
             if (sarvamService_js_1.SarvamService.isConfigured() && onbResult.coachReply) {
-                audioReplyOnb = await sarvamService_js_1.SarvamService.synthesizeSpeech(onbResult.coachReply, 'shubh');
-                if (audioReplyOnb) {
+                const wsRes = await sarvamService_js_1.SarvamService.synthesizeSpeechWs(onbResult.coachReply, { speaker: 'shubh' });
+                if (wsRes?.audioBase64) {
+                    audioReplyOnb = wsRes.audioBase64;
+                    onbMime = wsRes.mimeType;
                     const audioId = `turn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
                     generatedAudioCache.set(audioId, {
                         buffer: Buffer.from(audioReplyOnb, 'base64'),
                         createdAt: Date.now(),
                     });
-                    audioUrlOnb = `/api/voice/audio/${audioId}.wav`;
+                    audioUrlOnb = `/api/voice/audio/${audioId}.${onbMime.includes('mp3') ? 'mp3' : 'wav'}`;
                 }
             }
             res.json({
@@ -1746,7 +1888,7 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
                 coachReply: onbResult.coachReply,
                 audioBase64: audioReplyOnb,
                 audioUrl: audioUrlOnb,
-                audioMime: 'audio/wav',
+                audioMime: onbMime,
                 provider: 'sarvam',
                 mode: callMode,
                 isEcho: false,
@@ -1754,6 +1896,14 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
                 end: onbResult.end,
                 completed: onbResult.completed,
                 state: onbResult.state,
+                onboardingProgress: {
+                    answeredCount: onbResult.state.answeredCount,
+                    totalQuestions: onbResult.state.totalQuestions,
+                    remainingCount: onbResult.completed
+                        ? 0
+                        : Math.max(0, onbResult.state.totalQuestions - onbResult.state.answeredCount),
+                    completed: onbResult.completed,
+                },
             });
             return;
         }
@@ -1772,14 +1922,19 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
                 ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical conditions ke lakshan ho sakte hain. Kripya turant kisi emergency room ya physician se consult karein aur sabhi exercises band kar dein.`
                 : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious medical conditions ke lakshan ho sakte hain. Kripya turant kisi emergency room ya physician se consult karein aur sabhi exercises band kar dein.`;
             let audioBase64Reply;
+            let audioMimeReply = 'audio/mp3';
             if (sarvamService_js_1.SarvamService.isConfigured()) {
-                audioBase64Reply = await sarvamService_js_1.SarvamService.synthesizeSpeech(safetyReply);
+                const wsRes = await sarvamService_js_1.SarvamService.synthesizeSpeechWs(safetyReply, { speaker: 'shubh' });
+                if (wsRes?.audioBase64) {
+                    audioBase64Reply = wsRes.audioBase64;
+                    audioMimeReply = wsRes.mimeType;
+                }
             }
             res.json({
                 userTranscript,
                 coachReply: safetyReply,
                 audioBase64: audioBase64Reply,
-                audioMime: 'audio/wav',
+                audioMime: audioMimeReply,
                 provider: 'safety_guard',
                 isEcho: false,
                 wrap_up: limitDecision.wrap_up,
@@ -1787,8 +1942,7 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
             });
             return;
         }
-        // 5. Context Retrieval and Background Symptom Ingestion
-        const healthContext = await healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(userId, userTranscript);
+        // 5. Parallelize context retrieval, history recovery, and optional conversational food/sleep extraction
         healthMemoryEngine_js_1.HealthMemoryEngine.scheduleSymptomIngestion(userId, userTranscript);
         const sessionKey = callId || userId || 'default';
         const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
@@ -1802,34 +1956,43 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
             }))
                 .filter((h) => h.content.length > 0)
             : [];
-        // Recover call transcript context if client did not send history (multi-turn call food clarification)
-        if (cleanHistory.length === 0 && callId) {
-            const memTurns = index_js_1.db.getCallSession(callId)?.transcript || [];
-            if (memTurns.length > 1) {
-                cleanHistory = memTurns.slice(-9, -1).map((t) => ({
-                    role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
-                    content: String(t.text || '').trim(),
-                })).filter((t) => t.content.length > 0);
-            }
-            else if (pool) {
-                try {
-                    const tRes = await pool.query(`SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 9;`, [callId]);
-                    const rows = [...tRes.rows].reverse();
-                    if (rows.length > 1) {
-                        cleanHistory = rows.slice(0, -1).map((r) => ({
-                            role: r.role === 'agent' ? 'assistant' : 'user',
-                            content: String(r.text || '').trim(),
-                        })).filter((t) => t.content.length > 0);
-                    }
-                }
-                catch { }
-            }
+        const needsAudioHistRecovery = cleanHistory.length === 0 && Boolean(callId);
+        const memAudioTurns = needsAudioHistRecovery && callId ? index_js_1.db.getCallSession(callId)?.transcript || [] : [];
+        if (needsAudioHistRecovery && memAudioTurns.length > 1) {
+            cleanHistory = memAudioTurns.slice(-9, -1).map((t) => ({
+                role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
+                content: String(t.text || '').trim(),
+            })).filter((t) => t.content.length > 0);
         }
-        // 5b. Extract & log food/sleep mentioned on call into Postgres + app state
-        let convLog = {
-            promptDirective: '',
-        };
-        if (userId) {
+        const shouldProcessConvAudio = Boolean(userId && conversationalLoggingService_js_1.ConversationalLoggingService.shouldProcessTurn(userId, userTranscript));
+        const [healthContext, audioTurnRows, preConvAudio] = await Promise.all([
+            healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(userId, userTranscript),
+            needsAudioHistRecovery && memAudioTurns.length <= 1 && pool && callId
+                ? pool
+                    .query(`SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 9;`, [callId])
+                    .catch(() => ({ rows: [] }))
+                : Promise.resolve({ rows: [] }),
+            shouldProcessConvAudio && (!needsAudioHistRecovery || memAudioTurns.length > 1)
+                ? conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
+                    userId,
+                    message: userTranscript,
+                    channel: 'call',
+                    recentHistory: cleanHistory,
+                }).catch((cErr) => {
+                    console.warn('[VoiceRoutes/AudioTurn] Conversational food/sleep logging warning:', cErr?.message);
+                    return { promptDirective: '' };
+                })
+                : Promise.resolve({ promptDirective: '' }),
+        ]);
+        if (needsAudioHistRecovery && memAudioTurns.length <= 1 && audioTurnRows.rows.length > 1) {
+            const rows = [...audioTurnRows.rows].reverse();
+            cleanHistory = rows.slice(0, -1).map((r) => ({
+                role: r.role === 'agent' ? 'assistant' : 'user',
+                content: String(r.text || '').trim(),
+            })).filter((t) => t.content.length > 0);
+        }
+        let convLog = preConvAudio;
+        if (shouldProcessConvAudio && needsAudioHistRecovery && memAudioTurns.length <= 1) {
             try {
                 convLog = await conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
                     userId,
@@ -1946,31 +2109,46 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
                 text: coachReply,
             });
         }
-        // 9. Neural Speech Synthesis via Sarvam Bulbul (Shubh)
+        // 9. Neural Speech Synthesis via Sarvam Bulbul v3 WebSocket (Shubh) with REST fallback
         let audioReplyBase64;
         let audioUrl;
+        let audioMime = 'audio/mp3';
+        let wsTtsMetrics = {};
         if (sarvamService_js_1.SarvamService.isConfigured()) {
-            audioReplyBase64 = await sarvamService_js_1.SarvamService.synthesizeSpeech(coachReply, 'shubh');
-            if (audioReplyBase64) {
+            const wsRes = await sarvamService_js_1.SarvamService.synthesizeSpeechWs(coachReply, { speaker: 'shubh' });
+            if (wsRes?.audioBase64) {
+                audioReplyBase64 = wsRes.audioBase64;
+                audioMime = wsRes.mimeType;
+                wsTtsMetrics = {
+                    ttsConnectionMs: wsRes.connectionLatencyMs,
+                    ttsFirstAudioMs: wsRes.ttfaMs,
+                    ttsTotalMs: wsRes.totalMs,
+                    usedWarmSocket: wsRes.usedWarmSocket,
+                };
                 const audioId = `turn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
                 generatedAudioCache.set(audioId, {
                     buffer: Buffer.from(audioReplyBase64, 'base64'),
                     createdAt: Date.now(),
                 });
-                audioUrl = `/api/voice/audio/${audioId}.wav`;
+                audioUrl = `/api/voice/audio/${audioId}.${audioMime.includes('mp3') ? 'mp3' : 'wav'}`;
             }
         }
-        console.log(`[VoiceRoutes/AudioTurn] Completed full turn in ${Date.now() - turnStart}ms. Coach: "${coachReply}"`);
+        console.log(`[VoiceRoutes/AudioTurn] Completed full turn in ${Date.now() - turnStart}ms (WS TTS ${wsTtsMetrics.ttsTotalMs ?? 'n/a'}ms, warm=${wsTtsMetrics.usedWarmSocket ?? false}). Coach: "${coachReply}"`);
         res.json({
             userTranscript,
             coachReply,
             audioBase64: audioReplyBase64,
             audioUrl,
-            audioMime: 'audio/wav',
+            audioMime,
             provider: 'sarvam',
             isEcho: false,
             wrap_up: limitDecision.wrap_up,
             end: limitDecision.end,
+            metrics: {
+                sttMs: sttDoneAt - sttStart,
+                totalMs: Date.now() - turnStart,
+                ...wsTtsMetrics,
+            },
             ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
             ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
         });
@@ -1982,5 +2160,414 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
             coachReply: 'Error: Audio turn processing failed. ' + (err?.message || 'Please try again.'),
             error: err?.message || 'Audio turn processing failed',
         });
+    }
+});
+// 17. Streaming Audio Turn (SSE: Saaras STT -> Safety -> Streaming LLM -> Bulbul v3 WS Chunked Audio)
+exports.voiceRouter.post('/audio-turn-stream', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    const turnStart = Date.now();
+    const userId = req.userId;
+    const { audioBase64, mimeType = 'audio/m4a', lastCoachReply = '', userName: incomingUserName, callId, history, } = req.body;
+    if (!audioBase64) {
+        res.status(400).json({ error: 'audioBase64 is required' });
+        return;
+    }
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.setHeader('X-Prompt-Version', version_js_1.PROMPT_VERSION);
+    res.flushHeaders?.();
+    const abortController = new AbortController();
+    res.on('close', () => {
+        if (!res.writableEnded) {
+            abortController.abort();
+        }
+    });
+    const sendEvent = (event, data) => {
+        if (res.writableEnded)
+            return;
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    try {
+        if (sarvamService_js_1.SarvamService.isConfigured()) {
+            sarvamService_js_1.SarvamService.prewarmTtsSocket('shubh');
+        }
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        const isLegacySyntheticInMem = (!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && userId.startsWith('usr_')) ||
+            (!pool && index_js_2.config.privacy.syntheticDataMode);
+        const audioBuffer = Buffer.from(audioBase64, 'base64');
+        const sttStart = Date.now();
+        const [pRes, modeResolution, transcribed] = await Promise.all([
+            pool && userId
+                ? pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]).catch(() => ({ rows: [] }))
+                : Promise.resolve({ rows: [] }),
+            isLegacySyntheticInMem
+                ? Promise.resolve({ mode: 'normal', signupProfile: null, healthProfile: null, session: null })
+                : sessionService_js_1.OnboardingSessionService.resolveCallMode(userId),
+            sarvamService_js_1.SarvamService.isConfigured()
+                ? sarvamService_js_1.SarvamService.transcribeAudio(audioBuffer, mimeType).catch(() => '')
+                : Promise.resolve(''),
+        ]);
+        const sttDoneAt = Date.now();
+        const userTranscript = (transcribed || '').trim();
+        const dbName = pRes.rows[0]?.name ? pRes.rows[0].name.split(' ')[0] : '';
+        const user = userId ? index_js_1.db.getUser(userId) : null;
+        const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
+        const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
+        if (modeResolution.mode === 'signup_incomplete') {
+            sendEvent('response_complete', {
+                durationMs: Date.now() - turnStart,
+                end: true,
+                signupIncomplete: true,
+            });
+            res.end();
+            return;
+        }
+        const callMode = modeResolution.mode;
+        const isCrisis = Boolean(req.body.isCrisis || (req.body.conditions && req.body.conditions.includes('crisis')));
+        const effectiveCallId = callId || `call_${userId}_audio`;
+        const [, , callRowRes, completedCallsCount] = await Promise.all([
+            effectiveCallId
+                ? callService_js_1.CallService.createOrGetCall({
+                    callId: effectiveCallId,
+                    userId,
+                    channel: 'app',
+                    purpose: 'checkin',
+                    callMode,
+                })
+                : Promise.resolve(),
+            effectiveCallId &&
+                !isLegacySyntheticInMem &&
+                (callMode === 'onboarding_new' || callMode === 'onboarding_resume') &&
+                !modeResolution.session?.active_call_id
+                ? sessionService_js_1.OnboardingSessionService.startOrResumeSession(userId, effectiveCallId)
+                : Promise.resolve(),
+            pool && userId && callId
+                ? pool.query('SELECT started_at, status FROM calls WHERE id = $1 LIMIT 1;', [callId]).catch(() => ({ rows: [] }))
+                : Promise.resolve({ rows: [] }),
+            callService_js_1.CallService.getCompletedCallsCount(userId),
+        ]);
+        let callStartedAt = new Date();
+        let isAlreadyEnded = false;
+        const memSession = callId ? index_js_1.db.getCallSession(callId) : undefined;
+        if (memSession?.startedAt) {
+            callStartedAt = new Date(memSession.startedAt);
+            if (memSession.status === 'completed')
+                isAlreadyEnded = true;
+        }
+        if (callRowRes.rows[0]?.started_at) {
+            callStartedAt = new Date(callRowRes.rows[0].started_at);
+            if (callRowRes.rows[0].status === 'completed')
+                isAlreadyEnded = true;
+        }
+        const limitDecision = callLimitEnforcer_js_1.CallLimitEnforcer.evaluateLimits({
+            callStartedAt,
+            completedCallsCount,
+            callMode,
+            isCrisis,
+            isAlreadyEnded,
+        });
+        if (!limitDecision.allowed) {
+            sendEvent('response_complete', {
+                durationMs: Date.now() - turnStart,
+                userTranscript: '',
+                wrap_up: true,
+                end: true,
+            });
+            res.end();
+            return;
+        }
+        if (limitDecision.end && callId) {
+            await callService_js_1.CallService.endCall({ callId, userId, reason: 'hard_limit' });
+        }
+        if (!userTranscript) {
+            sendEvent('transcript', { userTranscript: '', isEcho: false });
+            sendEvent('response_complete', { durationMs: Date.now() - turnStart, userTranscript: '', wrap_up: limitDecision.wrap_up, end: limitDecision.end });
+            res.end();
+            return;
+        }
+        if (isSelfEcho(userTranscript, lastCoachReply)) {
+            sendEvent('transcript', { userTranscript, isEcho: true });
+            sendEvent('response_complete', { durationMs: Date.now() - turnStart, userTranscript, isEcho: true, wrap_up: limitDecision.wrap_up, end: limitDecision.end });
+            res.end();
+            return;
+        }
+        sendEvent('transcript', { userTranscript, isEcho: false });
+        const recordUserTurnPromise = callId
+            ? callService_js_1.CallService.recordTurn({ callId, userId, role: 'user', text: userTranscript }).catch(() => { })
+            : Promise.resolve();
+        if (callMode === 'onboarding_new' || callMode === 'onboarding_resume') {
+            await recordUserTurnPromise;
+            const onbResult = await (0, onboardingCoach_js_1.runOnboardingVoiceTurn)({
+                userId,
+                callId: effectiveCallId,
+                mode: callMode,
+                userTranscript,
+                signupProfile: modeResolution.signupProfile,
+                limitDecision,
+                turnId: req.body.turnId,
+            });
+            if (onbResult.staleCall) {
+                sendEvent('response_complete', { durationMs: Date.now() - turnStart, staleCall: true, end: true });
+                res.end();
+                return;
+            }
+            if (callId && onbResult.coachReply) {
+                await callService_js_1.CallService.recordTurn({ callId, userId, role: 'agent', text: onbResult.coachReply });
+            }
+            if (onbResult.end && callId) {
+                await callService_js_1.CallService.endCall({ callId, userId, reason: onbResult.completed ? 'client_ended' : 'hard_limit' });
+            }
+            const onbProgress = {
+                answeredCount: onbResult.state.answeredCount,
+                totalQuestions: onbResult.state.totalQuestions,
+                remainingCount: onbResult.completed
+                    ? 0
+                    : Math.max(0, onbResult.state.totalQuestions - onbResult.state.answeredCount),
+                completed: onbResult.completed,
+            };
+            sendEvent('text_delta', { delta: onbResult.coachReply });
+            sendEvent('text_complete', {
+                fullText: onbResult.coachReply,
+                userTranscript,
+                suggestions: [],
+                end: onbResult.end,
+                completed: onbResult.completed,
+                onboardingProgress: onbProgress,
+            });
+            let totalChunks = 0;
+            if (sarvamService_js_1.SarvamService.isConfigured() && onbResult.coachReply) {
+                const wsRes = await sarvamService_js_1.SarvamService.synthesizeSpeechWs(onbResult.coachReply, { speaker: 'shubh', abortSignal: abortController.signal });
+                if (wsRes?.audioBase64) {
+                    totalChunks = 1;
+                    sendEvent('audio_chunk', { sequence: 0, text: onbResult.coachReply, audioBase64: wsRes.audioBase64, sampleRate: 22050, mimeType: wsRes.mimeType });
+                }
+            }
+            sendEvent('audio_complete', { totalChunks });
+            sendEvent('response_complete', {
+                durationMs: Date.now() - turnStart,
+                end: onbResult.end,
+                completed: onbResult.completed,
+                mode: callMode,
+                onboardingProgress: onbProgress,
+            });
+            res.end();
+            return;
+        }
+        const lower = userTranscript.toLowerCase();
+        const safetyValidatedAt = Date.now();
+        const isRedFlag = lower.includes('chest pain') ||
+            lower.includes('chhati') ||
+            lower.includes('chhaati') ||
+            lower.includes('shortness of breath') ||
+            lower.includes('saans nahi') ||
+            lower.includes('faint') ||
+            lower.includes('behoshi') ||
+            lower.includes('palpitation');
+        if (isRedFlag) {
+            await recordUserTurnPromise;
+            const safetyReply = userName
+                ? `Dhyan se sunein ${userName}: Chest discomfort ya saans lene mein takleef serious medical conditions ke lakshan ho sakte hain. Kripya turant kisi emergency room ya physician se consult karein aur sabhi exercises band kar dein.`
+                : `Dhyan se sunein: Chest discomfort ya saans lene mein takleef serious medical conditions ke lakshan ho sakte hain. Kripya turant kisi emergency room ya physician se consult karein aur sabhi exercises band kar dein.`;
+            sendEvent('text_delta', { delta: safetyReply });
+            sendEvent('text_complete', { fullText: safetyReply, userTranscript, suggestions: [] });
+            if (sarvamService_js_1.SarvamService.isConfigured()) {
+                const wsRes = await sarvamService_js_1.SarvamService.synthesizeSpeechWs(safetyReply, { speaker: 'shubh', abortSignal: abortController.signal });
+                if (wsRes?.audioBase64) {
+                    sendEvent('audio_chunk', { sequence: 0, text: safetyReply, audioBase64: wsRes.audioBase64, sampleRate: 22050, mimeType: wsRes.mimeType });
+                }
+            }
+            sendEvent('audio_complete', { totalChunks: 1 });
+            sendEvent('response_complete', { durationMs: Date.now() - turnStart, wrap_up: limitDecision.wrap_up, end: limitDecision.end });
+            res.end();
+            return;
+        }
+        healthMemoryEngine_js_1.HealthMemoryEngine.scheduleSymptomIngestion(userId, userTranscript);
+        let cleanHistory = history && Array.isArray(history) && history.length > 0
+            ? openerBudget_js_1.OpenerBudget.sanitizeHistory(history.slice(-10), userName)
+                .map((h) => ({ role: h.role === 'coach' ? 'assistant' : h.role, content: (h.content || h.text || '').trim() }))
+                .filter((h) => h.content.length > 0)
+            : [];
+        const needsHistRec = cleanHistory.length === 0 && Boolean(callId);
+        const memAudioTurns = needsHistRec && callId ? index_js_1.db.getCallSession(callId)?.transcript || [] : [];
+        if (needsHistRec && memAudioTurns.length > 1) {
+            cleanHistory = memAudioTurns.slice(-9, -1).map((t) => ({
+                role: t.speaker === 'coach' || t.role === 'agent' ? 'assistant' : 'user',
+                content: String(t.text || '').trim(),
+            })).filter((t) => t.content.length > 0);
+        }
+        const shouldConv = Boolean(userId && conversationalLoggingService_js_1.ConversationalLoggingService.shouldProcessTurn(userId, userTranscript));
+        const [healthContext, audioTurnRows, convLog] = await Promise.all([
+            healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(userId, userTranscript),
+            needsHistRec && memAudioTurns.length <= 1 && pool && callId
+                ? pool.query(`SELECT role, text FROM call_transcript_turns WHERE call_id = $1 ORDER BY turn_index DESC LIMIT 9;`, [callId]).catch(() => ({ rows: [] }))
+                : Promise.resolve({ rows: [] }),
+            shouldConv
+                ? conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
+                    userId,
+                    message: userTranscript,
+                    channel: 'call',
+                    recentHistory: cleanHistory,
+                }).catch(() => ({ promptDirective: '' }))
+                : Promise.resolve({ promptDirective: '' }),
+        ]);
+        if (needsHistRec && memAudioTurns.length <= 1 && audioTurnRows.rows.length > 1) {
+            const rows = [...audioTurnRows.rows].reverse();
+            cleanHistory = rows.slice(0, -1).map((r) => ({
+                role: r.role === 'agent' ? 'assistant' : 'user',
+                content: String(r.text || '').trim(),
+            })).filter((t) => t.content.length > 0);
+        }
+        const contextReadyAt = Date.now();
+        const sessionKey = callId || userId || 'default';
+        const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
+        const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
+        const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
+        const audioExerciseCatalog = (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(userTranscript);
+        const audioUiCardMode = convLog.mealClarification ? 'meal_clarification' : undefined;
+        const isWeeklySummaryAudio = (0, promptFragments_js_1.isWeeklySummaryRequest)(userTranscript);
+        const packInput = buildVoiceRouteCoachInput({
+            healthContext,
+            userName,
+            conditions: user?.knownConditions || [],
+            cleanHistory,
+            exerciseCatalog: audioExerciseCatalog,
+            wrapUpRequired: limitDecision.promptInstruction || undefined,
+        });
+        const systemPrompt = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt(packInput, {
+            channel: 'voice',
+            lang: packInput.profile.language || 'hinglish',
+            userMessage: userTranscript,
+            openerAllowed,
+            recentOpener: recentOpeners,
+            uiCardMode: audioUiCardMode,
+            customStyleRule: convLog.customStyleRule || undefined,
+            extraDirective: convLog.promptDirective || undefined,
+            exerciseCatalog: audioExerciseCatalog,
+        });
+        let llmFirstTokenAt = null;
+        let ttsFirstChunkAt = null;
+        let firstTtsDetails = null;
+        let totalAudioChunks = 0;
+        const ttsBuffer = new sarvamService_js_1.SentenceTTSBuffer((chunk) => {
+            if (ttsFirstChunkAt === null && chunk.audioBase64) {
+                ttsFirstChunkAt = Date.now();
+            }
+            totalAudioChunks++;
+            sendEvent('audio_chunk', chunk);
+        }, 'shubh', {
+            abortSignal: abortController.signal,
+            onFirstChunkMetrics: (m) => {
+                firstTtsDetails = m;
+            },
+        });
+        let fullGeneratedText = '';
+        const streamFilter = new openerBudget_js_1.StreamingOpenerFilter({
+            sessionId: sessionKey,
+            userName,
+            path: '/audio-turn-stream',
+            lang: 'hi',
+            onToken: (filteredToken) => {
+                if (llmFirstTokenAt === null && filteredToken)
+                    llmFirstTokenAt = Date.now();
+                fullGeneratedText += filteredToken;
+                sendEvent('text_delta', { delta: filteredToken });
+                ttsBuffer.addToken(filteredToken);
+            },
+        });
+        let llmSuccess = false;
+        if (sarvamService_js_1.SarvamService.isConfigured()) {
+            try {
+                await sarvamService_js_1.SarvamService.streamChatCompletion({
+                    messages: [
+                        { role: 'system', content: systemPrompt },
+                        ...cleanHistory,
+                        { role: 'user', content: userTranscript },
+                    ],
+                    maxTokens: audioUiCardMode ? 65 : isWeeklySummaryAudio ? 260 : 180,
+                    abortSignal: abortController.signal,
+                    onToken: (tok) => streamFilter.push(tok),
+                });
+                await streamFilter.flush();
+                llmSuccess = true;
+            }
+            catch (err) {
+                console.warn('[VoiceRoutes/AudioTurnStream] Sarvam stream notice:', err?.message);
+            }
+        }
+        if (!llmSuccess && !abortController.signal.aborted && index_js_2.config.gemini.apiKey) {
+            try {
+                const ai = getGeminiClient();
+                const geminiStream = await ai.models.generateContentStream({
+                    model: index_js_2.config.gemini.model || 'gemini-3.5-flash-lite',
+                    contents: [
+                        ...cleanHistory.map((h) => ({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: h.content }] })),
+                        { role: 'user', parts: [{ text: userTranscript }] },
+                    ],
+                    config: { systemInstruction: systemPrompt, maxOutputTokens: isWeeklySummaryAudio ? 280 : 200 },
+                });
+                for await (const chunk of geminiStream) {
+                    if (abortController.signal.aborted)
+                        break;
+                    if (chunk.text)
+                        await streamFilter.push(chunk.text);
+                }
+                await streamFilter.flush();
+                llmSuccess = true;
+            }
+            catch (gErr) {
+                console.warn('[VoiceRoutes/AudioTurnStream] Gemini fallback notice:', gErr?.message);
+            }
+        }
+        if (abortController.signal.aborted) {
+            res.end();
+            return;
+        }
+        const finalCoachText = fullGeneratedText.trim();
+        if (!finalCoachText) {
+            sendEvent('error', { error: 'AI generation failed' });
+            sendEvent('response_complete', { durationMs: Date.now() - turnStart, userTranscript });
+            res.end();
+            return;
+        }
+        sendEvent('text_complete', {
+            fullText: finalCoachText,
+            userTranscript,
+            wrap_up: limitDecision.wrap_up,
+            end: limitDecision.end,
+            ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
+            ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
+        });
+        const recordCoachPromise = callId
+            ? callService_js_1.CallService.recordTurn({ callId, userId, role: 'agent', text: finalCoachText }).catch(() => { })
+            : Promise.resolve();
+        await ttsBuffer.flush();
+        void Promise.all([recordUserTurnPromise, recordCoachPromise]);
+        sendEvent('audio_complete', { totalChunks: totalAudioChunks });
+        const audioStreamLatency = {
+            route: '/audio-turn-stream',
+            sttMs: sttDoneAt - sttStart,
+            safetyValidatedMs: safetyValidatedAt - turnStart,
+            contextReadyMs: contextReadyAt - turnStart,
+            llmFirstTokenMs: llmFirstTokenAt ? llmFirstTokenAt - turnStart : null,
+            ttsFirstChunkMs: ttsFirstChunkAt ? ttsFirstChunkAt - turnStart : null,
+            totalMs: Date.now() - turnStart,
+            ...(firstTtsDetails || {}),
+        };
+        console.log('[VoiceRoutes/Latency]', JSON.stringify(audioStreamLatency));
+        sendEvent('response_complete', {
+            durationMs: audioStreamLatency.totalMs,
+            userTranscript,
+            wrap_up: limitDecision.wrap_up,
+            end: limitDecision.end,
+            metrics: audioStreamLatency,
+        });
+        res.end();
+    }
+    catch (err) {
+        console.error('[VoiceRoutes/AudioTurnStream Error]:', err?.message || err);
+        sendEvent('error', { error: err?.message || 'Audio stream turn failed' });
+        sendEvent('response_complete', { durationMs: Date.now() - turnStart });
+        res.end();
     }
 });

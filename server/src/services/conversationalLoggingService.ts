@@ -96,28 +96,29 @@ const VARIABLE_COUNT_STAPLES: Array<{
   defaultCount: number;
   presetCounts: number[];
 }> = [
-  { regex: /\b(rotis?|chapatis?|chapattis?|phulkas?|fulkas?)\b/i, canonicalHint: 'Roti / Chapati', unitLabel: 'roti', gramsPerUnit: 40, defaultCount: 2, presetCounts: [1, 2, 3, 4, 5, 6] },
-  { regex: /\b(parathas?|paranthas?|aloo parathas?)\b/i, canonicalHint: 'Aloo Paratha', unitLabel: 'paratha', gramsPerUnit: 100, defaultCount: 2, presetCounts: [1, 2, 3, 4] },
-  { regex: /\b(naans?|kulchas?|bhature)\b/i, canonicalHint: 'Naan / Kulcha', unitLabel: 'naan', gramsPerUnit: 65, defaultCount: 2, presetCounts: [1, 2, 3, 4] },
-  { regex: /\b(pooris?|puris?)\b/i, canonicalHint: 'Naan / Kulcha', unitLabel: 'poori', gramsPerUnit: 30, defaultCount: 4, presetCounts: [2, 3, 4, 5, 6] },
-  { regex: /\b(idlis?)\b/i, canonicalHint: 'Idli', unitLabel: 'idli', gramsPerUnit: 40, defaultCount: 3, presetCounts: [1, 2, 3, 4, 5, 6] },
-  { regex: /\b(dosas?|masala dosas?)\b/i, canonicalHint: 'Masala Dosa', unitLabel: 'dosa', gramsPerUnit: 150, defaultCount: 1, presetCounts: [1, 2, 3] },
-  { regex: /\b(eggs?|boiled eggs?|omelettes?|omlettes?|anda|ande)\b/i, canonicalHint: 'Boiled Egg / Egg Omelette', unitLabel: 'egg', gramsPerUnit: 50, defaultCount: 2, presetCounts: [1, 2, 3, 4, 5, 6] },
-  { regex: /\b(breads?|toasts?|bread slices?|slices? of bread)\b/i, canonicalHint: 'Whole Wheat Bread / Toast', unitLabel: 'slice', gramsPerUnit: 30, defaultCount: 2, presetCounts: [1, 2, 3, 4] },
-  { regex: /\b(momos?|dumplings?)\b/i, canonicalHint: 'Steamed Momos', unitLabel: 'piece', gramsPerUnit: 30, defaultCount: 6, presetCounts: [4, 6, 8, 10, 12] },
-  { regex: /\b(samosas?|kachoris?|pakoras?|vadas?)\b/i, canonicalHint: 'Samosa / Pakora Snack', unitLabel: 'piece', gramsPerUnit: 90, defaultCount: 2, presetCounts: [1, 2, 3, 4] },
+  { regex: /(?:^|[\s,।.])(rotis?|chapatis?|chapattis?|phulkas?|fulkas?|रोटी|रोटियाँ|रोटियां|चपाती|फुल्का)(?=$|[\s,।.!?])/i, canonicalHint: 'Roti / Chapati', unitLabel: 'roti', gramsPerUnit: 40, defaultCount: 2, presetCounts: [1, 2, 3, 4, 5, 6] },
+  { regex: /(?:^|[\s,।.])(parathas?|paranthas?|aloo parathas?|पराठा|पराठे)(?=$|[\s,।.!?])/i, canonicalHint: 'Aloo Paratha', unitLabel: 'paratha', gramsPerUnit: 100, defaultCount: 2, presetCounts: [1, 2, 3, 4] },
+  { regex: /(?:^|[\s,।.])(naans?|kulchas?|bhature|नान|कुलचा|भटूरे)(?=$|[\s,।.!?])/i, canonicalHint: 'Naan / Kulcha', unitLabel: 'naan', gramsPerUnit: 65, defaultCount: 2, presetCounts: [1, 2, 3, 4] },
+  { regex: /(?:^|[\s,।.])(pooris?|puris?|पूरी|पूरियाँ)(?=$|[\s,।.!?])/i, canonicalHint: 'Naan / Kulcha', unitLabel: 'poori', gramsPerUnit: 30, defaultCount: 4, presetCounts: [2, 3, 4, 5, 6] },
+  { regex: /(?:^|[\s,।.])(idlis?|इडली)(?=$|[\s,।.!?])/i, canonicalHint: 'Idli', unitLabel: 'idli', gramsPerUnit: 40, defaultCount: 3, presetCounts: [1, 2, 3, 4, 5, 6] },
+  { regex: /(?:^|[\s,।.])(dosas?|masala dosas?|डोसा)(?=$|[\s,।.!?])/i, canonicalHint: 'Masala Dosa', unitLabel: 'dosa', gramsPerUnit: 150, defaultCount: 1, presetCounts: [1, 2, 3] },
+  { regex: /(?:^|[\s,।.])(eggs?|boiled eggs?|omelettes?|omlettes?|anda|ande|अंडा|अंडे|ऑमलेट)(?=$|[\s,।.!?])/i, canonicalHint: 'Boiled Egg / Egg Omelette', unitLabel: 'egg', gramsPerUnit: 50, defaultCount: 2, presetCounts: [1, 2, 3, 4, 5, 6] },
+  { regex: /(?:^|[\s,।.])(breads?|toasts?|bread slices?|slices? of bread|ब्रेड)(?=$|[\s,।.!?])/i, canonicalHint: 'Whole Wheat Bread / Toast', unitLabel: 'slice', gramsPerUnit: 30, defaultCount: 2, presetCounts: [1, 2, 3, 4] },
+  { regex: /(?:^|[\s,।.])(momos?|dumplings?|मोमोज)(?=$|[\s,।.!?])/i, canonicalHint: 'Steamed Momos', unitLabel: 'piece', gramsPerUnit: 30, defaultCount: 6, presetCounts: [4, 6, 8, 10, 12] },
+  { regex: /(?:^|[\s,।.])(samosas?|kachoris?|pakoras?|vadas?|समोसा|समोसे|पकौड़े|कचौड़ी)(?=$|[\s,।.!?])/i, canonicalHint: 'Samosa / Pakora Snack', unitLabel: 'piece', gramsPerUnit: 90, defaultCount: 2, presetCounts: [1, 2, 3, 4] },
 ];
 
 const NUMBER_WORD_MAP: Record<string, number> = {
-  a: 1, an: 1, ek: 1, one: 1, single: 1,
-  do: 2, two: 2, couple: 2, pair: 2,
-  teen: 3, three: 3,
-  char: 4, chaar: 4, four: 4,
-  paanch: 5, panch: 5, five: 5,
-  chhe: 6, che: 6, six: 6,
-  saat: 7, seven: 7,
-  aath: 8, eight: 8,
-  half: 0.5, aadha: 0.5, aadhi: 0.5,
+  a: 1, an: 1, ek: 1, one: 1, single: 1, 'एक': 1,
+  do: 2, two: 2, couple: 2, pair: 2, 'दो': 2,
+  teen: 3, three: 3, 'तीन': 3,
+  char: 4, chaar: 4, four: 4, 'चार': 4,
+  paanch: 5, panch: 5, five: 5, 'पांच': 5, 'पाँच': 5,
+  chhe: 6, che: 6, six: 6, 'छह': 6, 'छ': 6,
+  saat: 7, seven: 7, 'सात': 7,
+  aath: 8, eight: 8, 'आठ': 8,
+  half: 0.5, aadha: 0.5, aadhi: 0.5, 'आधा': 0.5, 'आधी': 0.5,
+  'डेढ़': 1.5, 'ढाई': 2.5,
 };
 
 const pendingMealClarifications = new Map<string, PendingMealContext>();
@@ -594,6 +595,208 @@ export class ConversationalLoggingService {
     });
   }
 
+  /**
+   * Logs a meal spoken during a voice call via /api/coach/log-meal.
+   * Supports multi-dish Hindi/Hinglish/English descriptions, resolves pending clarification answers,
+   * and returns either needsClarification (portion buttons / short question) OR saved meal + daily rollup.
+   */
+  public static async logMealFromVoiceTool(params: {
+    userId: string;
+    foodText: string;
+    mealCategory?: string;
+    notes?: string;
+  }): Promise<{
+    needsClarification: boolean;
+    clarificationQuestion?: string;
+    mealClarification?: MealClarificationData;
+    loggedMeal?: MealAnalysisResult;
+    dailyTotals?: { calories: number; protein: number; carbs: number; fat: number; fiber: number; mealsCount: number } | null;
+  }> {
+    const tz = await this.getUserTimezone(params.userId);
+    const cleanText = String(params.foodText || '').trim();
+    const pending = this.getPendingClarification(params.userId);
+
+    if (pending) {
+      const resolved = this.tryResolvePendingClarification(pending, cleanText);
+      if (resolved) {
+        this.clearPendingClarification(params.userId);
+        const loggedMeal = await this.persistConfirmedMeal({
+          userId: params.userId,
+          mealCategory: resolved.mealCategory,
+          foodItems: resolved.foodItems,
+          notes: params.notes || `${pending.originalText} -> ${cleanText}`,
+          source: 'voice_report',
+          tz,
+        });
+        const localDate = BulkSyncService.getTodayInTimezone(tz);
+        const dailyTotals = SupabaseDb.getPool()
+          ? await SupabaseDb.syncDailyMacroRollup(params.userId, localDate)
+          : null;
+        return { needsClarification: false, loggedMeal, dailyTotals };
+      }
+    }
+
+    const parts = getTimezoneNowParts(tz);
+    const normalizedCategory: 'breakfast' | 'lunch' | 'dinner' | 'snack' =
+      params.mealCategory === 'breakfast' ||
+      params.mealCategory === 'lunch' ||
+      params.mealCategory === 'dinner' ||
+      params.mealCategory === 'snack'
+        ? params.mealCategory
+        : inferMealCategory(cleanText, parts.hour);
+
+    const foodExtraction = await this.extractFoodItems(
+      `User ate for ${normalizedCategory}: ${cleanText}`,
+      tz
+    );
+
+    if (foodExtraction && foodExtraction.items.length > 0) {
+      const itemsNeedingCount = foodExtraction.items.filter((it) => it.needsCountClarification);
+      if (itemsNeedingCount.length > 0) {
+        const effectiveCategory =
+          params.mealCategory === 'breakfast' ||
+          params.mealCategory === 'lunch' ||
+          params.mealCategory === 'dinner' ||
+          params.mealCategory === 'snack'
+            ? params.mealCategory
+            : foodExtraction.mealCategory;
+
+        pendingMealClarifications.set(params.userId, {
+          userId: params.userId,
+          mealCategory: effectiveCategory,
+          originalText: cleanText,
+          items: foodExtraction.items,
+          createdAt: Date.now(),
+        });
+
+        const askItem = itemsNeedingCount[0];
+        const pluralLabel = askItem.unitLabel.endsWith('s') ? askItem.unitLabel : `${askItem.unitLabel}s`;
+        const question = `How many ${pluralLabel} did you eat?`;
+        const mealClarification = this.buildClarificationCard({
+          mealCategory: effectiveCategory,
+          originalText: cleanText,
+          items: foodExtraction.items,
+          question,
+        });
+        return {
+          needsClarification: true,
+          clarificationQuestion: question,
+          mealClarification,
+        };
+      }
+
+      const foodItems = foodExtraction.items.map((spec, idx) =>
+        buildFoodItemFromSpec(spec, idx, `voice_${Date.now()}`)
+      );
+      const effectiveCategory =
+        params.mealCategory === 'breakfast' ||
+        params.mealCategory === 'lunch' ||
+        params.mealCategory === 'dinner' ||
+        params.mealCategory === 'snack'
+          ? params.mealCategory
+          : foodExtraction.mealCategory;
+
+      const loggedMeal = await this.persistConfirmedMeal({
+        userId: params.userId,
+        mealCategory: effectiveCategory,
+        foodItems,
+        notes: params.notes || cleanText,
+        source: 'voice_report',
+        tz,
+      });
+      const localDate = BulkSyncService.getTodayInTimezone(tz);
+      const dailyTotals = SupabaseDb.getPool()
+        ? await SupabaseDb.syncDailyMacroRollup(params.userId, localDate)
+        : null;
+      return { needsClarification: false, loggedMeal, dailyTotals };
+    }
+
+    // Fallback when unparsed single phrase: split on commas / 'aur' / 'and' / 'with' so multi-dish meals still resolve items
+    const rawParts = cleanText
+      .split(/\s*(?:,|aur|and|with|\+|&|और|के साथ)\s*/i)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2);
+    const itemsList = (rawParts.length > 0 ? rawParts : [cleanText]).map((seg, idx) => {
+      const qtyMatch = seg.match(/(?:^|\s)(\d+(?:\.\d+)?|ek|one|two|do|three|teen|four|char|chaar|five|paanch|half|aadha|एक|दो|तीन|चार|पांच|पाँच|छह|आधा|थोड़ा|थोड़[ीा])(?:\s|$)/iu);
+      const qty = qtyMatch ? (parseNumericWord(qtyMatch[1]) ?? (qtyMatch[1].startsWith('थोड') ? 0.65 : 1)) : 1;
+      const verified = MealNutritionService.findMatchOrNull(seg);
+      const nameOnly = seg.replace(/(?:^|\s)(\d+(?:\.\d+)?|ek|one|two|do|three|teen|four|char|chaar|five|paanch|half|aadha|एक|दो|तीन|चार|पांच|पाँच|छह|आधा|थोड़ा|कटोरी|कप|गिलास)(?=\s|$)/giu, ' ').trim();
+      return buildFoodItemFromSpec(
+        {
+          name: verified?.canonicalName || nameOnly || seg,
+          quantitySpecified: Boolean(qtyMatch),
+          quantity: qty,
+          unitLabel: seg.includes('रोटी') || /roti/i.test(seg) ? 'roti' : seg.includes('कटोरी') || /katori/i.test(seg) ? 'katori' : 'serving',
+          gramsPerUnit: verified?.defaultServingGrams || (/रोटी|roti/iu.test(seg) ? 45 : /दही|dahi|curd/iu.test(seg) ? 100 : 140),
+          needsCountClarification: false,
+        },
+        idx,
+        `vfb_${Date.now()}`
+      );
+    });
+
+    const loggedMeal = await this.persistConfirmedMeal({
+      userId: params.userId,
+      mealCategory: normalizedCategory,
+      foodItems: itemsList,
+      notes: params.notes || cleanText,
+      source: 'voice_report',
+      tz,
+    });
+    const localDate = BulkSyncService.getTodayInTimezone(tz);
+    const dailyTotals = SupabaseDb.getPool()
+      ? await SupabaseDb.syncDailyMacroRollup(params.userId, localDate)
+      : null;
+    return { needsClarification: false, loggedMeal, dailyTotals };
+  }
+
+  /**
+   * Logs a sleep session from voice call (bedtime/wake time, duration, or natural Hindi/English phrase).
+   */
+  public static async logSleepFromVoiceTool(params: {
+    userId: string;
+    rawText?: string;
+    bedTimeStr?: string;
+    wakeTimeStr?: string;
+    durationHours?: number;
+    durationMinutes?: number;
+    qualityRating?: number;
+  }): Promise<LoggedSleepPayload | null> {
+    const tz = await this.getUserTimezone(params.userId);
+    const combinedText = [
+      params.rawText,
+      params.bedTimeStr && params.wakeTimeStr ? `slept from ${params.bedTimeStr} to ${params.wakeTimeStr}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+
+    let spec = combinedText ? await this.extractSleepFromText(combinedText, tz) : null;
+
+    if (!spec) {
+      const explicitMins =
+        typeof params.durationMinutes === 'number' && params.durationMinutes > 0
+          ? Math.round(params.durationMinutes)
+          : typeof params.durationHours === 'number' && params.durationHours > 0
+          ? Math.round(params.durationHours * 60)
+          : null;
+
+      if (explicitMins && explicitMins >= 30 && explicitMins <= 960) {
+        const now = new Date();
+        const parts = getTimezoneNowParts(tz);
+        let wakeTime = buildUtcFromTzClock(parts.year, parts.month, parts.day, 7, 0, tz);
+        if (wakeTime.getTime() > now.getTime()) {
+          wakeTime = now;
+        }
+        const bedTime = new Date(wakeTime.getTime() - explicitMins * 60000);
+        spec = { bedTime, wakeTime, durationMinutes: explicitMins };
+      }
+    }
+
+    if (!spec) return null;
+    return this.persistSleepLog(params.userId, spec, tz);
+  }
+
   private static async getUserTimezone(userId: string): Promise<string> {
     const pool = SupabaseDb.getPool();
     if (pool) {
@@ -615,8 +818,8 @@ export class ConversationalLoggingService {
       return null;
     }
 
-    // Check if reply contains a numeric answer or unit count like "3", "3 rotis", "two parathas", "4"
-    const directCountMatch = lower.match(/(?:^|\b)(?:i\s+ate|i\s+had|had|ate|maine|only|around|about)?\s*(\d+(?:\.\d+)?|a|an|ek|one|two|do|three|teen|four|char|chaar|five|paanch|panch|six|chhe|che|half|aadha)\b/i);
+    // Check if reply contains a numeric answer or unit count like "3", "3 rotis", "दो रोटी", "two parathas", "4"
+    const directCountMatch = lower.match(/(?:^|[\s,।.])(?:i\s+ate|i\s+had|had|ate|maine|only|around|about)?\s*(\d+(?:\.\d+)?|a|an|ek|one|two|do|three|teen|four|char|chaar|five|paanch|panch|six|chhe|che|half|aadha|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|आधा|आधी)(?=$|[\s,।.!?])/iu);
     if (!directCountMatch) return null;
 
     const countVal = parseNumericWord(directCountMatch[1]);
@@ -852,15 +1055,15 @@ Rules:
     const tokenWord = rawName.toLowerCase().split(/[\s/]+/)[0];
     const escapedToken = tokenWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const explicitNumRegex = new RegExp(
-      `\\b(\\d+(?:\\.\\d+)?|a|an|ek|one|two|do|three|teen|four|char|chaar|five|paanch|six|chhe|half)\\s+(?:[a-z]+\\s+){0,2}${escapedToken}s?\\b`,
-      'i'
+      `(?:^|[\\s,।.])(\\d+(?:\\.\\d+)?|a|an|ek|one|two|do|three|teen|four|char|chaar|five|paanch|six|chhe|half|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|आधा)\\s+(?:[^\\s,।]+\\s+){0,2}${escapedToken}s?(?=$|[\\s,।.!?])`,
+      'iu'
     );
     let numMatch = fullMessage.match(explicitNumRegex);
     if (!numMatch && stapleRule) {
       const stapleSrc = stapleRule.regex.source;
       const stapleCountRegex = new RegExp(
-        `\\b(\\d+(?:\\.\\d+)?|a|an|ek|one|two|do|three|teen|four|char|chaar|five|paanch|six|chhe|half)\\s+(?:[a-z]+\\s+){0,2}${stapleSrc}`,
-        'i'
+        `(?:^|[\\s,।.])(\\d+(?:\\.\\d+)?|a|an|ek|one|two|do|three|teen|four|char|chaar|five|paanch|six|chhe|half|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|आधा)\\s+(?:[^\\s,।]+\\s+){0,2}${stapleSrc}`,
+        'iu'
       );
       numMatch = fullMessage.match(stapleCountRegex);
     }
@@ -875,7 +1078,7 @@ Rules:
 
     const isSomeOrPartial =
       Boolean(rawItem.isSomeOrPartial) ||
-      new RegExp(`\\b(some|little|thoda|thodi)\\s+${tokenWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(fullMessage);
+      new RegExp(`(?:^|[\\s,।.])(some|little|thoda|thodi|थोड़ा|थोड़ी)\\s+${escapedToken}`, 'iu').test(fullMessage);
 
     const needsCountClarification = Boolean(
       stapleRule && !quantitySpecified && explicitNum === null

@@ -13,6 +13,7 @@ class ProfileEssential(BaseModel):
     goal: str = "Healthy lifestyle & wellness"
     tz: str = "Asia/Kolkata"
     preferred_call_time: str = "10:00"
+    diet_type: Optional[str] = None
 
 class DayMetrics(BaseModel):
     steps: int = 0
@@ -79,9 +80,11 @@ class ContextPack(BaseModel):
 
     def render_prompt_text(self) -> str:
         lines = ["[USER CONTEXT PACK]"]
+        diet = self.profile.diet_type or (self.health_profile or {}).get("diet_type")
         lines.append(
             f"User: (name omitted) | Language: {self.profile.language} | "
             f"Timezone: {self.profile.tz} | Goal: {self.profile.goal} | Preferred Call: {self.profile.preferred_call_time}"
+            + (f" | Diet: {diet}" if diet else "")
         )
         lines.append("Daily Health & Activity:")
         lines.append(
@@ -178,3 +181,10 @@ class CoachState:
     is_anonymous: bool = False
     room: Any = None
     last_safety_validated_ts: float = 0.0
+    last_tool_ms: float = 0.0
+    latest_user_transcript: str = ""
+    user_turn_buffer: List[str] = field(default_factory=list)
+    onboarding_runtime: Any = None
+    save_queue: Any = None
+    tts: Any = None
+    stop_reason: str = "completed"
