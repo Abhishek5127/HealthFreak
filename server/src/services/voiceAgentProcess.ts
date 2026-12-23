@@ -1,6 +1,7 @@
 import { spawn, ChildProcess } from 'child_process';
 import path from 'path';
 import fs from 'fs';
+import { getCoachHmacSecret } from '../config/secrets.js';
 
 export interface VoiceAgentTranscriptEvent {
   timestamp: number;
@@ -67,6 +68,8 @@ export class VoiceAgentProcess {
         cwd: agentDir,
         env: {
           ...process.env,
+          COACH_HMAC_SECRET: process.env.COACH_HMAC_SECRET || getCoachHmacSecret(),
+          BACKEND_URL: (process.env.BACKEND_URL || `http://127.0.0.1:${process.env.PORT || '3001'}`).replace('://localhost:', '://127.0.0.1:'),
           PYTHONUNBUFFERED: '1',
         },
         shell: process.platform === 'win32',

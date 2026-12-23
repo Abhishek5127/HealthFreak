@@ -954,38 +954,46 @@ class HealthFreakCoachAgent(Agent):
             logger.error(f"Exception in defer_question: {err}")
             return json.dumps({"ok": False, "reason": "Server connection error deferring question"})
 
-async def _fetch_onboarding_state(call_id: str) -> Optional[Dict[str, Any]]:
+def _get_backend_url() -> str:
     port = os.getenv("PORT", "3001")
-    backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+    raw = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+    return raw.replace("://localhost:", "://127.0.0.1:").replace("://localhost/", "://127.0.0.1/")
+
+
+async def _fetch_onboarding_state(call_id: str) -> Optional[Dict[str, Any]]:
+    backend_url = _get_backend_url()
     path = "/api/coach/onboarding/state"
     headers = sign_coach_request("GET", path, call_id)
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2.5)) as http_session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5.0)) as http_session:
             async with http_session.get(f"{backend_url}{path}", headers=headers) as resp:
                 if resp.status == 200:
                     data = await resp.json()
                     if data.get("success"):
                         return data
+                else:
+                    logger.warning(f"Onboarding state endpoint returned HTTP {resp.status}")
     except Exception as err:
-        logger.warning(f"Could not fetch onboarding state from backend ({err})")
+        logger.warning(f"Could not fetch onboarding state from backend ({type(err).__name__}: {err})")
     return None
 
 async def _fetch_context_pack(call_id: str, user_id: Optional[str] = None) -> ContextPack:
-    port = os.getenv("PORT", "3001")
-    backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+    backend_url = _get_backend_url()
     path = "/api/health/context-pack"
     headers = sign_coach_request("GET", path, call_id)
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2.5)) as http_session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5.0)) as http_session:
             async with http_session.get(f"{backend_url}{path}", headers=headers) as resp:
                 if resp.status == 200:
                     data = await resp.json()
                     if data.get("success") and data.get("contextPack"):
                         return ContextPack.model_validate(data["contextPack"])
+                else:
+                    logger.warning(f"Context pack endpoint returned HTTP {resp.status}")
     except Exception as err:
-        logger.warning(f"Could not fetch context pack from backend ({err}); using clean pack.")
+        logger.warning(f"Could not fetch context pack from backend ({type(err).__name__}: {err}); using clean pack.")
 
-    if os.getenv("NODE_ENV") != "production" and os.getenv("SYNTHETIC_DATA_MODE") == "true" and user_id.startswith("usr_synthetic_"):
+    if os.getenv("NODE_ENV") != "production" and os.getenv("SYNTHETIC_DATA_MODE") == "true" and bool(user_id) and user_id.startswith("usr_synthetic_"):
         return ContextPack(
             profile=ProfileEssential(
                 first_name="Alex",
@@ -1164,10 +1172,10 @@ async def entrypoint(ctx: JobContext) -> None:
             await _notify_call_ended(call_id)
         ctx.add_shutdown_callback(_handle_shutdown)
 
-    room_options = None
+    room_options = room_io.RoomOptions()
     if not is_console and noise_cancellation is not None:
         try:
-            def _noise_cancellation_selector(params: room_io.NoiseCancellationParams) -> rtc.NoiseCancellationOptions:
+            def _noise_cancellation_selector(params: room_io.types.NoiseCancellationParams) -> rtc.NoiseCancellationOptions:
                 if params.participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP:
                     return noise_cancellation.BVCTelephony()
                 return noise_cancellation.BVC()
@@ -1177,6 +1185,7 @@ async def entrypoint(ctx: JobContext) -> None:
             )
         except Exception as e:
             logger.warning(f"Noise cancellation unavailable: {e}")
+            room_options = room_io.RoomOptions()
 
     if call_mode in ("onboarding_new", "onboarding_resume") and onboarding_data and onboarding_data.get("system_prompt"):
         instructions = onboarding_data["system_prompt"]
