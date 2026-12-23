@@ -26,11 +26,17 @@ import Animated, {
   withTiming,
   Easing,
 } from 'react-native-reanimated';
+import Svg, { Circle } from 'react-native-svg';
 import { Image } from 'expo-image';
 import { Typography } from '../../theme/typography';
 import { voiceClient, VoiceSessionState } from '../../services/voiceClient';
 import { livekitVoiceClient, LiveKitCallState } from '../../services/livekitVoiceClient';
-import { ScheduledAICall, AICallService, LiveKitTokenData } from '../../services/aiCallService';
+import {
+  ScheduledAICall,
+  AICallService,
+  LiveKitTokenData,
+  OnboardingProgress,
+} from '../../services/aiCallService';
 import { useApp } from '../../state/AppContext';
 
 const CALLING_LOGO = require('../../../assets/callLogo/callingLogo.png');
@@ -54,9 +60,13 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const [lkState, setLkState] = useState<LiveKitCallState>(livekitVoiceClient.getState());
   const [activeTransport, setActiveTransport] = useState<'connecting' | 'livekit' | 'http_stream'>('connecting');
   const [isSpeakerMuted, setIsSpeakerMuted] = useState<boolean>(false);
+  const [onboardingProgress, setOnboardingProgress] = useState<OnboardingProgress | null>(
+    livekitData?.onboardingProgress ?? null
+  );
 
   const waveScale1 = useSharedValue(1);
   const waveScale2 = useSharedValue(1);
+  const ringSpin = useSharedValue(0);
   const isMountedRef = useRef<boolean>(true);
   const userProfileRef = useRef(userProfile);
   useEffect(() => {
@@ -115,6 +125,13 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
         openWorkoutActivityRef.current(ev.workoutActivity, false);
       } else if (ev.type === 'logged_meal' || ev.type === 'logged_workout') {
         fetchActivePlanRef.current().catch(() => {});
+      } else if (ev.type === 'onboarding_progress') {
+        setOnboardingProgress({
+          answeredCount: Number(ev.answeredCount ?? 0),
+          totalQuestions: Number(ev.totalQuestions ?? 19),
+          remainingCount: Number(ev.remainingCount ?? 0),
+          completed: Boolean(ev.completed),
+        });
       }
     });
 
@@ -297,6 +314,47 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const isListening = effectiveStatus === 'listening';
   const isThinking = effectiveStatus === 'connecting';
 
+  const effectiveCallMode =
+    activeTransport === 'livekit'
+      ? livekitData?.callMode || sessionState.callMode
+      : sessionState.callMode || livekitData?.callMode;
+  const effectiveOnboardingProgress =
+    activeTransport === 'http_stream'
+      ? sessionState.onboardingProgress ?? onboardingProgress
+      : onboardingProgress ?? sessionState.onboardingProgress ?? null;
+  const showOnboardingRing = Boolean(
+    (effectiveCallMode === 'onboarding_new' || effectiveCallMode === 'onboarding_resume') &&
+      effectiveOnboardingProgress &&
+      !effectiveOnboardingProgress.completed &&
+      effectiveOnboardingProgress.remainingCount > 0
+  );
+
+  useEffect(() => {
+    if (showOnboardingRing) {
+      ringSpin.value = withRepeat(
+        withTiming(360, { duration: 2800, easing: Easing.linear }),
+        -1,
+        false
+      );
+    } else {
+      ringSpin.value = 0;
+    }
+  }, [showOnboardingRing, ringSpin]);
+
+  const animatedRingSpin = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${ringSpin.value}deg` }],
+  }));
+
+  const ringSize = 46;
+  const ringStroke = 3.5;
+  const ringRadius = (ringSize - ringStroke) / 2;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const progressRatio =
+    effectiveOnboardingProgress && effectiveOnboardingProgress.totalQuestions > 0
+      ? Math.min(1, Math.max(0.06, effectiveOnboardingProgress.answeredCount / effectiveOnboardingProgress.totalQuestions))
+      : 0.06;
+  const ringDashOffset = ringCircumference * (1 - progressRatio);
+
   return (
     <View style={[styles.container, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 20 }]}>
       {/* Top Header - WhatsApp Call Header */}
@@ -319,6 +377,61 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
               : formatDuration(effectiveDuration)
             : formatDuration(effectiveDuration)}
         </Text>
+
+        {showOnboardingRing && effectiveOnboardingProgress && (
+          <View style={styles.onboardingRingPill}>
+            <View style={styles.onboardingRingBox}>
+              <Svg width={ringSize} height={ringSize}>
+                <Circle
+                  cx={ringSize / 2}
+                  cy={ringSize / 2}
+                  r={ringRadius}
+                  stroke="rgba(74, 184, 122, 0.22)"
+                  strokeWidth={ringStroke}
+                  fill="none"
+                />
+                <Circle
+                  cx={ringSize / 2}
+                  cy={ringSize / 2}
+                  r={ringRadius}
+                  stroke="#4AB87A"
+                  strokeWidth={ringStroke}
+                  strokeDasharray={`${ringCircumference} ${ringCircumference}`}
+                  strokeDashoffset={ringDashOffset}
+                  strokeLinecap="round"
+                  rotation="-90"
+                  origin={`${ringSize / 2}, ${ringSize / 2}`}
+                  fill="none"
+                />
+              </Svg>
+              <Animated.View style={[styles.onboardingSpinnerOverlay, animatedRingSpin]} pointerEvents="none">
+                <Svg width={ringSize} height={ringSize}>
+                  <Circle
+                    cx={ringSize / 2}
+                    cy={ringSize / 2}
+                    r={ringRadius}
+                    stroke="rgba(255, 255, 255, 0.32)"
+                    strokeWidth={ringStroke}
+                    strokeDasharray={`12 ${ringCircumference}`}
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                </Svg>
+              </Animated.View>
+              <Text style={styles.onboardingRingCount}>{effectiveOnboardingProgress.remainingCount}</Text>
+            </View>
+            <View>
+              <Text style={styles.onboardingRingTitle}>
+                {effectiveOnboardingProgress.remainingCount === 1
+                  ? '1 question remaining'
+                  : `${effectiveOnboardingProgress.remainingCount} questions remaining`}
+              </Text>
+              <Text style={styles.onboardingRingSub}>
+                Setup check-in • {effectiveOnboardingProgress.answeredCount}/{effectiveOnboardingProgress.totalQuestions} done
+              </Text>
+            </View>
+          </View>
+        )}
       </View>
 
       {/* Center Section: Large WhatsApp-style Avatar with Audio Ripple Waves */}
@@ -445,6 +558,49 @@ const styles = StyleSheet.create({
     color: '#9EAEA0',
     fontSize: 15,
     fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  onboardingRingPill: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: 'rgba(20, 33, 24, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(74, 184, 122, 0.28)',
+    borderRadius: 999,
+    paddingVertical: 8,
+    paddingLeft: 10,
+    paddingRight: 16,
+  },
+  onboardingRingBox: {
+    width: 46,
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  onboardingSpinnerOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: 46,
+    height: 46,
+  },
+  onboardingRingCount: {
+    position: 'absolute',
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  onboardingRingTitle: {
+    color: '#E8F5EC',
+    fontSize: 13,
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+  },
+  onboardingRingSub: {
+    color: '#8FA694',
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansRegular,
+    marginTop: 1,
   },
   centerSection: {
     flex: 1,

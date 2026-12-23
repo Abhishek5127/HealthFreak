@@ -569,6 +569,12 @@ voiceRouter.post('/greeting', async (req: Request, res: Response) => {
           audioMime: 'audio/wav',
           provider: 'sarvam',
           mode: resolution.mode,
+          onboardingProgress: {
+            answeredCount: state.answeredCount,
+            totalQuestions: state.totalQuestions,
+            remainingCount: state.completed ? 0 : Math.max(0, state.totalQuestions - state.answeredCount),
+            completed: state.completed,
+          },
         });
         return;
       }
@@ -908,6 +914,15 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
           });
         }
 
+        const onbProgress = {
+          answeredCount: onbResult.state.answeredCount,
+          totalQuestions: onbResult.state.totalQuestions,
+          remainingCount: onbResult.completed
+            ? 0
+            : Math.max(0, onbResult.state.totalQuestions - onbResult.state.answeredCount),
+          completed: onbResult.completed,
+        };
+
         sendEvent('response_start', { timestamp: Date.now(), mode: modeResolution.mode });
         sendEvent('text_delta', { delta: onbResult.coachReply });
         sendEvent('text_complete', {
@@ -915,6 +930,7 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
           suggestions: [],
           end: onbResult.end,
           completed: onbResult.completed,
+          onboardingProgress: onbProgress,
         });
 
         let totalChunks = 0;
@@ -942,6 +958,7 @@ voiceRouter.post('/chat/stream', async (req: Request, res: Response) => {
           end: onbResult.end,
           completed: onbResult.completed,
           mode: modeResolution.mode,
+          onboardingProgress: onbProgress,
           metrics: onbTtsMetrics,
         });
         res.end();
@@ -1471,6 +1488,14 @@ voiceRouter.post('/chat', async (req: Request, res: Response) => {
             mode: modeResolution.mode,
             end: onbResult.end,
             completed: onbResult.completed,
+            onboardingProgress: {
+              answeredCount: onbResult.state.answeredCount,
+              totalQuestions: onbResult.state.totalQuestions,
+              remainingCount: onbResult.completed
+                ? 0
+                : Math.max(0, onbResult.state.totalQuestions - onbResult.state.answeredCount),
+              completed: onbResult.completed,
+            },
           });
           return;
         }
@@ -2102,6 +2127,14 @@ voiceRouter.post('/audio-turn', authenticateSupabaseToken as any, async (req: Re
         end: onbResult.end,
         completed: onbResult.completed,
         state: onbResult.state,
+        onboardingProgress: {
+          answeredCount: onbResult.state.answeredCount,
+          totalQuestions: onbResult.state.totalQuestions,
+          remainingCount: onbResult.completed
+            ? 0
+            : Math.max(0, onbResult.state.totalQuestions - onbResult.state.answeredCount),
+          completed: onbResult.completed,
+        },
       });
       return;
     }
@@ -2566,8 +2599,23 @@ voiceRouter.post('/audio-turn-stream', authenticateSupabaseToken as any, async (
       if (onbResult.end && callId) {
         await CallService.endCall({ callId, userId, reason: onbResult.completed ? 'client_ended' : 'hard_limit' });
       }
+      const onbProgress = {
+        answeredCount: onbResult.state.answeredCount,
+        totalQuestions: onbResult.state.totalQuestions,
+        remainingCount: onbResult.completed
+          ? 0
+          : Math.max(0, onbResult.state.totalQuestions - onbResult.state.answeredCount),
+        completed: onbResult.completed,
+      };
       sendEvent('text_delta', { delta: onbResult.coachReply });
-      sendEvent('text_complete', { fullText: onbResult.coachReply, userTranscript, suggestions: [], end: onbResult.end, completed: onbResult.completed });
+      sendEvent('text_complete', {
+        fullText: onbResult.coachReply,
+        userTranscript,
+        suggestions: [],
+        end: onbResult.end,
+        completed: onbResult.completed,
+        onboardingProgress: onbProgress,
+      });
       let totalChunks = 0;
       if (SarvamService.isConfigured() && onbResult.coachReply) {
         const wsRes = await SarvamService.synthesizeSpeechWs(onbResult.coachReply, { speaker: 'shubh', abortSignal: abortController.signal });
@@ -2577,7 +2625,13 @@ voiceRouter.post('/audio-turn-stream', authenticateSupabaseToken as any, async (
         }
       }
       sendEvent('audio_complete', { totalChunks });
-      sendEvent('response_complete', { durationMs: Date.now() - turnStart, end: onbResult.end, completed: onbResult.completed });
+      sendEvent('response_complete', {
+        durationMs: Date.now() - turnStart,
+        end: onbResult.end,
+        completed: onbResult.completed,
+        mode: callMode,
+        onboardingProgress: onbProgress,
+      });
       res.end();
       return;
     }

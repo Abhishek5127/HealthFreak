@@ -122,8 +122,8 @@ def _build_instructions(context_pack: Optional[ContextPack] = None, is_anonymous
         "Use suggest_workout to retrieve safe exercises matched to the requested body part and filtered against open issues. "
         "Use create_plan_draft when the user has no active plan and agrees to create a draft.\n"
         "Wrap-up: Before ending the call, recap commitments made, confirm the next call time (if any), then end the call with the end_call tool.\n"
-        "Understand natural conversational phrasing directly — if you ask 'do you have any pain?' and the user says 'not really, nothing too much', 'nothing serious', 'nah', or 'kuch khaas nahi', accept it as no pain/issue and move right on without confirming back.\n"
-        "Save clearly stated meals, workouts, or health details directly with tools without annoying read-back confirmations. Only ask a short clarifying question if a critical count is genuinely ambiguous (like roti count) or before closing an existing issue with update_issue_status.\n"
+        "Understand natural conversational phrasing directly — if they say yes it's yes, if they say no or 'not really, nothing too much', 'nothing serious', 'nah', or 'kuch khaas nahi', note no/none and move right on without confirming back.\n"
+        "NEVER ask the user to confirm or repeat back answers (never say 'is that right?', 'sahi hai?', or 'can you confirm?'). Save meals, workouts, or health updates directly with tools without asking confirmation; only ask a brief follow-up if an essential count is literally missing (like roti count).\n"
         f"{gender_rule}"
     )
 
@@ -820,6 +820,14 @@ class HealthFreakCoachAgent(Agent):
                     data = await resp.json()
                     if isinstance(data, dict) and data.get("state"):
                         self.coach_state.onboarding_state = data["state"]
+                        st = data["state"]
+                        ans = int(st.get("answeredCount", 0))
+                        tot = int(st.get("totalQuestions", 19))
+                        comp = bool(st.get("completed", False))
+                        rem = 0 if comp else max(0, tot - ans)
+                        asyncio.create_task(_publish_ui_event(self.coach_state, "onboarding_progress", {
+                            "answeredCount": ans, "totalQuestions": tot, "remainingCount": rem, "completed": comp,
+                        }))
                     return json.dumps(data)
         except Exception as err:
             logger.error(f"Exception in get_onboarding_state: {err}")
@@ -861,6 +869,14 @@ class HealthFreakCoachAgent(Agent):
                     data = await resp.json()
                     if isinstance(data, dict) and data.get("state"):
                         self.coach_state.onboarding_state = data["state"]
+                        st = data["state"]
+                        ans = int(st.get("answeredCount", 0))
+                        tot = int(st.get("totalQuestions", 19))
+                        comp = bool(st.get("completed", False))
+                        rem = 0 if comp else max(0, tot - ans)
+                        asyncio.create_task(_publish_ui_event(self.coach_state, "onboarding_progress", {
+                            "answeredCount": ans, "totalQuestions": tot, "remainingCount": rem, "completed": comp,
+                        }))
                     return json.dumps(data)
         except Exception as err:
             logger.error(f"Exception in submit_answer: {err}")
@@ -889,6 +905,14 @@ class HealthFreakCoachAgent(Agent):
                     data = await resp.json()
                     if isinstance(data, dict) and data.get("state"):
                         self.coach_state.onboarding_state = data["state"]
+                        st = data["state"]
+                        ans = int(st.get("answeredCount", 0))
+                        tot = int(st.get("totalQuestions", 19))
+                        comp = bool(st.get("completed", False))
+                        rem = 0 if comp else max(0, tot - ans)
+                        asyncio.create_task(_publish_ui_event(self.coach_state, "onboarding_progress", {
+                            "answeredCount": ans, "totalQuestions": tot, "remainingCount": rem, "completed": comp,
+                        }))
                     return json.dumps(data)
         except Exception as err:
             logger.error(f"Exception in confirm_answer: {err}")
@@ -917,6 +941,14 @@ class HealthFreakCoachAgent(Agent):
                     data = await resp.json()
                     if isinstance(data, dict) and data.get("state"):
                         self.coach_state.onboarding_state = data["state"]
+                        st = data["state"]
+                        ans = int(st.get("answeredCount", 0))
+                        tot = int(st.get("totalQuestions", 19))
+                        comp = bool(st.get("completed", False))
+                        rem = 0 if comp else max(0, tot - ans)
+                        asyncio.create_task(_publish_ui_event(self.coach_state, "onboarding_progress", {
+                            "answeredCount": ans, "totalQuestions": tot, "remainingCount": rem, "completed": comp,
+                        }))
                     return json.dumps(data)
         except Exception as err:
             logger.error(f"Exception in defer_question: {err}")

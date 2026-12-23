@@ -38,7 +38,7 @@ const SAMPLE_ANSWERS: Record<string, { value: any; raw: string; confirm?: boolea
   q06: { value: [], raw: 'none' },
   q07: { value: { doctor_restricted: false, symptoms: [], note: 'none' }, raw: 'No doctor restriction and no chest pain or dizziness' },
   q09: { value: { has: false }, raw: 'no' },
-  q11: { value: { allergies: ['peanuts', 'marshmallows'], intolerances: ['lactose'] }, raw: 'Peanuts and marshmallows allergy, lactose intolerant', confirm: true },
+  q11: { value: { allergies: ['peanuts', 'marshmallows'], intolerances: ['lactose'] }, raw: 'Peanuts and marshmallows allergy, lactose intolerant' },
   q13: { value: ['karela'], raw: 'karela' },
   q14: { value: ['family'], raw: 'family cooks at home' },
   q16: {
@@ -194,10 +194,10 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
       const uid = '11111111-1111-1111-1111-111111111101';
       await seedProfile(pg, uid);
 
-      // Call 1: Drop after 6 confirmed + q11 awaiting confirmation (mid-confirmation drop: AT2)
+      // Call 1: Drop after 7th answer (q11) is accepted directly without confirmation
       const call1 = 'call_at1_1';
       await OnboardingSessionService.startOrResumeSession(uid, call1);
-      await answerRange(uid, call1, ['q01', 'q02', 'q05', 'q06', 'q07', 'q09', 'q11'], 'q11');
+      await answerRange(uid, call1, ['q01', 'q02', 'q05', 'q06', 'q07', 'q09', 'q11']);
 
       let preCount = (await pg.query(`SELECT COUNT(*)::int AS c FROM health_profiles WHERE user_id = $1`, [uid])).rows[0] as any;
       assert.strictEqual(preCount.c, 0, 'AT5: No health_profiles row may exist before completion');
@@ -208,11 +208,7 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
       const call2 = 'call_at1_2';
       await OnboardingSessionService.startOrResumeSession(uid, call2);
       const stateAfterDrop = await OnboardingSessionService.getPublicState(uid);
-      assert.strictEqual(stateAfterDrop.pendingConfirmation?.question_id, 'q11', 'AT2: Next call must confirm q11 first');
-
-      // Confirm q11 -> next should be q13 (8th question! AT1)
-      const conf11 = await OnboardingSessionService.confirmAnswer({ userId: uid, callId: call2, questionId: 'q11', confirmed: true });
-      assert.strictEqual(conf11.nextQuestionId, 'q13', 'AT1: After 7th answer (q11), next starts at 8th (q13)');
+      assert.strictEqual(stateAfterDrop.currentQuestion?.id, 'q13', 'AT1: After 7th answer (q11), next starts at 8th (q13)');
 
       // Answer up to q18 then drop again (Drop 2 -> AT3)
       await answerRange(uid, call2, ['q13', 'q14', 'q16', 'q18']);
@@ -343,7 +339,7 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
         signupProfile: { age: 26, height_cm: 170, weight_kg: 70, target_weight_kg: 65 },
       });
       assert.strictEqual(res.accepted, true);
-      assert.strictEqual(res.needsConfirmation, true);
+      assert.strictEqual(res.needsConfirmation, false);
       assert.deepStrictEqual(res.normalizedValue.allergies, ['peanuts', 'marshmallows']);
       assert.deepStrictEqual(res.normalizedValue.intolerances, ['lactose']);
     });
@@ -569,7 +565,7 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
         };
         const sample =
           q.id === 'q07'
-            ? { value: customQ07, raw: 'Doctor restricted exercise and I felt dizziness', confirm: true }
+            ? { value: customQ07, raw: 'Doctor restricted exercise and I felt dizziness' }
             : SAMPLE_ANSWERS[q.id];
         const sub = await OnboardingSessionService.submitAnswer({
           userId: uid,

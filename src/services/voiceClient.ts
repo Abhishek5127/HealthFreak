@@ -47,6 +47,12 @@ export interface VoiceSessionState {
   signupIncomplete?: boolean;
   callEndedByServer?: boolean;
   callMode?: string;
+  onboardingProgress?: {
+    answeredCount: number;
+    totalQuestions: number;
+    remainingCount: number;
+    completed: boolean;
+  } | null;
 }
 
 export class VoiceClientService {
@@ -66,6 +72,7 @@ export class VoiceClientService {
   private signupIncomplete: boolean = false;
   private callEndedByServer: boolean = false;
   private callMode: string = 'normal';
+  private onboardingProgress: VoiceSessionState['onboardingProgress'] = null;
   private currentUserId: string = '';
   private currentUserName: string = 'Abhishek';
   private audioLevel: number = 0;
@@ -224,6 +231,7 @@ export class VoiceClientService {
       signupIncomplete: this.signupIncomplete,
       callEndedByServer: this.callEndedByServer,
       callMode: this.callMode,
+      onboardingProgress: this.onboardingProgress,
     };
   }
 
@@ -1024,6 +1032,13 @@ export class VoiceClientService {
         return;
       }
 
+      if (result.callMode) {
+        this.callMode = result.callMode;
+      }
+      if (result.onboardingProgress) {
+        this.onboardingProgress = result.onboardingProgress;
+      }
+
       if (result.end) {
         console.log('[VoiceClient] Server signaled call end (end: true)');
         this.callEndedByServer = true;
@@ -1488,6 +1503,12 @@ export class VoiceClientService {
             this.endSession();
             return;
           }
+          if (result.callMode) {
+            this.callMode = result.callMode;
+          }
+          if (result.onboardingProgress) {
+            this.onboardingProgress = result.onboardingProgress;
+          }
           if (result.end) {
             this.callEndedByServer = true;
           }
@@ -1547,6 +1568,7 @@ export class VoiceClientService {
     this.signupIncomplete = false;
     this.callEndedByServer = false;
     this.callMode = 'normal';
+    this.onboardingProgress = null;
     this.durationSeconds = 0;
     this.provider = 'sarvam';
     const defaultGreeting =
@@ -1612,6 +1634,7 @@ export class VoiceClientService {
           this.provider = data.provider || 'sarvam';
           this.isSynthetic = data.isSynthetic ?? true;
           if (data.callMode) this.callMode = data.callMode;
+          if (data.onboardingProgress) this.onboardingProgress = data.onboardingProgress;
         } else if (res.status === 428) {
           const data = await res.json().catch(() => ({}));
           this.signupIncomplete = true;
@@ -1666,6 +1689,9 @@ export class VoiceClientService {
           }
           if (greetData.mode) {
             this.callMode = greetData.mode;
+          }
+          if (greetData.onboardingProgress) {
+            this.onboardingProgress = greetData.onboardingProgress;
           }
           if (!customGreeting && greetData.greeting) {
             greeting = greetData.greeting;

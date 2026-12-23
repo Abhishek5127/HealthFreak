@@ -641,12 +641,10 @@ export function validateQuestionAnswer(params: {
           reason: 'Please let me know if you have any medical conditions, or say none if you do not.',
         };
       }
-      const needsConfirm = !alreadyConfirmed && !explicitNone && (extraction.confidence ?? 1) < 0.7;
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q05', list) : undefined,
+        needsConfirmation: false,
         normalizedValue: list,
         reason: '',
       };
@@ -681,12 +679,10 @@ export function validateQuestionAnswer(params: {
         };
       }
 
-      const needsConfirm = !alreadyConfirmed && !explicitNone && (extraction.confidence ?? 1) < 0.7;
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q06', injuries) : undefined,
+        needsConfirmation: false,
         normalizedValue: injuries,
         reason: '',
       };
@@ -734,12 +730,10 @@ export function validateQuestionAnswer(params: {
         symptoms,
         note: normalizeText(obj.note) || (doctorRestricted || symptoms.length > 0 ? raw : 'none'),
       };
-      const needsConfirm = !alreadyConfirmed && (doctorRestricted || symptoms.length > 0);
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q07', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         triggersClearance: doctorRestricted || symptoms.length > 0,
         reason: '',
@@ -777,12 +771,10 @@ export function validateQuestionAnswer(params: {
           };
         }
         const normalized = { has: true, what, when };
-        const needsConfirm = !alreadyConfirmed && (extraction.confidence ?? 1) < 0.7;
         return {
           accepted: true,
           verdict: 'valid',
-          needsConfirmation: needsConfirm,
-          confirmationPrompt: needsConfirm ? buildConfirmationReadback('q09', normalized) : undefined,
+          needsConfirmation: false,
           normalizedValue: normalized,
           reason: '',
         };
@@ -856,13 +848,10 @@ export function validateQuestionAnswer(params: {
         allergies: allergiesOut,
         intolerances: Array.from(new Set(intolerancesOut)),
       };
-      const needsConfirm =
-        !alreadyConfirmed && (normalized.allergies.length > 0 || normalized.intolerances.length > 0);
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q11', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -996,12 +985,10 @@ export function validateQuestionAnswer(params: {
       }
 
       const normalized = { caffeine_cups_per_day: Math.round(cups * 10) / 10, sugar_intake: sugarRaw };
-      const needsConfirm = cups > REALISM_CONFIG.caffeineConfirmAboveCups && !alreadyConfirmed;
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q18', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -1031,17 +1018,11 @@ export function validateQuestionAnswer(params: {
         };
       }
 
-      const monthlyEq = period === 'day' ? amount * 30 : period === 'week' ? amount * 4.33 : amount;
-      const implausible =
-        monthlyEq < REALISM_CONFIG.budgetMinMonthlyEquivalentInr ||
-        monthlyEq > REALISM_CONFIG.budgetMaxMonthlyEquivalentInr;
-      const needsConfirm = implausible && !alreadyConfirmed;
       const normalized = { no_limit: false, amount_inr: Math.round(amount), period };
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q19', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -1240,16 +1221,11 @@ export function validateQuestionAnswer(params: {
         hours: computedHours,
         quality: validQuality,
       };
-      const needsConfirm =
-        (computedHours < REALISM_CONFIG.sleepConfirmBelowHours ||
-          computedHours > REALISM_CONFIG.sleepConfirmAboveHours) &&
-        !alreadyConfirmed;
 
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q27', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -1338,8 +1314,7 @@ export function validateQuestionAnswer(params: {
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: qConfig.confirm === 'always' && !alreadyConfirmed,
-        confirmationPrompt: qConfig.confirm === 'always' && !alreadyConfirmed ? buildConfirmationReadback(questionId, val) : undefined,
+        needsConfirmation: false,
         normalizedValue: val,
         reason: '',
       };

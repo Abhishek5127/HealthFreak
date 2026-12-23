@@ -391,6 +391,14 @@ export async function streamHealthCoachAI(params: {
     suggestions: string[];
     end?: boolean;
     signupIncomplete?: boolean;
+    completed?: boolean;
+    callMode?: string;
+    onboardingProgress?: {
+      answeredCount: number;
+      totalQuestions: number;
+      remainingCount: number;
+      completed: boolean;
+    };
     workoutActivity?: WorkoutActivityData;
     mealClarification?: MealClarificationData;
     loggedMeal?: MealAnalysisResult;
@@ -419,6 +427,11 @@ export async function streamHealthCoachAI(params: {
     let finalSuggestions: string[] = [];
     let serverEnd = false;
     let serverSignupIncomplete = false;
+    let serverCompleted = false;
+    let serverCallMode: string | undefined;
+    let onboardingProgress:
+      | { answeredCount: number; totalQuestions: number; remainingCount: number; completed: boolean }
+      | undefined;
     let workoutActivity: WorkoutActivityData | undefined;
     let mealClarification: MealClarificationData | undefined;
     let loggedMeal: MealAnalysisResult | undefined;
@@ -447,6 +460,9 @@ export async function streamHealthCoachAI(params: {
           if (data.loggedSleep) loggedSleep = data.loggedSleep;
           if (data.end) serverEnd = true;
           if (data.signupIncomplete) serverSignupIncomplete = true;
+          if (typeof data.completed === 'boolean') serverCompleted = data.completed;
+          if (typeof data.mode === 'string') serverCallMode = data.mode;
+          if (data.onboardingProgress) onboardingProgress = data.onboardingProgress;
         },
       },
     });
@@ -462,6 +478,9 @@ export async function streamHealthCoachAI(params: {
         suggestions,
         end: serverEnd,
         signupIncomplete: serverSignupIncomplete,
+        completed: serverCompleted,
+        callMode: serverCallMode,
+        onboardingProgress,
         workoutActivity,
         mealClarification,
         loggedMeal,
@@ -605,6 +624,14 @@ export interface AudioTurnResponse {
   isEcho?: boolean;
   wrap_up?: boolean;
   end?: boolean;
+  completed?: boolean;
+  callMode?: string;
+  onboardingProgress?: {
+    answeredCount: number;
+    totalQuestions: number;
+    remainingCount: number;
+    completed: boolean;
+  };
   signupIncomplete?: boolean;
   staleCall?: boolean;
   loggedMeal?: MealAnalysisResult;
@@ -654,6 +681,9 @@ export async function transcribeAndReplyAudio(
         isEcho: data.isEcho || false,
         wrap_up: Boolean(data.wrap_up),
         end: Boolean(data.end),
+        completed: Boolean(data.completed),
+        callMode: typeof data.mode === 'string' ? data.mode : undefined,
+        onboardingProgress: data.onboardingProgress,
         loggedMeal: data.loggedMeal,
         loggedSleep: data.loggedSleep,
       };
@@ -710,6 +740,9 @@ export async function streamAudioTurn(params: {
   let staleCall = false;
   let loggedMeal: MealAnalysisResult | undefined;
   let loggedSleep: LoggedSleepPayload | undefined;
+  let callMode: string | undefined;
+  let onboardingProgress: AudioTurnResponse['onboardingProgress'];
+  let serverCompleted = false;
   let metrics: Record<string, any> | undefined;
   let completed = false;
 
@@ -737,6 +770,9 @@ export async function streamAudioTurn(params: {
           if (typeof data.isEcho === 'boolean') isEcho = data.isEcho;
           if (typeof data.wrap_up === 'boolean') wrap_up = data.wrap_up;
           if (typeof data.end === 'boolean') end = data.end;
+          if (typeof data.completed === 'boolean') serverCompleted = data.completed;
+          if (typeof data.mode === 'string') callMode = data.mode;
+          if (data.onboardingProgress) onboardingProgress = data.onboardingProgress;
           if (data.signupIncomplete) signupIncomplete = true;
           if (data.staleCall) staleCall = true;
           if (data.loggedMeal) loggedMeal = data.loggedMeal;
@@ -771,6 +807,9 @@ export async function streamAudioTurn(params: {
         isEcho,
         wrap_up,
         end,
+        completed: serverCompleted,
+        callMode,
+        onboardingProgress,
         signupIncomplete,
         staleCall,
         loggedMeal,
