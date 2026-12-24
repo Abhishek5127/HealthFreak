@@ -532,6 +532,32 @@ export class SupabaseDb {
   }
 
   /**
+   * Fetches habit completion records for a user within a local date range [startDate, endDate].
+   */
+  public static async getHabitLogsForRange(
+    userId: string,
+    startDate: string,
+    endDate: string
+  ): Promise<Array<{ local_date: string; habit_key: string; completed: boolean }>> {
+    const p = this.getPool();
+    if (!p) return [];
+
+    try {
+      const res = await p.query(
+        `SELECT local_date::text AS local_date, habit_key, completed
+         FROM habit_logs
+         WHERE user_id = $1 AND local_date >= $2 AND local_date <= $3
+         ORDER BY local_date ASC;`,
+        [userId, startDate, endDate]
+      );
+      return res.rows || [];
+    } catch (err: any) {
+      console.warn('[SupabaseDb.getHabitLogsForRange] Error:', err.message);
+      return [];
+    }
+  }
+
+  /**
    * Persists a daily habit completion state into PostgreSQL `habit_logs`.
    */
   public static async upsertHabitCompletion(
@@ -605,6 +631,10 @@ export class SupabaseDb {
 
     await this.ensureIdleColumns();
 
+    const year = localDate.slice(0, 4);
+    const yearStart = `${year}-01-01`;
+    const yearEnd = `${year}-12-31`;
+
     try {
       const [
         profileRes,
@@ -614,6 +644,7 @@ export class SupabaseDb {
         sleepRes,
         streakRes,
         habitsRes,
+        yearHabitsRes,
       ] = await Promise.all([
         p.query(`SELECT * FROM profiles WHERE id = $1 LIMIT 1;`, [userId]).catch(() => ({ rows: [] })),
         p.query(
@@ -637,6 +668,7 @@ export class SupabaseDb {
           `SELECT habit_key, completed FROM habit_logs WHERE user_id = $1 AND local_date = $2;`,
           [userId, localDate]
         ).catch(() => ({ rows: [] })),
+        this.getHabitLogsForRange(userId, yearStart, yearEnd),
       ]);
 
       return {
@@ -647,6 +679,7 @@ export class SupabaseDb {
         sleepLogs: sleepRes.rows || [],
         streakState: streakRes.rows[0]?.value || null,
         habitLogs: habitsRes.rows || [],
+        habitHistory: yearHabitsRes || [],
       };
     } catch (err: any) {
       console.warn('[SupabaseDb.getHydrationBundle] Error:', err.message);

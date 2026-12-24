@@ -33,6 +33,7 @@ export const STORAGE_KEYS = {
   CHAT_MESSAGES: 'healthfreak:chat_messages:v1',
   TODAYS_MEALS: 'healthfreak:todays_meals:v1',
   MIGRATION_FLAGS: 'healthfreak:storage_migrated:v1',
+  COMPLETIONS_BY_DATE: 'healthfreak:completions_by_date:v1',
 } as const;
 
 export type RegisteredStorageKey = typeof STORAGE_KEYS[keyof typeof STORAGE_KEYS];
@@ -210,6 +211,29 @@ export class AppStorage {
   }
 
   /**
+   * Date-indexed workout/activity completion map: Record<localDate, Record<habitKey, boolean>>
+   */
+  public static async getCompletionsByDate(): Promise<Record<string, Record<string, boolean>>> {
+    try {
+      const raw = await this.engine.getItem(STORAGE_KEYS.COMPLETIONS_BY_DATE);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed.data || parsed) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  public static async setCompletionsByDate(map: Record<string, Record<string, boolean>>): Promise<void> {
+    try {
+      await this.engine.setItem(
+        STORAGE_KEYS.COMPLETIONS_BY_DATE,
+        JSON.stringify({ schemaVersion: 1, updatedAt: new Date().toISOString(), data: map })
+      );
+    } catch {}
+  }
+
+  /**
    * Complete user data wipe on logout.
    * Wipes every registered key from AsyncStorage plus widget hydration data.
    */
@@ -219,6 +243,7 @@ export class AppStorage {
         STORAGE_KEYS.CHAT_MESSAGES,
         STORAGE_KEYS.TODAYS_MEALS,
         STORAGE_KEYS.MIGRATION_FLAGS,
+        STORAGE_KEYS.COMPLETIONS_BY_DATE,
         'HEALTHFREAK_WATER_LOGGED',
         'HEALTHFREAK_WATER_LOGGED_DATE',
         'HEALTHFREAK_WATER_TARGET_ML',

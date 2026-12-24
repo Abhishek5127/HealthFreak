@@ -192,11 +192,12 @@ healthRouter.post('/streak', authenticateSupabaseToken as any, async (req: Reque
 /**
  * POST /api/health/habit
  * Direct persistence for daily activity / habit completion.
+ * Enforces today-only editing when tzOffsetMinutes is provided.
  */
 healthRouter.post('/habit', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as AuthenticatedRequest).userId!;
-    const { localDate, habitKey, completed } = req.body || {};
+    const { localDate, habitKey, completed, tzOffsetMinutes } = req.body || {};
     if (!habitKey) {
       res.status(400).json({ success: false, error: 'habitKey is required' });
       return;
@@ -205,10 +206,50 @@ healthRouter.post('/habit', authenticateSupabaseToken as any, async (req: Reques
       typeof localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(localDate)
         ? localDate
         : BulkSyncService.getTodayInTimezone('Asia/Kolkata');
+
+    // Enforce today-only editing using the user's local timezone offset
+    if (typeof tzOffsetMinutes === 'number' && Number.isFinite(tzOffsetMinutes)) {
+      const userLocalNow = new Date(Date.now() - tzOffsetMinutes * 60000);
+      const actualToday = userLocalNow.toISOString().slice(0, 10);
+      if (effectiveDate !== actualToday) {
+        res.status(403).json({
+          success: false,
+          error: 'Only today’s workout completion can be modified. Past and future dates are read-only.',
+        });
+        return;
+      }
+    }
+
     await SupabaseDb.upsertHabitCompletion(userId, effectiveDate, String(habitKey), Boolean(completed));
-    res.json({ success: true });
+    res.json({ success: true, localDate: effectiveDate, habitKey: String(habitKey), completed: Boolean(completed) });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Error persisting habit' });
+  }
+});
+
+/**
+ * GET /api/health/habit-history
+ * Fetches date-wise workout/habit completion records for a year or date range.
+ */
+healthRouter.get('/habit-history', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const yearParam = typeof req.query.year === 'string' && /^\d{4}$/.test(req.query.year)
+      ? req.query.year
+      : String(new Date().getFullYear());
+    const startDate =
+      typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate)
+        ? req.query.startDate
+        : `${yearParam}-01-01`;
+    const endDate =
+      typeof req.query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.endDate)
+        ? req.query.endDate
+        : `${yearParam}-12-31`;
+
+    const logs = await SupabaseDb.getHabitLogsForRange(userId, startDate, endDate);
+    res.json({ success: true, startDate, endDate, logs });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || 'Error fetching habit history' });
   }
 });
 

@@ -177,6 +177,19 @@ const PAIN_SIGNAL_REGEX =
 export function isWorkoutCreationRequest(message: string): boolean {
   const m = String(message || '').toLowerCase();
   if (!m.trim()) return false;
+
+  // Never hijack meal, diet, nutrition, food, skincare, or sleep chart/routine requests as workouts
+  const hasExplicitWorkoutKeyword =
+    /\b(workout|exercise|exercises|gym|lift|lifting|weights|pushup|push-up|squat|plank|biceps?|triceps?|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|abs|core|legs?|quads?|hamstrings?|glutes?|calves|cardio|hiit|yoga|pilates|calisthenics|stretch|mobility)\b/i.test(
+      m
+    );
+  const isNonWorkoutChartOrRoutine =
+    /\b(meal|diet|food|khana|sabji|sabzi|skincare|skin\s*care|glow|nutrition|breakfast|lunch|snacks?|dinner|sleep\s*routine|bedtime\s*routine|morning\s*routine|skin\s*routine)\b/i.test(
+      m
+    );
+  if (isNonWorkoutChartOrRoutine && !hasExplicitWorkoutKeyword) {
+    return false;
+  }
   if (
     /\b(something different|another workout|another one|different routine|new workout|make another|regenerate|swap(?:\s+this|\s+out|\s+exercise|\s+it)?|replace(?:\s+this|\s+one|\s+exercise|\s+it)?)\b/i.test(
       m

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView, Alert } from 'react-native';
-import { Calendar as CalendarIcon, Sparkles, Dumbbell, Utensils, Heart, ShieldAlert } from 'lucide-react-native';
+import { Calendar as CalendarIcon, Sparkles, Dumbbell, Utensils, Heart, ShieldAlert, Lock } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
 import { fetchWithAuth } from '../../services/apiClient';
 import { getBackendBaseUrl } from '../../services/aiChatService';
@@ -11,25 +11,49 @@ import { ScreenContainer } from '../../components/common/ScreenContainer';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { PlanActivityCard } from '../../components/cards/PlanActivityCard';
 import { ProgressRing } from '../../components/illustrations/ProgressRing';
-import { CalendarScheduleScreen } from '../calendar/CalendarScheduleScreen';
-
-const DAYS = [
-  { dayNumber: 26, dayName: 'M' },
-  { dayNumber: 27, dayName: 'T' },
-  { dayNumber: 28, dayName: 'W' },
-  { dayNumber: 29, dayName: 'T', isToday: true },
-  { dayNumber: 30, dayName: 'F' },
-  { dayNumber: 31, dayName: 'S' },
-  { dayNumber: 1, dayName: 'S' },
-];
+import { YearlyWorkoutCalendar } from './components/YearlyWorkoutCalendar';
+import {
+  compareLocalDates,
+  formatFullDateLabel,
+  getWeekDatesFor,
+  isDateWorkoutCompleted,
+} from './utils/calendarStats';
+import { formatShortDate } from '../activity/utils/stepDateUtils';
 
 export const PlanScreen: React.FC = () => {
-  const { activities, toggleActivityCompletion, setActiveModal, openMealScanner } = useApp();
-  const [selectedDay, setSelectedDay] = useState<number>(29);
-  const [planViewMode, setPlanViewMode] = useState<'rhythm' | 'calendar'>('rhythm');
+  const {
+    activities,
+    currentLocalDate,
+    completionsByDate,
+    fetchHabitHistoryForYear,
+    toggleActivityCompletion,
+    setActiveModal,
+    openMealScanner,
+  } = useApp();
+
+  const [selectedDate, setSelectedDate] = useState<string>(currentLocalDate);
+  const [selectedYear, setSelectedYear] = useState<number>(() => Number(currentLocalDate.slice(0, 4)));
+  const [showFullYearCalendar, setShowFullYearCalendar] = useState<boolean>(true);
   const [filterCategory, setFilterCategory] = useState<'all' | 'movement' | 'nutrition' | 'recovery'>('all');
   const [clearancePending, setClearancePending] = useState<boolean>(false);
   const [confirmingClearance, setConfirmingClearance] = useState<boolean>(false);
+  const prevTodayRef = useRef<string>(currentLocalDate);
+
+  // Automatically follow midnight rollover if user was viewing today
+  useEffect(() => {
+    if (prevTodayRef.current !== currentLocalDate) {
+      if (selectedDate === prevTodayRef.current) {
+        setSelectedDate(currentLocalDate);
+        setSelectedYear(Number(currentLocalDate.slice(0, 4)));
+      }
+      prevTodayRef.current = currentLocalDate;
+    }
+  }, [currentLocalDate, selectedDate]);
+
+  // Fetch date-wise workout completion history whenever selectedYear changes
+  useEffect(() => {
+    fetchHabitHistoryForYear(selectedYear);
+  }, [selectedYear, fetchHabitHistoryForYear]);
 
   useEffect(() => {
     let mounted = true;
@@ -78,25 +102,50 @@ export const PlanScreen: React.FC = () => {
     );
   };
 
-  if (planViewMode === 'calendar') {
-    return <CalendarScheduleScreen onClose={() => setPlanViewMode('rhythm')} />;
-  }
-
   const visibleActivities = clearancePending
     ? activities.filter((a) => a.category !== 'movement')
     : activities;
 
-  const completedActivities = visibleActivities.filter((a) => a.completed).length;
-  const totalActivities = visibleActivities.length;
+  const dateRelation = compareLocalDates(selectedDate, currentLocalDate);
+  const isTodaySelected = dateRelation === 'today';
+  const isPastSelected = dateRelation === 'past';
+  const isFutureSelected = dateRelation === 'future';
+
+  // Bind each activity's completion strictly to (user, selectedDate, activity.id)
+  const dateScopedActivities = useMemo(() => {
+    const dayMap = completionsByDate[selectedDate] || {};
+    return visibleActivities.map((act) => ({
+      ...act,
+      completed: isFutureSelected ? false : Boolean(dayMap[act.id]),
+    }));
+  }, [visibleActivities, completionsByDate, selectedDate, isFutureSelected]);
+
+  const scheduledWorkoutIds = useMemo(
+    () => visibleActivities.filter((a) => a.category === 'movement').map((a) => a.id),
+    [visibleActivities]
+  );
+
+  const weekDays = useMemo(() => getWeekDatesFor(selectedDate), [selectedDate]);
+
+  const completedActivities = dateScopedActivities.filter((a) => a.completed).length;
+  const totalActivities = dateScopedActivities.length;
   const completionPercentage = totalActivities > 0 ? completedActivities / totalActivities : 0;
 
-  const filteredActivities = visibleActivities.filter((act) => {
+  const filteredActivities = dateScopedActivities.filter((act) => {
     if (filterCategory === 'all') return true;
     if (filterCategory === 'movement') return act.category === 'movement';
     if (filterCategory === 'nutrition') return act.category === 'nutrition';
     if (filterCategory === 'recovery') return act.category === 'habit' || act.category === 'symptom';
     return true;
   });
+
+  const handleSelectDate = (dateStr: string) => {
+    setSelectedDate(dateStr);
+    const yr = Number(dateStr.slice(0, 4));
+    if (yr !== selectedYear) {
+      setSelectedYear(yr);
+    }
+  };
 
   return (
     <ScreenContainer scrollable={true}>
@@ -107,37 +156,86 @@ export const PlanScreen: React.FC = () => {
           <Text style={styles.pageSubtitle}>Tailored daily rhythm for metabolic health</Text>
         </View>
         <Pressable
-          onPress={() => setPlanViewMode('calendar')}
-          style={styles.calendarIconCircle}
+          onPress={() => setShowFullYearCalendar((prev) => !prev)}
+          style={[styles.calendarIconCircle, showFullYearCalendar && styles.calendarIconCircleActive]}
           hitSlop={10}
+          accessibilityLabel={showFullYearCalendar ? 'Switch to compact week view' : 'Open full year calendar'}
         >
-          <CalendarIcon size={18} color="#FF6243" />
+          <CalendarIcon size={18} color={showFullYearCalendar ? '#7AE69E' : '#FF6243'} />
         </Pressable>
       </View>
 
-      {/* Week Day Selector */}
-      <View style={styles.daysRow}>
-        {DAYS.map((d) => {
-          const isSelected = selectedDay === d.dayNumber;
-          return (
-            <Pressable
-              key={`${d.dayNumber}-${d.dayName}`}
-              onPress={() => setSelectedDay(d.dayNumber)}
-              style={[
-                styles.dayPill,
-                isSelected && styles.dayPillSelected,
-              ]}
-            >
-              <Text style={[styles.dayNameText, isSelected && styles.dayNameSelected]}>
-                {d.dayName}
-              </Text>
-              <Text style={[styles.dayNumberText, isSelected && styles.dayNumberSelected]}>
-                {d.dayNumber}
-              </Text>
-              {d.isToday && <View style={styles.todayIndicatorDot} />}
-            </Pressable>
-          );
-        })}
+      {showFullYearCalendar ? (
+        <YearlyWorkoutCalendar
+          selectedYear={selectedYear}
+          onChangeYear={setSelectedYear}
+          selectedDate={selectedDate}
+          todayLocalDate={currentLocalDate}
+          onSelectDate={handleSelectDate}
+          completionsByDate={completionsByDate}
+          scheduledWorkoutIds={scheduledWorkoutIds}
+        />
+      ) : (
+        <View style={styles.daysRow}>
+          {weekDays.map((d) => {
+            const isSelected = selectedDate === d.dateStr;
+            const rel = compareLocalDates(d.dateStr, currentLocalDate);
+            const isDone =
+              rel !== 'future' &&
+              isDateWorkoutCompleted(d.dateStr, currentLocalDate, completionsByDate, scheduledWorkoutIds);
+            return (
+              <Pressable
+                key={d.dateStr}
+                onPress={() => handleSelectDate(d.dateStr)}
+                style={[
+                  styles.dayPill,
+                  isDone && !isSelected && styles.dayPillCompleted,
+                  isSelected && styles.dayPillSelected,
+                ]}
+              >
+                <Text style={[styles.dayNameText, isSelected && styles.dayNameSelected]}>
+                  {d.dayName}
+                </Text>
+                <Text style={[styles.dayNumberText, isSelected && styles.dayNumberSelected]}>
+                  {d.dayNumber}
+                </Text>
+                {rel === 'today' && <View style={styles.todayIndicatorDot} />}
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+
+      {/* Selected Date Information & Editing Status */}
+      <View style={styles.selectedDateBar}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.selectedDateLabel}>{formatFullDateLabel(selectedDate)}</Text>
+          <Text style={styles.selectedDateHint}>
+            {isTodaySelected
+              ? 'Today — tap the check circle to mark or undo completion.'
+              : isPastSelected
+              ? 'Past date — read-only workout history.'
+              : 'Future date — completion is disabled until this day arrives.'}
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.dateStatusBadge,
+            isTodaySelected && styles.dateStatusToday,
+            isPastSelected && styles.dateStatusPast,
+            isFutureSelected && styles.dateStatusFuture,
+          ]}
+        >
+          {!isTodaySelected && <Lock size={11} color="#9BA89F" />}
+          <Text
+            style={[
+              styles.dateStatusText,
+              isTodaySelected && styles.dateStatusTextToday,
+            ]}
+          >
+            {isTodaySelected ? 'Editable' : isPastSelected ? 'Read-Only' : 'Locked'}
+          </Text>
+        </View>
       </View>
 
       {/* Daily Completion Summary Banner with Progress Ring */}
@@ -147,7 +245,7 @@ export const PlanScreen: React.FC = () => {
             size={64}
             strokeWidth={5}
             percentage={completionPercentage}
-            color={Colors.coralCTA}
+            color={isTodaySelected ? Colors.coralCTA : '#7AE69E'}
             bgColor="#2C352E"
           >
             <Text style={styles.ringPercentageText}>
@@ -161,7 +259,13 @@ export const PlanScreen: React.FC = () => {
             {completedActivities} of {totalActivities} Completed
           </Text>
           <Text style={styles.summarySubtitle}>
-            {completionPercentage >= 0.8
+            {isFutureSelected
+              ? 'Scheduled for upcoming day.'
+              : isPastSelected
+              ? completedActivities > 0
+                ? 'Recorded in your workout history.'
+                : 'No completed workouts logged on this date.'
+              : completionPercentage >= 0.8
               ? 'Outstanding commitment today!'
               : 'Keep the momentum going into this evening.'}
           </Text>
@@ -177,9 +281,9 @@ export const PlanScreen: React.FC = () => {
 
       {/* Activities Schedule */}
       <SectionHeader
-        title="Today's Schedule"
-        actionText="Log activity"
-        onActionPress={() => setActiveModal('activity_session')}
+        title={isTodaySelected ? "Today's Schedule" : `Schedule • ${formatShortDate(selectedDate)}`}
+        actionText={isTodaySelected ? 'Log activity' : undefined}
+        onActionPress={isTodaySelected ? () => setActiveModal('activity_session') : undefined}
       />
 
       {/* Routine Category Filter Pills */}
@@ -256,7 +360,13 @@ export const PlanScreen: React.FC = () => {
             <PlanActivityCard
               key={activity.id}
               activity={activity}
-              onToggleComplete={() => toggleActivityCompletion(activity.id)}
+              readOnly={isPastSelected}
+              isFuture={isFutureSelected}
+              onToggleComplete={() => {
+                if (isTodaySelected) {
+                  toggleActivityCompletion(activity.id, selectedDate);
+                }
+              }}
               onPressDetails={() => {
                 if (activity.category === 'movement') {
                   setActiveModal('activity_session');
@@ -305,6 +415,67 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#2A302B',
+  },
+  calendarIconCircleActive: {
+    borderColor: 'rgba(122, 230, 158, 0.45)',
+    backgroundColor: '#1C2821',
+  },
+  dayPillCompleted: {
+    borderColor: '#7AE69E',
+    backgroundColor: 'rgba(122, 230, 158, 0.12)',
+  },
+  selectedDateBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: '#161C18',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#27312A',
+  },
+  selectedDateLabel: {
+    color: Colors.textPrimary,
+    fontSize: Typography.fontSizes.sm + 1,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  selectedDateHint: {
+    color: Colors.textSecondary,
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansRegular,
+    marginTop: 2,
+  },
+  dateStatusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  dateStatusToday: {
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    borderColor: 'rgba(122, 230, 158, 0.38)',
+  },
+  dateStatusPast: {
+    backgroundColor: '#202622',
+    borderColor: '#303933',
+  },
+  dateStatusFuture: {
+    backgroundColor: '#1B201D',
+    borderColor: '#272E29',
+  },
+  dateStatusText: {
+    color: '#9BA89F',
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  dateStatusTextToday: {
+    color: '#7AE69E',
   },
   daysRow: {
     flexDirection: 'row',

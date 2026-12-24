@@ -9,6 +9,7 @@ import {
   Sun,
   Moon,
   ChevronRight,
+  Lock,
 } from 'lucide-react-native';
 import Animated, {
   useSharedValue,
@@ -27,13 +28,19 @@ interface PlanActivityCardProps {
   activity: DailyActivityItem;
   onToggleComplete: () => void;
   onPressDetails?: () => void;
+  readOnly?: boolean;
+  isFuture?: boolean;
 }
 
 export const PlanActivityCard: React.FC<PlanActivityCardProps> = ({
   activity,
   onToggleComplete,
   onPressDetails,
+  readOnly = false,
+  isFuture = false,
 }) => {
+  const effectiveCompleted = !isFuture && activity.completed;
+  const isToggleDisabled = readOnly || isFuture;
   const scale = useSharedValue(1);
 
   const handlePressIn = () => {
@@ -51,20 +58,20 @@ export const PlanActivityCard: React.FC<PlanActivityCardProps> = ({
   const renderCategoryIcon = () => {
     switch (activity.iconName) {
       case 'Dumbbell':
-        return <Dumbbell size={18} color={activity.completed ? Colors.success : Colors.coralCTA} />;
+        return <Dumbbell size={18} color={effectiveCompleted ? Colors.success : Colors.coralCTA} />;
       case 'Utensils':
       case 'Salad':
-        return <Utensils size={18} color={activity.completed ? Colors.success : Colors.softYellow} />;
+        return <Utensils size={18} color={effectiveCompleted ? Colors.success : Colors.softYellow} />;
       case 'Sun':
-        return <Sun size={18} color={activity.completed ? Colors.success : '#FFA940'} />;
+        return <Sun size={18} color={effectiveCompleted ? Colors.success : '#FFA940'} />;
       case 'Moon':
-        return <Moon size={18} color={activity.completed ? Colors.success : '#8F7CEE'} />;
+        return <Moon size={18} color={effectiveCompleted ? Colors.success : '#8F7CEE'} />;
       default:
         return <Dumbbell size={18} color={Colors.textSecondary} />;
     }
   };
 
-  const accentColor = activity.completed
+  const accentColor = effectiveCompleted
     ? '#7AE69E'
     : activity.category === 'movement'
     ? '#7AE69E'
@@ -72,10 +79,15 @@ export const PlanActivityCard: React.FC<PlanActivityCardProps> = ({
 
   return (
     <AnimatedPressable
-      onPress={onPressDetails || onToggleComplete}
+      onPress={onPressDetails || (!isToggleDisabled ? onToggleComplete : undefined)}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      style={[styles.cardWrap, activity.completed && styles.cardCompleted, animatedStyle]}
+      style={[
+        styles.cardWrap,
+        effectiveCompleted && styles.cardCompleted,
+        isFuture && styles.cardFuture,
+        animatedStyle,
+      ]}
     >
       <GlassCard accentColor={accentColor} borderRadius={20} contentStyle={styles.cardInner}>
         <View style={styles.topRow}>
@@ -83,7 +95,7 @@ export const PlanActivityCard: React.FC<PlanActivityCardProps> = ({
           <View
             style={[
               styles.iconBadge,
-              activity.completed && styles.iconBadgeCompleted,
+              effectiveCompleted && styles.iconBadgeCompleted,
             ]}
           >
             {renderCategoryIcon()}
@@ -94,7 +106,7 @@ export const PlanActivityCard: React.FC<PlanActivityCardProps> = ({
             <Text
               style={[
                 styles.title,
-                activity.completed && styles.titleCompleted,
+                effectiveCompleted && styles.titleCompleted,
               ]}
               numberOfLines={1}
             >
@@ -122,14 +134,25 @@ export const PlanActivityCard: React.FC<PlanActivityCardProps> = ({
 
           {/* Completion Check Circle button */}
           <Pressable
-            onPress={onToggleComplete}
+            onPress={() => {
+              if (!isToggleDisabled) {
+                onToggleComplete();
+              }
+            }}
+            disabled={isToggleDisabled}
             hitSlop={10}
             style={[
               styles.checkCircle,
-              activity.completed && styles.checkCircleCompleted,
+              effectiveCompleted && styles.checkCircleCompleted,
+              isToggleDisabled && !effectiveCompleted && styles.checkCircleDisabled,
+              readOnly && effectiveCompleted && styles.checkCircleReadOnlyCompleted,
             ]}
           >
-            {activity.completed && <Check size={14} color="#FFFFFF" strokeWidth={3} />}
+            {effectiveCompleted ? (
+              <Check size={14} color="#FFFFFF" strokeWidth={3} />
+            ) : isToggleDisabled ? (
+              <Lock size={11} color="#6D7A71" />
+            ) : null}
           </Pressable>
         </View>
 
@@ -163,6 +186,9 @@ const styles = StyleSheet.create({
   },
   cardCompleted: {
     opacity: 0.88,
+  },
+  cardFuture: {
+    opacity: 0.55,
   },
   topRow: {
     flexDirection: 'row',
@@ -228,6 +254,13 @@ const styles = StyleSheet.create({
   checkCircleCompleted: {
     backgroundColor: Colors.success,
     borderColor: Colors.success,
+  },
+  checkCircleDisabled: {
+    borderColor: '#2D352F',
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+  },
+  checkCircleReadOnlyCompleted: {
+    opacity: 0.78,
   },
   tagsRow: {
     flexDirection: 'row',

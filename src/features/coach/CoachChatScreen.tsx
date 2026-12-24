@@ -63,9 +63,93 @@ interface ChatBubbleItemProps {
   ) => Promise<void>;
 }
 
+interface ChartRow {
+  dayLabel: string;
+  shortLabel: string;
+  detail: string;
+}
+
+function parseStructuredChart(text: string): {
+  intro: string;
+  rows: ChartRow[];
+  outro: string;
+} | null {
+  if (!text) return null;
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const dayRegex = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun|Day\s*\d+)\s*[:\-–]\s*(.+)$/i;
+
+  const rows: ChartRow[] = [];
+  const introLines: string[] = [];
+  const outroLines: string[] = [];
+
+  for (const line of lines) {
+    const match = line.match(dayRegex);
+    if (match) {
+      const rawDay = match[1].trim();
+      const shortLabel = rawDay.toLowerCase().startsWith('day')
+        ? rawDay.toUpperCase()
+        : rawDay.slice(0, 3).toUpperCase();
+      rows.push({
+        dayLabel: rawDay,
+        shortLabel,
+        detail: match[2].trim(),
+      });
+    } else if (rows.length === 0) {
+      introLines.push(line);
+    } else {
+      outroLines.push(line);
+    }
+  }
+
+  if (rows.length < 3) {
+    // Fallback: parse inline weekday lists inside a paragraph (e.g. "Monday palak, Tuesday broccoli...")
+    const inlineParts = text
+      .split(/(?=\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b)/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const inlineDayRegex = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[\s:,\-–]*(.+)$/i;
+    const inlineRows: ChartRow[] = [];
+    let inlineIntro = '';
+
+    for (const part of inlineParts) {
+      const m = part.match(inlineDayRegex);
+      if (m) {
+        const rawDay = m[1].trim();
+        let detail = m[2].trim().replace(/(?:,|\band\b|\baur\b)\s*$/i, '').trim();
+        if (detail) {
+          inlineRows.push({
+            dayLabel: rawDay,
+            shortLabel: rawDay.slice(0, 3).toUpperCase(),
+            detail,
+          });
+        }
+      } else if (inlineRows.length === 0) {
+        inlineIntro = inlineIntro ? `${inlineIntro} ${part}` : part;
+      }
+    }
+
+    if (inlineRows.length >= 3) {
+      return {
+        intro: inlineIntro,
+        rows: inlineRows,
+        outro: '',
+      };
+    }
+    return null;
+  }
+  return {
+    intro: introLines.join(' '),
+    rows,
+    outro: outroLines.join(' '),
+  };
+}
+
 const ChatBubbleItem = memo<ChatBubbleItemProps>(
   ({ msg, onActionLink, onOpenWorkout, onConfirmMealClarification }) => {
     const isUser = msg.sender === 'user';
+    const parsedChart = !isUser && !msg.mealChart ? parseStructuredChart(msg.text) : null;
+    const [mealChartExpanded, setMealChartExpanded] = useState(false);
+    const [expandedMealDayIdx, setExpandedMealDayIdx] = useState<number | null>(0);
 
     return (
       <View
@@ -93,14 +177,50 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
             isUser ? styles.bubbleUser : styles.bubbleCoach,
           ]}
         >
-          <Text
-            style={[
-              styles.messageText,
-              isUser ? styles.messageTextUser : styles.messageTextCoach,
-            ]}
-          >
-            {msg.text}
-          </Text>
+          {parsedChart ? (
+            <View>
+              {parsedChart.intro ? (
+                <Text style={[styles.messageText, styles.messageTextCoach, { marginBottom: 10 }]}>
+                  {parsedChart.intro}
+                </Text>
+              ) : null}
+
+              <View style={styles.chartCard}>
+                <View style={styles.chartCardHeader}>
+                  <Calendar size={14} color="#7AE69E" />
+                  <Text style={styles.chartCardTitle}>
+                    {parsedChart.rows.length}-DAY PERSONALIZED CHART
+                  </Text>
+                </View>
+
+                <View style={styles.chartRowsList}>
+                  {parsedChart.rows.map((row, idx) => (
+                    <View key={`${row.dayLabel}_${idx}`} style={styles.chartRow}>
+                      <View style={styles.chartDayPill}>
+                        <Text style={styles.chartDayPillText}>{row.shortLabel}</Text>
+                      </View>
+                      <Text style={styles.chartRowDetail}>{row.detail}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+
+              {parsedChart.outro ? (
+                <Text style={[styles.messageText, styles.messageTextCoach, { marginTop: 10 }]}>
+                  {parsedChart.outro}
+                </Text>
+              ) : null}
+            </View>
+          ) : (
+            <Text
+              style={[
+                styles.messageText,
+                isUser ? styles.messageTextUser : styles.messageTextCoach,
+              ]}
+            >
+              {msg.text}
+            </Text>
+          )}
 
           {msg.workoutActivity && msg.workoutActivity.exercises?.length > 0 && (
             <GlassCard
@@ -177,6 +297,116 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
                 hideRightIndicator
                 icon={<Play size={14} color="#7AE69E" fill="#7AE69E" />}
                 onPress={() => onOpenWorkout(msg.workoutActivity!)}
+                style={styles.workoutStartGlassBtn}
+                textStyle={styles.workoutStartGlassBtnText}
+              />
+            </GlassCard>
+          )}
+
+          {msg.mealChart && msg.mealChart.days?.length > 0 && (
+            <GlassCard
+              accentColor="#FFFFFF"
+              borderRadius={22}
+              style={styles.workoutCard}
+              contentStyle={styles.workoutCardInner}
+            >
+              <View style={styles.workoutCardHeader}>
+                <View style={styles.workoutIconBadge}>
+                  <Utensils size={15} color="#7AE69E" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.workoutTailoredTag}>TAILORED FOR YOU</Text>
+                  <Text style={styles.workoutCardTitle} numberOfLines={1}>
+                    {msg.mealChart.title}
+                  </Text>
+                </View>
+                <View style={styles.workoutDurationChip}>
+                  <Text style={styles.workoutDurationChipText}>
+                    {msg.mealChart.days.length} days
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.workoutCardMeta} numberOfLines={1}>
+                {msg.mealChart.subtitle || msg.mealChart.goalFocus}
+              </Text>
+
+              <View style={styles.workoutExercisePreviewList}>
+                {(mealChartExpanded ? msg.mealChart.days : msg.mealChart.days.slice(0, 3)).map(
+                  (dayItem, dayIdx) => {
+                    const isDayOpen = mealChartExpanded || expandedMealDayIdx === dayIdx;
+                    return (
+                      <Pressable
+                        key={`${dayItem.day}_${dayIdx}`}
+                        onPress={() =>
+                          setExpandedMealDayIdx((prev) => (prev === dayIdx ? null : dayIdx))
+                        }
+                        style={styles.mealChartDayRow}
+                      >
+                        <View style={styles.mealChartDayBadge}>
+                          <Text style={styles.mealChartDayBadgeText}>
+                            {dayItem.shortDay || dayItem.day.slice(0, 3).toUpperCase()}
+                          </Text>
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={styles.workoutExName} numberOfLines={1}>
+                            {dayIdx + 1}. {dayItem.day}
+                            {dayItem.focusTag ? ` • ${dayItem.focusTag}` : ''}
+                          </Text>
+                          {isDayOpen ? (
+                            <View style={styles.mealChartSlotsWrap}>
+                              <Text style={styles.mealChartSlotText}>
+                                <Text style={styles.mealChartSlotLabel}>Breakfast: </Text>
+                                {dayItem.breakfast}
+                              </Text>
+                              <Text style={styles.mealChartSlotText}>
+                                <Text style={styles.mealChartSlotLabel}>Lunch: </Text>
+                                {dayItem.lunch}
+                              </Text>
+                              {dayItem.snacks ? (
+                                <Text style={styles.mealChartSlotText}>
+                                  <Text style={styles.mealChartSlotLabel}>Snacks: </Text>
+                                  {dayItem.snacks}
+                                </Text>
+                              ) : null}
+                              <Text style={styles.mealChartSlotText}>
+                                <Text style={styles.mealChartSlotLabel}>Dinner: </Text>
+                                {dayItem.dinner}
+                              </Text>
+                            </View>
+                          ) : (
+                            <Text style={styles.workoutExMeta} numberOfLines={1}>
+                              {dayItem.lunch}
+                            </Text>
+                          )}
+                        </View>
+                        <View style={styles.workoutSetsPill}>
+                          <Text style={styles.workoutSetsPillText}>
+                            {dayItem.snacks ? '4 meals' : '3 meals'}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    );
+                  }
+                )}
+                {!mealChartExpanded && msg.mealChart.days.length > 3 && (
+                  <Text style={styles.workoutMoreText}>
+                    +{msg.mealChart.days.length - 3} more days in chart
+                  </Text>
+                )}
+              </View>
+
+              <IOSControlCenterGlassButton
+                title={
+                  mealChartExpanded
+                    ? 'Show Compact View'
+                    : `View Full ${msg.mealChart.days.length}-Day Chart`
+                }
+                variant="frostedEmerald"
+                height={48}
+                hideRightIndicator
+                icon={<Calendar size={14} color="#7AE69E" />}
+                onPress={() => setMealChartExpanded((prev) => !prev)}
                 style={styles.workoutStartGlassBtn}
                 textStyle={styles.workoutStartGlassBtnText}
               />
@@ -1181,5 +1411,96 @@ const styles = StyleSheet.create({
   },
   workoutStartGlassBtnText: {
     fontSize: 13.5,
+  },
+  chartCard: {
+    backgroundColor: '#161C18',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#28352C',
+  },
+  chartCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 10,
+  },
+  chartCardTitle: {
+    color: '#7AE69E',
+    fontSize: 10.5,
+    fontFamily: Typography.fontFamilies.sansBold,
+    letterSpacing: 0.8,
+  },
+  chartRowsList: {
+    gap: 7,
+  },
+  chartRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#1D2520',
+    borderRadius: 11,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  chartDayPill: {
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
+    minWidth: 44,
+    alignItems: 'center',
+    marginTop: 1,
+  },
+  chartDayPillText: {
+    color: '#7AE69E',
+    fontSize: 10.5,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  chartRowDetail: {
+    flex: 1,
+    color: Colors.textPrimary,
+    fontSize: Typography.fontSizes.xs + 1,
+    lineHeight: 18,
+    fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  mealChartDayRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#1D2520',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  mealChartDayBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mealChartDayBadgeText: {
+    color: '#7AE69E',
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansBold,
+    letterSpacing: 0.4,
+  },
+  mealChartSlotsWrap: {
+    marginTop: 4,
+    gap: 2,
+  },
+  mealChartSlotText: {
+    color: '#B8C7BD',
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontFamily: Typography.fontFamilies.sansRegular,
+  },
+  mealChartSlotLabel: {
+    color: '#7AE69E',
+    fontFamily: Typography.fontFamilies.sansBold,
   },
 });

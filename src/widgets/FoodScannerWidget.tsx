@@ -85,6 +85,7 @@ export function FoodScannerWidget({
           borderColor: '#FF715F',
           borderWidth: 1,
           borderRadius: 12,
+          
           paddingVertical: 8,
           paddingHorizontal: 10,
           width: 'match_parent',

@@ -251,6 +251,24 @@ export interface LoggedSleepPayload {
   lightSleepMinutes: number;
 }
 
+export interface MealChartDay {
+  day: string;
+  shortDay: string;
+  focusTag: string;
+  breakfast: string;
+  lunch: string;
+  snacks?: string;
+  dinner: string;
+}
+
+export interface MealChartData {
+  id: string;
+  title: string;
+  subtitle: string;
+  goalFocus: string;
+  days: MealChartDay[];
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'coach';
@@ -260,6 +278,7 @@ export interface ChatMessage {
   isQuickReply?: boolean;
   suggestions?: string[];
   workoutActivity?: WorkoutActivityData;
+  mealChart?: MealChartData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;

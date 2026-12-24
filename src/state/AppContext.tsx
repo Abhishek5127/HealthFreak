@@ -157,7 +157,10 @@ interface AppContextType {
   // Plan & Activities
   activities: DailyActivityItem[];
   activitiesStatus: DataSyncStatus;
-  toggleActivityCompletion: (id: string) => void;
+  currentLocalDate: string;
+  completionsByDate: Record<string, Record<string, boolean>>;
+  fetchHabitHistoryForYear: (year: number) => Promise<void>;
+  toggleActivityCompletion: (id: string, targetDate?: string) => void;
   featuredWorkout: ActivitySession | null;
   featuredWorkoutStatus: DataSyncStatus;
 
@@ -256,7 +259,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeModal, setActiveModalState] = useState<ModalType>(null);
 
   const navManagerRef = React.useRef<NavigationManager>(new NavigationManager());
-  const completedHabitKeysRef = React.useRef<Set<string>>(new Set());
+  const [currentLocalDate, setCurrentLocalDate] = useState<string>(() => getLocalDateString());
+  const [completionsByDate, setCompletionsByDate] = useState<Record<string, Record<string, boolean>>>({});
+  const completionsByDateRef = React.useRef<Record<string, Record<string, boolean>>>({});
+  const fetchedHabitYearsRef = React.useRef<Set<number>>(new Set());
   const [userProfileState, setUserProfileState] = useState<UserProfile>(initialUserProfile);
   const [waterLoggedMl, setWaterLoggedMl] = useState<number>(0);
   const [waterTargetMl, setWaterTargetMl] = useState<number>(3200);
@@ -792,15 +798,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })),
     };
 
+    const itemId = `activity_workout_${w.id}`;
+    const todayKey = getLocalDateString();
+    const isCompletedToday = Boolean(completionsByDateRef.current[todayKey]?.[itemId]);
+
     const item: DailyActivityItem = {
-      id: `activity_workout_${w.id}`,
+      id: itemId,
       title: w.title,
       category: 'movement',
       description: w.safetySummary || w.subtitle,
       iconName: 'dumbbell',
       duration: `${w.totalDurationMin || 25} min`,
       calories: w.estimatedCalories || 180,
-      completed: w.status === 'completed',
+      completed: isCompletedToday,
       time: w.location === 'gym' ? 'Gym' : 'Home',
       tags: session.tags,
     };
@@ -826,6 +836,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const completeActiveWorkout = useCallback(async (workoutActivityId?: string) => {
     if (workoutActivityId) {
       await markWorkoutActivityCompletedApi(workoutActivityId);
+      const today = getLocalDateString();
+      const itemId = `activity_workout_${workoutActivityId}`;
+      const nextMap = {
+        ...completionsByDateRef.current,
+        [today]: {
+          ...(completionsByDateRef.current[today] || {}),
+          [itemId]: true,
+        },
+      };
+      completionsByDateRef.current = nextMap;
+      setCompletionsByDate(nextMap);
+      AppStorage.setCompletionsByDate(nextMap).catch(() => {});
+      setActivities((prev) => {
+        const updated = prev.map((act) => (act.id === itemId ? { ...act, completed: true } : act));
+        setMetrics(computeProgressMetrics(pedometerService.getState().steps, updated));
+        return updated;
+      });
+      syncService.recordHabitToggle(itemId, true, today).catch(() => {});
+      fetchWithAuth(`${getBackendBaseUrl()}/api/health/habit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          localDate: today,
+          habitKey: itemId,
+          completed: true,
+          tzOffsetMinutes: new Date().getTimezoneOffset(),
+        }),
+      }).catch(() => {});
     }
   }, []);
 
@@ -898,8 +936,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (latestWorkouts && latestWorkouts.length > 0 && latestWorkouts[0]?.exercises?.length > 0) {
         const { session, item } = workoutToSessionAndItem(latestWorkouts[0]);
-        const hydratedItem =
-          completedHabitKeysRef.current.has(item.id) ? { ...item, completed: true } : item;
+        const todayKey = getLocalDateString();
+        const hydratedItem = {
+          ...item,
+          completed: Boolean(completionsByDateRef.current[todayKey]?.[item.id]),
+        };
         setFeaturedWorkout(session);
         setActivities([hydratedItem]);
         setMetrics(computeProgressMetrics(pedometerService.getState().steps, [hydratedItem]));
@@ -933,15 +974,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             };
             setFeaturedWorkout(session);
 
+            const todayKey = getLocalDateString();
+            const planActivityId = `activity_plan_${plan.id}`;
             const planActivity: DailyActivityItem = {
-              id: `activity_plan_${plan.id}`,
+              id: planActivityId,
               title: todayWorkout.title || 'Daily Workout Routine',
               category: 'movement',
               description: 'Customized daily routine prescribed by Coach Mack',
               iconName: 'dumbbell',
               duration: `${todayWorkout.duration_minutes || 30} min`,
               calories: todayWorkout.estimated_calories || 250,
-              completed: completedHabitKeysRef.current.has(`activity_plan_${plan.id}`),
+              completed: Boolean(completionsByDateRef.current[todayKey]?.[planActivityId]),
               time: '08:00 AM',
               tags: todayWorkout.tags || ['Strength'],
             };
@@ -1056,6 +1099,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const localMatch = localById.get(m.id);
 
             let workoutActivity = m.workoutActivity || localMatch?.workoutActivity;
+            const mealChart = m.mealChart || localMatch?.mealChart;
             const mealClarification = m.mealClarification || localMatch?.mealClarification;
             const loggedMeal = m.loggedMeal || localMatch?.loggedMeal;
             const loggedSleep = m.loggedSleep || localMatch?.loggedSleep;
@@ -1105,6 +1149,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               timestamp: displayTime,
               tsIso: !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined,
               ...(workoutActivity ? { workoutActivity } : {}),
+              ...(mealChart ? { mealChart } : {}),
               ...(mealClarification ? { mealClarification } : {}),
               ...(loggedMeal ? { loggedMeal } : {}),
               ...(loggedSleep ? { loggedSleep } : {}),
@@ -1133,6 +1178,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const enrichedRemote = formattedRemote.map((rm) => {
               const live = liveMap.get(rm.id);
               const workoutActivity = rm.workoutActivity || live?.workoutActivity;
+              const mealChart = rm.mealChart || live?.mealChart;
               const mealClarification = rm.mealClarification || live?.mealClarification;
               const loggedMeal = rm.loggedMeal || live?.loggedMeal;
               const loggedSleep = rm.loggedSleep || live?.loggedSleep;
@@ -1141,6 +1187,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               return {
                 ...rm,
                 ...(workoutActivity ? { workoutActivity } : {}),
+                ...(mealChart ? { mealChart } : {}),
                 ...(mealClarification ? { mealClarification } : {}),
                 ...(loggedMeal ? { loggedMeal } : {}),
                 ...(loggedSleep ? { loggedSleep } : {}),
@@ -1441,22 +1488,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 }));
               }
 
-              // 5. Hydrate Completed Activities / Habits for today
+              // 5. Hydrate Completed Activities / Habits by localDate (today + full-year history)
+              const hydratedByDate: Record<string, Record<string, boolean>> = {
+                ...completionsByDateRef.current,
+              };
+              const todayStr = getLocalDateString();
+              if (Array.isArray(bundle.habitHistory)) {
+                for (const h of bundle.habitHistory) {
+                  if (!h?.local_date || !h?.habit_key) continue;
+                  const dKey = String(h.local_date).slice(0, 10);
+                  if (!hydratedByDate[dKey]) hydratedByDate[dKey] = {};
+                  hydratedByDate[dKey][String(h.habit_key)] = Boolean(h.completed);
+                }
+                fetchedHabitYearsRef.current.add(new Date().getFullYear());
+              }
               if (Array.isArray(bundle.habitLogs) && bundle.habitLogs.length > 0) {
-                const completedKeys = new Set<string>(
-                  bundle.habitLogs.filter((h: any) => h.completed).map((h: any) => String(h.habit_key))
-                );
-                completedHabitKeysRef.current = completedKeys;
-                if (completedKeys.size > 0) {
-                  setActivities((prev) => {
-                    const updated = prev.map((act) =>
-                      completedKeys.has(act.id) ? { ...act, completed: true } : act
-                    );
-                    setMetrics(computeProgressMetrics(pedometerService.getState().steps, updated));
-                    return updated;
-                  });
+                if (!hydratedByDate[todayStr]) hydratedByDate[todayStr] = {};
+                for (const h of bundle.habitLogs) {
+                  if (h?.habit_key) {
+                    hydratedByDate[todayStr][String(h.habit_key)] = Boolean(h.completed);
+                  }
                 }
               }
+              completionsByDateRef.current = hydratedByDate;
+              setCompletionsByDate(hydratedByDate);
+              AppStorage.setCompletionsByDate(hydratedByDate).catch(() => {});
+
+              const todayCompletions = hydratedByDate[todayStr] || {};
+              setActivities((prev) => {
+                const updated = prev.map((act) => ({
+                  ...act,
+                  completed: Boolean(todayCompletions[act.id]),
+                }));
+                setMetrics(computeProgressMetrics(pedometerService.getState().steps, updated));
+                return updated;
+              });
             }
           }
         } catch (hydErr: any) {
@@ -1573,33 +1639,109 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     syncService.recordMood(mood).catch(() => {});
   };
 
-  const toggleActivityCompletion = (id: string) => {
-    triggerHaptic('success');
-    const today = getLocalDateString();
-    setActivities((prev) => {
-      let toggledCompleted: boolean | null = null;
-      const updated = prev.map((act) => {
-        if (act.id === id) {
-          toggledCompleted = !act.completed;
-          return { ...act, completed: toggledCompleted };
-        }
-        return act;
+  // Load cached completionsByDate on mount & watch for local midnight rollover
+  useEffect(() => {
+    let mounted = true;
+    AppStorage.getCompletionsByDate().then((cached) => {
+      if (!mounted || !cached || Object.keys(cached).length === 0) return;
+      const merged = { ...cached, ...completionsByDateRef.current };
+      completionsByDateRef.current = merged;
+      setCompletionsByDate(merged);
+      const todayKey = getLocalDateString();
+      const todayMap = merged[todayKey] || {};
+      setActivities((prev) => {
+        const updated = prev.map((act) => ({ ...act, completed: Boolean(todayMap[act.id]) }));
+        setMetrics(computeProgressMetrics(pedometerService.getState().steps, updated));
+        return updated;
       });
+    });
 
-      if (toggledCompleted !== null) {
-        if (toggledCompleted) {
-          completedHabitKeysRef.current.add(id);
-        } else {
-          completedHabitKeysRef.current.delete(id);
+    const checkDateRollover = () => {
+      const actualToday = getLocalDateString();
+      setCurrentLocalDate((prev) => {
+        if (prev !== actualToday) {
+          const todayMap = completionsByDateRef.current[actualToday] || {};
+          setActivities((acts) => {
+            const updated = acts.map((act) => ({ ...act, completed: Boolean(todayMap[act.id]) }));
+            setMetrics(computeProgressMetrics(pedometerService.getState().steps, updated));
+            return updated;
+          });
+          return actualToday;
         }
-        syncService.recordHabitToggle(id, toggledCompleted, today).catch(() => {});
-        const backendUrl = getBackendBaseUrl();
-        fetchWithAuth(`${backendUrl}/api/health/habit`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ localDate: today, habitKey: id, completed: toggledCompleted }),
-        }).catch(() => {});
+        return prev;
+      });
+    };
+
+    const interval = setInterval(checkDateRollover, 30000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  const fetchHabitHistoryForYear = useCallback(async (year: number) => {
+    if (fetchedHabitYearsRef.current.has(year)) return;
+    try {
+      const res = await fetchWithAuth(`${getBackendBaseUrl()}/api/health/habit-history?year=${year}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.logs)) {
+        const nextMap: Record<string, Record<string, boolean>> = { ...completionsByDateRef.current };
+        for (const h of data.logs) {
+          if (!h?.local_date || !h?.habit_key) continue;
+          const dKey = String(h.local_date).slice(0, 10);
+          if (!nextMap[dKey]) nextMap[dKey] = {};
+          nextMap[dKey][String(h.habit_key)] = Boolean(h.completed);
+        }
+        fetchedHabitYearsRef.current.add(year);
+        completionsByDateRef.current = nextMap;
+        setCompletionsByDate(nextMap);
+        AppStorage.setCompletionsByDate(nextMap).catch(() => {});
       }
+    } catch {
+      // Non-fatal offline guard
+    }
+  }, []);
+
+  const toggleActivityCompletion = (id: string, targetDate?: string) => {
+    const actualToday = getLocalDateString();
+    const effectiveDate = targetDate || actualToday;
+    // STRICT RULE: Only the actual current local date can be modified. Past and future dates are immutable.
+    if (effectiveDate !== actualToday) {
+      return;
+    }
+
+    triggerHaptic('success');
+    const prevDateMap = completionsByDateRef.current[actualToday] || {};
+    const nextCompleted = !Boolean(prevDateMap[id]);
+    const nextMap: Record<string, Record<string, boolean>> = {
+      ...completionsByDateRef.current,
+      [actualToday]: {
+        ...prevDateMap,
+        [id]: nextCompleted,
+      },
+    };
+    completionsByDateRef.current = nextMap;
+    setCompletionsByDate(nextMap);
+    AppStorage.setCompletionsByDate(nextMap).catch(() => {});
+
+    setActivities((prev) => {
+      const updated = prev.map((act) =>
+        act.id === id ? { ...act, completed: nextCompleted } : act
+      );
+
+      syncService.recordHabitToggle(id, nextCompleted, actualToday).catch(() => {});
+      const backendUrl = getBackendBaseUrl();
+      fetchWithAuth(`${backendUrl}/api/health/habit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          localDate: actualToday,
+          habitKey: id,
+          completed: nextCompleted,
+          tzOffsetMinutes: new Date().getTimezoneOffset(),
+        }),
+      }).catch(() => {});
 
       setMetrics(computeProgressMetrics(pedometerState.steps, updated));
 
@@ -1715,6 +1857,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     text: finalReplyText,
                     tsIso: completedAtIso,
                     workoutActivity: res.workoutActivity,
+                    mealChart: res.mealChart,
                     mealClarification: res.mealClarification,
                     loggedMeal: res.loggedMeal,
                     loggedSleep: res.loggedSleep,
@@ -1733,6 +1876,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               text: finalReplyText,
               timestampIso: completedAtIso,
               workoutActivity: res.workoutActivity,
+              mealChart: res.mealChart,
               mealClarification: res.mealClarification,
               loggedMeal: res.loggedMeal,
               loggedSleep: res.loggedSleep,
@@ -1750,6 +1894,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let fallbackText = accumulatedCoachText;
       let fallbackSuggestions: string[] = [];
       let fallbackWorkout: WorkoutActivityData | undefined;
+      let fallbackMealChart: ChatMessage['mealChart'];
       let fallbackClarification: MealClarificationData | undefined;
       let fallbackLoggedMeal: MealAnalysisResult | undefined;
       let fallbackLoggedSleep: LoggedSleepPayload | undefined;
@@ -1770,6 +1915,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (directRes?.text) {
             fallbackText = directRes.text;
             fallbackWorkout = directRes.workoutActivity;
+            fallbackMealChart = directRes.mealChart;
             fallbackClarification = directRes.mealClarification;
             fallbackLoggedMeal = directRes.loggedMeal;
             fallbackLoggedSleep = directRes.loggedSleep;
@@ -1806,6 +1952,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   'Error: Could not retrieve AI response. Please check your network and try again.',
                 tsIso: fallbackIso,
                 workoutActivity: fallbackWorkout,
+                mealChart: fallbackMealChart,
                 mealClarification: fallbackClarification,
                 loggedMeal: fallbackLoggedMeal,
                 loggedSleep: fallbackLoggedSleep,
@@ -1824,6 +1971,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           text: fallbackText,
           timestampIso: fallbackIso,
           workoutActivity: fallbackWorkout,
+          mealChart: fallbackMealChart,
           mealClarification: fallbackClarification,
           loggedMeal: fallbackLoggedMeal,
           loggedSleep: fallbackLoggedSleep,
@@ -2286,6 +2434,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setUserMood,
         activities,
         activitiesStatus,
+        currentLocalDate,
+        completionsByDate,
+        fetchHabitHistoryForYear,
         toggleActivityCompletion,
         featuredWorkout,
         featuredWorkoutStatus,

@@ -6,6 +6,7 @@ import { LabReportService } from './labReportService';
 import {
   ChatMessage,
   WorkoutActivityData,
+  MealChartData,
   MealClarificationData,
   LoggedSleepPayload,
 } from '../types';
@@ -125,6 +126,7 @@ export async function askHealthCoachAI(
   end?: boolean;
   signupIncomplete?: boolean;
   workoutActivity?: WorkoutActivityData;
+  mealChart?: MealChartData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
@@ -179,6 +181,7 @@ export async function askHealthCoachAI(
           end: Boolean(data.end),
           signupIncomplete: Boolean(data.signupIncomplete),
           workoutActivity: data.workoutActivity || undefined,
+          mealChart: data.mealChart || undefined,
           mealClarification: data.mealClarification || undefined,
           loggedMeal: data.loggedMeal || undefined,
           loggedSleep: data.loggedSleep || undefined,
@@ -227,6 +230,7 @@ export async function streamHealthCoachAI(params: {
     end?: boolean;
     signupIncomplete?: boolean;
     workoutActivity?: WorkoutActivityData;
+    mealChart?: MealChartData;
     mealClarification?: MealClarificationData;
     loggedMeal?: MealAnalysisResult;
     loggedSleep?: LoggedSleepPayload;
@@ -236,6 +240,7 @@ export async function streamHealthCoachAI(params: {
   text: string;
   suggestions: string[];
   workoutActivity?: WorkoutActivityData;
+  mealChart?: MealChartData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
@@ -266,6 +271,7 @@ export async function streamHealthCoachAI(params: {
       let serverEnd = false;
       let serverSignupIncomplete = false;
       let workoutActivity: WorkoutActivityData | undefined;
+      let mealChart: MealChartData | undefined;
       let mealClarification: MealClarificationData | undefined;
       let loggedMeal: MealAnalysisResult | undefined;
       let loggedSleep: LoggedSleepPayload | undefined;
@@ -308,6 +314,7 @@ export async function streamHealthCoachAI(params: {
               finalSuggestions = data.suggestions || [];
             }
             if (data.workoutActivity) workoutActivity = data.workoutActivity;
+            if (data.mealChart) mealChart = data.mealChart;
             if (data.mealClarification) mealClarification = data.mealClarification;
             if (data.loggedMeal) loggedMeal = data.loggedMeal;
             if (data.loggedSleep) loggedSleep = data.loggedSleep;
@@ -325,6 +332,7 @@ export async function streamHealthCoachAI(params: {
           end: serverEnd,
           signupIncomplete: serverSignupIncomplete,
           workoutActivity,
+          mealChart,
           mealClarification,
           loggedMeal,
           loggedSleep,
@@ -333,6 +341,7 @@ export async function streamHealthCoachAI(params: {
           text: accumulatedText.trim(),
           suggestions,
           workoutActivity,
+          mealChart,
           mealClarification,
           loggedMeal,
           loggedSleep,
@@ -352,6 +361,7 @@ export async function streamHealthCoachAI(params: {
       let serverEnd = false;
       let serverSignupIncomplete = false;
       let workoutActivity: WorkoutActivityData | undefined;
+      let mealChart: MealChartData | undefined;
       let mealClarification: MealClarificationData | undefined;
       let loggedMeal: MealAnalysisResult | undefined;
       let loggedSleep: LoggedSleepPayload | undefined;
@@ -386,6 +396,7 @@ export async function streamHealthCoachAI(params: {
             finalSuggestions = data.suggestions || [];
           }
           if (data.workoutActivity) workoutActivity = data.workoutActivity;
+          if (data.mealChart) mealChart = data.mealChart;
           if (data.mealClarification) mealClarification = data.mealClarification;
           if (data.loggedMeal) loggedMeal = data.loggedMeal;
           if (data.loggedSleep) loggedSleep = data.loggedSleep;
@@ -406,6 +417,7 @@ export async function streamHealthCoachAI(params: {
           end: serverEnd,
           signupIncomplete: serverSignupIncomplete,
           workoutActivity,
+          mealChart,
           mealClarification,
           loggedMeal,
           loggedSleep,
@@ -414,6 +426,7 @@ export async function streamHealthCoachAI(params: {
           text: accumulatedText.trim(),
           suggestions,
           workoutActivity,
+          mealChart,
           mealClarification,
           loggedMeal,
           loggedSleep,
@@ -427,6 +440,7 @@ export async function streamHealthCoachAI(params: {
           end: fallback.end,
           signupIncomplete: fallback.signupIncomplete,
           workoutActivity: fallback.workoutActivity,
+          mealChart: fallback.mealChart,
           mealClarification: fallback.mealClarification,
           loggedMeal: fallback.loggedMeal,
           loggedSleep: fallback.loggedSleep,
@@ -455,6 +469,7 @@ export async function streamHealthCoachAI(params: {
         end: fallback.end,
         signupIncomplete: fallback.signupIncomplete,
         workoutActivity: fallback.workoutActivity,
+        mealChart: fallback.mealChart,
         mealClarification: fallback.mealClarification,
         loggedMeal: fallback.loggedMeal,
         loggedSleep: fallback.loggedSleep,
@@ -473,6 +488,7 @@ export async function streamHealthCoachAI(params: {
         fullText: fallback.text,
         suggestions: fallback.suggestions,
         workoutActivity: fallback.workoutActivity,
+        mealChart: fallback.mealChart,
         mealClarification: fallback.mealClarification,
         loggedMeal: fallback.loggedMeal,
         loggedSleep: fallback.loggedSleep,
@@ -648,6 +664,7 @@ export interface RemoteChatMessageDTO {
   text: string;
   timestamp: string;
   workoutActivity?: WorkoutActivityData;
+  mealChart?: MealChartData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
@@ -686,6 +703,7 @@ export async function saveChatMessageToBackend(params: {
   timestampIso?: string;
   sessionId?: string;
   workoutActivity?: WorkoutActivityData;
+  mealChart?: MealChartData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
@@ -705,6 +723,7 @@ export async function saveChatMessageToBackend(params: {
         timestamp: params.timestampIso,
         sessionId: params.sessionId,
         ...(params.workoutActivity ? { workoutActivity: params.workoutActivity } : {}),
+        ...(params.mealChart ? { mealChart: params.mealChart } : {}),
         ...(params.mealClarification ? { mealClarification: params.mealClarification } : {}),
         ...(params.loggedMeal ? { loggedMeal: params.loggedMeal } : {}),
         ...(params.loggedSleep ? { loggedSleep: params.loggedSleep } : {}),
