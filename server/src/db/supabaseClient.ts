@@ -532,6 +532,37 @@ export class SupabaseDb {
   }
 
   /**
+   * Computes YYYY-MM-DD for 1 calendar month before a given YYYY-MM-DD date.
+   */
+  public static getOneMonthAgoDate(localDate: string): string {
+    const [y, m, d] = localDate.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    const targetMonth = dt.getUTCMonth() - 1;
+    dt.setUTCMonth(targetMonth);
+    // Handle month-end overflow (e.g., Mar 31 -> Feb 28/29 instead of Mar 3)
+    if (dt.getUTCMonth() !== ((targetMonth % 12) + 12) % 12) {
+      dt.setUTCDate(0);
+    }
+    return dt.toISOString().slice(0, 10);
+  }
+
+  /**
+   * Removes habit_logs older than the 1-month retention cutoff date.
+   */
+  public static async pruneHabitLogsBefore(userId: string, cutoffDate: string): Promise<void> {
+    const p = this.getPool();
+    if (!p) return;
+    try {
+      await p.query(
+        `DELETE FROM habit_logs WHERE user_id = $1 AND local_date < $2;`,
+        [userId, cutoffDate]
+      );
+    } catch (err: any) {
+      console.warn('[SupabaseDb.pruneHabitLogsBefore] Error:', err.message);
+    }
+  }
+
+  /**
    * Fetches habit completion records for a user within a local date range [startDate, endDate].
    */
   public static async getHabitLogsForRange(
@@ -631,9 +662,8 @@ export class SupabaseDb {
 
     await this.ensureIdleColumns();
 
-    const year = localDate.slice(0, 4);
-    const yearStart = `${year}-01-01`;
-    const yearEnd = `${year}-12-31`;
+    const cutoffDate = this.getOneMonthAgoDate(localDate);
+    await this.pruneHabitLogsBefore(userId, cutoffDate);
 
     try {
       const [
@@ -644,7 +674,7 @@ export class SupabaseDb {
         sleepRes,
         streakRes,
         habitsRes,
-        yearHabitsRes,
+        recentHabitsRes,
       ] = await Promise.all([
         p.query(`SELECT * FROM profiles WHERE id = $1 LIMIT 1;`, [userId]).catch(() => ({ rows: [] })),
         p.query(
@@ -668,7 +698,7 @@ export class SupabaseDb {
           `SELECT habit_key, completed FROM habit_logs WHERE user_id = $1 AND local_date = $2;`,
           [userId, localDate]
         ).catch(() => ({ rows: [] })),
-        this.getHabitLogsForRange(userId, yearStart, yearEnd),
+        this.getHabitLogsForRange(userId, cutoffDate, localDate),
       ]);
 
       return {
@@ -679,7 +709,7 @@ export class SupabaseDb {
         sleepLogs: sleepRes.rows || [],
         streakState: streakRes.rows[0]?.value || null,
         habitLogs: habitsRes.rows || [],
-        habitHistory: yearHabitsRes || [],
+        habitHistory: recentHabitsRes || [],
       };
     } catch (err: any) {
       console.warn('[SupabaseDb.getHydrationBundle] Error:', err.message);

@@ -74,6 +74,41 @@ export function formatLocalDateYMD(year: number, monthIndex: number, day: number
   return `${year}-${m}-${d}`;
 }
 
+/**
+ * Returns YYYY-MM-DD for 1 calendar month before `localDate` (e.g. 2026-12-24 -> 2026-11-24).
+ */
+export function getOneMonthAgoDate(localDate: string): string {
+  const [y, m, d] = localDate.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const targetMonth = dt.getMonth() - 1;
+  dt.setMonth(targetMonth);
+  // Clamp month-end overflow (e.g., Mar 31 -> Feb 28/29)
+  if (dt.getMonth() !== ((targetMonth % 12) + 12) % 12) {
+    dt.setDate(0);
+  }
+  return getLocalDateString(dt);
+}
+
+/**
+ * Returns ONLY the month grid(s) covering [today - 1 month, today].
+ */
+export function getOneMonthGrids(todayLocalDate: string): MonthGrid[] {
+  const startDate = getOneMonthAgoDate(todayLocalDate);
+  const startYear = Number(startDate.slice(0, 4));
+  const startMonth = Number(startDate.slice(5, 7)) - 1;
+  const endYear = Number(todayLocalDate.slice(0, 4));
+  const endMonth = Number(todayLocalDate.slice(5, 7)) - 1;
+
+  const grids: MonthGrid[] = [];
+  if (startYear === endYear && startMonth === endMonth) {
+    grids.push(getMonthGrid(endYear, endMonth));
+  } else {
+    grids.push(getMonthGrid(startYear, startMonth));
+    grids.push(getMonthGrid(endYear, endMonth));
+  }
+  return grids;
+}
+
 export function formatFullDateLabel(dateStr: string): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
@@ -164,6 +199,82 @@ export function isDateWorkoutCompleted(
     ([key, val]) =>
       Boolean(val) && (key.startsWith('activity_workout_') || key.startsWith('activity_plan_'))
   );
+}
+
+/**
+ * Computes workout statistics strictly from date-wise completion records
+ * within [startDate, endDate] (never counting future dates as missed).
+ */
+export function computeRangeWorkoutStats(
+  startDate: string,
+  endDate: string,
+  completionsByDate: Record<string, Record<string, boolean>>,
+  workoutIds: string[] = []
+): YearlyWorkoutStats {
+  const completedDatesSet = new Set<string>();
+  for (const [dateStr, dayMap] of Object.entries(completionsByDate)) {
+    if (dateStr < startDate || dateStr > endDate) continue;
+    const anyCompleted =
+      (workoutIds.length > 0 && workoutIds.some((id) => Boolean(dayMap[id]))) ||
+      Object.entries(dayMap).some(
+        ([k, v]) => Boolean(v) && (k.startsWith('activity_workout_') || k.startsWith('activity_plan_'))
+      );
+    if (anyCompleted) {
+      completedDatesSet.add(dateStr);
+    }
+  }
+
+  const sortedCompleted = Array.from(completedDatesSet).sort();
+  const effectiveStart = sortedCompleted.length > 0 ? sortedCompleted[0] : endDate;
+
+  let totalScheduledDays = 0;
+  let longestStreak = 0;
+  let runningStreak = 0;
+
+  const [sy, sm, sd] = effectiveStart.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const cursor = new Date(sy, sm - 1, sd);
+  const endDateObj = new Date(ey, em - 1, ed);
+
+  while (cursor <= endDateObj) {
+    const dStr = getLocalDateString(cursor);
+    totalScheduledDays += 1;
+    if (completedDatesSet.has(dStr)) {
+      runningStreak += 1;
+      if (runningStreak > longestStreak) longestStreak = runningStreak;
+    } else {
+      runningStreak = 0;
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  let currentStreak = 0;
+  const checkDate = new Date(ey, em - 1, ed);
+  if (!completedDatesSet.has(getLocalDateString(checkDate))) {
+    checkDate.setDate(checkDate.getDate() - 1);
+  }
+  const minDateObj = new Date(sy, sm - 1, sd);
+  while (checkDate >= minDateObj) {
+    const dStr = getLocalDateString(checkDate);
+    if (completedDatesSet.has(dStr)) {
+      currentStreak += 1;
+      checkDate.setDate(checkDate.getDate() - 1);
+    } else {
+      break;
+    }
+  }
+
+  const totalCompletedDays = completedDatesSet.size;
+  const completionPercentage =
+    totalScheduledDays > 0 ? Math.round((totalCompletedDays / totalScheduledDays) * 100) : 0;
+
+  return {
+    totalCompletedDays,
+    totalScheduledDays,
+    completionPercentage,
+    currentStreak,
+    longestStreak,
+  };
 }
 
 /**

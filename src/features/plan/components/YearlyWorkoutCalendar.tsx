@@ -1,25 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Pressable,
-  ScrollView,
   useWindowDimensions,
 } from 'react-native';
-import { ChevronLeft, ChevronRight, Flame, Trophy, CheckCircle2, Calendar as CalendarIcon } from 'lucide-react-native';
+import { Flame, Trophy, CheckCircle2, Calendar as CalendarIcon } from 'lucide-react-native';
 import { Colors } from '../../../theme/colors';
 import { Typography } from '../../../theme/typography';
 import {
   compareLocalDates,
-  computeYearlyWorkoutStats,
-  getMonthGrid,
+  computeRangeWorkoutStats,
+  getOneMonthAgoDate,
+  getOneMonthGrids,
   isDateWorkoutCompleted,
 } from '../utils/calendarStats';
+import { formatShortDate } from '../../activity/utils/stepDateUtils';
 
 interface YearlyWorkoutCalendarProps {
-  selectedYear: number;
-  onChangeYear: (year: number) => void;
+  selectedYear?: number;
+  onChangeYear?: (year: number) => void;
   selectedDate: string;
   todayLocalDate: string;
   onSelectDate: (dateStr: string) => void;
@@ -28,11 +29,8 @@ interface YearlyWorkoutCalendarProps {
 }
 
 const WEEKDAY_HEADERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const YearlyWorkoutCalendar: React.FC<YearlyWorkoutCalendarProps> = ({
-  selectedYear,
-  onChangeYear,
   selectedDate,
   todayLocalDate,
   onSelectDate,
@@ -40,40 +38,41 @@ export const YearlyWorkoutCalendar: React.FC<YearlyWorkoutCalendarProps> = ({
   scheduledWorkoutIds,
 }) => {
   const { width } = useWindowDimensions();
-  const [focusedMonth, setFocusedMonth] = useState<number | null>(null);
+  const columns = width >= 680 ? 2 : 1;
 
-  const columns = width >= 1024 ? 3 : width >= 680 ? 2 : 1;
+  const oneMonthAgo = useMemo(
+    () => getOneMonthAgoDate(todayLocalDate),
+    [todayLocalDate]
+  );
 
   const stats = useMemo(
     () =>
-      computeYearlyWorkoutStats(
-        selectedYear,
+      computeRangeWorkoutStats(
+        oneMonthAgo,
         todayLocalDate,
         completionsByDate,
         scheduledWorkoutIds
       ),
-    [selectedYear, todayLocalDate, completionsByDate, scheduledWorkoutIds]
+    [oneMonthAgo, todayLocalDate, completionsByDate, scheduledWorkoutIds]
   );
 
-  const months = useMemo(() => {
-    const all = Array.from({ length: 12 }, (_, idx) => getMonthGrid(selectedYear, idx));
-    if (focusedMonth !== null) {
-      return all.filter((m) => m.monthIndex === focusedMonth);
-    }
-    return all;
-  }, [selectedYear, focusedMonth]);
+  const months = useMemo(
+    () => getOneMonthGrids(todayLocalDate),
+    [todayLocalDate]
+  );
 
   const currentYear = Number(todayLocalDate.slice(0, 4));
   const currentMonthIdx = Number(todayLocalDate.slice(5, 7)) - 1;
+  const rangeLabel = `${formatShortDate(oneMonthAgo)} – ${formatShortDate(todayLocalDate)}`;
 
   return (
     <View style={styles.container}>
-      {/* 1. Yearly Workout Activity Overview */}
+      {/* 1. Last 1-Month Workout Activity Overview */}
       <View style={styles.overviewCard}>
         <View style={styles.overviewHeaderRow}>
           <View style={styles.overviewTitleWrap}>
             <CalendarIcon size={15} color="#7AE69E" />
-            <Text style={styles.overviewEyebrow}>{selectedYear} ACTIVITY OVERVIEW</Text>
+            <Text style={styles.overviewEyebrow}>LAST 1 MONTH ({rangeLabel.toUpperCase()})</Text>
           </View>
           <View style={styles.overviewPctBadge}>
             <Text style={styles.overviewPctText}>{stats.completionPercentage}%</Text>
@@ -112,81 +111,22 @@ export const YearlyWorkoutCalendar: React.FC<YearlyWorkoutCalendarProps> = ({
         </View>
       </View>
 
-      {/* 2. Year Navigation & Month Filter */}
+      {/* 2. Legend + Today Jump */}
       <View style={styles.controlsCard}>
-        <View style={styles.yearNavRow}>
-          <Pressable
-            onPress={() => onChangeYear(selectedYear - 1)}
-            style={styles.yearNavBtn}
-            hitSlop={8}
-            accessibilityLabel="Previous year"
-          >
-            <ChevronLeft size={18} color={Colors.textPrimary} />
-          </Pressable>
-
-          <View style={styles.yearCenterWrap}>
-            <Text style={styles.yearTitle}>{selectedYear}</Text>
-            {selectedYear === currentYear ? (
-              <Text style={styles.yearSub}>Current Year</Text>
-            ) : selectedYear < currentYear ? (
-              <Text style={styles.yearSub}>Historical • Read-Only</Text>
-            ) : (
-              <Text style={styles.yearSub}>Upcoming</Text>
-            )}
-          </View>
-
-          <View style={styles.yearRightControls}>
-            {(selectedDate !== todayLocalDate || selectedYear !== currentYear || focusedMonth !== null) && (
-              <Pressable
-                onPress={() => {
-                  onChangeYear(currentYear);
-                  setFocusedMonth(null);
-                  onSelectDate(todayLocalDate);
-                }}
-                style={styles.todayJumpBtn}
-              >
-                <Text style={styles.todayJumpText}>Today</Text>
-              </Pressable>
-            )}
+        <View style={styles.controlsTopRow}>
+          <Text style={styles.controlsSubtitle}>
+            Showing 1-month plan history ({rangeLabel})
+          </Text>
+          {selectedDate !== todayLocalDate && (
             <Pressable
-              onPress={() => onChangeYear(selectedYear + 1)}
-              style={styles.yearNavBtn}
-              hitSlop={8}
-              accessibilityLabel="Next year"
+              onPress={() => onSelectDate(todayLocalDate)}
+              style={styles.todayJumpBtn}
             >
-              <ChevronRight size={18} color={Colors.textPrimary} />
+              <Text style={styles.todayJumpText}>Today</Text>
             </Pressable>
-          </View>
+          )}
         </View>
 
-        {/* Quick Month Navigation Chips (Jan - Dec) */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.monthChipsRow}
-        >
-          {SHORT_MONTHS.map((label, idx) => {
-            const isActive = focusedMonth === idx;
-            const isCurrentM = selectedYear === currentYear && idx === currentMonthIdx;
-            return (
-              <Pressable
-                key={label}
-                onPress={() => setFocusedMonth(isActive ? null : idx)}
-                style={[
-                  styles.monthChip,
-                  isActive && styles.monthChipActive,
-                  isCurrentM && !isActive && styles.monthChipCurrent,
-                ]}
-              >
-                <Text style={[styles.monthChipText, isActive && styles.monthChipTextActive]}>
-                  {label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Legend */}
         <View style={styles.legendRow}>
           <View style={styles.legendItem}>
             <View style={[styles.legendDot, { backgroundColor: '#7AE69E' }]} />
@@ -197,7 +137,12 @@ export const YearlyWorkoutCalendar: React.FC<YearlyWorkoutCalendarProps> = ({
             <Text style={styles.legendText}>Not Completed</Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: '#FF6243' }]} />
+            <View
+              style={[
+                styles.legendDot,
+                { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: '#FF6243' },
+              ]}
+            />
             <Text style={styles.legendText}>Today</Text>
           </View>
           <View style={styles.legendItem}>
@@ -207,24 +152,25 @@ export const YearlyWorkoutCalendar: React.FC<YearlyWorkoutCalendarProps> = ({
         </View>
       </View>
 
-      {/* 3. Full-Year 12-Month Grid */}
+      {/* 3. Rolling 1-Month Calendar Grid (only relevant month(s)) */}
       <View style={[styles.monthsGrid, columns > 1 && styles.monthsGridMulti]}>
         {months.map((month) => {
           const isCurrentMonth =
-            selectedYear === currentYear && month.monthIndex === currentMonthIdx;
+            month.year === currentYear && month.monthIndex === currentMonthIdx;
 
           return (
             <View
               key={`${month.year}-${month.monthIndex}`}
               style={[
                 styles.monthCard,
-                columns === 2 && styles.monthCardTwoCol,
-                columns === 3 && styles.monthCardThreeCol,
+                columns === 2 && months.length > 1 && styles.monthCardTwoCol,
                 isCurrentMonth && styles.monthCardCurrent,
               ]}
             >
               <View style={styles.monthCardHeader}>
-                <Text style={styles.monthTitle}>{month.monthName}</Text>
+                <Text style={styles.monthTitle}>
+                  {month.monthName} {month.year}
+                </Text>
                 {isCurrentMonth && (
                   <View style={styles.currentMonthBadge}>
                     <Text style={styles.currentMonthBadgeText}>CURRENT</Text>
@@ -248,11 +194,13 @@ export const YearlyWorkoutCalendar: React.FC<YearlyWorkoutCalendarProps> = ({
                     return <View key={`${month.monthIndex}-empty-${cellIdx}`} style={styles.dayCellSlot} />;
                   }
 
+                  const isBeforeWindow = cell.dateStr < oneMonthAgo;
                   const relation = compareLocalDates(cell.dateStr, todayLocalDate);
                   const isTodayCell = relation === 'today';
                   const isFutureCell = relation === 'future';
                   const isSelectedCell = cell.dateStr === selectedDate;
                   const isCompleted =
+                    !isBeforeWindow &&
                     !isFutureCell &&
                     isDateWorkoutCompleted(
                       cell.dateStr,
@@ -264,12 +212,13 @@ export const YearlyWorkoutCalendar: React.FC<YearlyWorkoutCalendarProps> = ({
                   return (
                     <View key={cell.dateStr} style={styles.dayCellSlot}>
                       <Pressable
+                        disabled={isBeforeWindow}
                         onPress={() => onSelectDate(cell.dateStr!)}
                         style={[
                           styles.dayCircle,
-                          relation === 'past' && !isCompleted && styles.dayCircleMissed,
+                          !isBeforeWindow && relation === 'past' && !isCompleted && styles.dayCircleMissed,
                           isCompleted && styles.dayCircleCompleted,
-                          isFutureCell && styles.dayCircleFuture,
+                          (isFutureCell || isBeforeWindow) && styles.dayCircleFuture,
                           isTodayCell && styles.dayCircleToday,
                           isSelectedCell && styles.dayCircleSelected,
                         ]}
@@ -279,7 +228,7 @@ export const YearlyWorkoutCalendar: React.FC<YearlyWorkoutCalendarProps> = ({
                           style={[
                             styles.dayText,
                             isCompleted && styles.dayTextCompleted,
-                            isFutureCell && styles.dayTextFuture,
+                            (isFutureCell || isBeforeWindow) && styles.dayTextFuture,
                             isTodayCell && styles.dayTextToday,
                             isSelectedCell && styles.dayTextSelected,
                           ]}
@@ -321,12 +270,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+    flex: 1,
+    paddingRight: 8,
   },
   overviewEyebrow: {
     color: '#7AE69E',
     fontSize: 10.5,
     fontFamily: Typography.fontFamilies.sansBold,
-    letterSpacing: 0.8,
+    letterSpacing: 0.7,
+    flexShrink: 1,
   },
   overviewPctBadge: {
     backgroundColor: 'rgba(122, 230, 158, 0.14)',
@@ -379,81 +331,30 @@ const styles = StyleSheet.create({
     borderColor: '#263029',
     marginBottom: 12,
   },
-  yearNavRow: {
+  controlsTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  yearNavBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    backgroundColor: '#1E2621',
-    borderWidth: 1,
-    borderColor: '#2C3730',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  yearCenterWrap: {
-    alignItems: 'center',
-  },
-  yearTitle: {
-    color: Colors.textPrimary,
-    fontSize: Typography.fontSizes.lg,
-    fontFamily: Typography.fontFamilies.serif,
-  },
-  yearSub: {
-    color: Colors.textSecondary,
-    fontSize: 10.5,
-    fontFamily: Typography.fontFamilies.sansMedium,
-  },
-  yearRightControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
+    marginBottom: 8,
+  },
+  controlsSubtitle: {
+    color: Colors.textSecondary,
+    fontSize: 11.5,
+    fontFamily: Typography.fontFamilies.sansMedium,
+    flex: 1,
   },
   todayJumpBtn: {
     backgroundColor: 'rgba(122, 230, 158, 0.14)',
     borderWidth: 1,
     borderColor: 'rgba(122, 230, 158, 0.36)',
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: 10,
   },
   todayJumpText: {
     color: '#7AE69E',
     fontSize: 11,
-    fontFamily: Typography.fontFamilies.sansBold,
-  },
-  monthChipsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingBottom: 10,
-  },
-  monthChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-    backgroundColor: '#1C231E',
-    borderWidth: 1,
-    borderColor: '#28322B',
-  },
-  monthChipActive: {
-    backgroundColor: '#2F4F3D',
-    borderColor: '#7AE69E',
-  },
-  monthChipCurrent: {
-    borderColor: 'rgba(255, 98, 67, 0.55)',
-  },
-  monthChipText: {
-    color: Colors.textSecondary,
-    fontSize: 11,
-    fontFamily: Typography.fontFamilies.sansMedium,
-  },
-  monthChipTextActive: {
-    color: '#FFFFFF',
     fontFamily: Typography.fontFamilies.sansBold,
   },
   legendRow: {
@@ -498,9 +399,6 @@ const styles = StyleSheet.create({
   },
   monthCardTwoCol: {
     width: '48.8%',
-  },
-  monthCardThreeCol: {
-    width: '32.2%',
   },
   monthCardCurrent: {
     borderColor: '#364E3E',
@@ -573,7 +471,7 @@ const styles = StyleSheet.create({
   },
   dayCircleFuture: {
     backgroundColor: 'transparent',
-    opacity: 0.36,
+    opacity: 0.32,
   },
   dayCircleToday: {
     borderWidth: 2,

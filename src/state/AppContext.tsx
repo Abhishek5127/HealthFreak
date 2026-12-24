@@ -1742,13 +1742,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Load cached completionsByDate on mount & watch for local midnight rollover
   useEffect(() => {
+    const pruneBeforeCutoff = (
+      map: Record<string, Record<string, boolean>>,
+      todayStr: string
+    ): Record<string, Record<string, boolean>> => {
+      const [y, m, d] = todayStr.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      const targetMonth = dt.getMonth() - 1;
+      dt.setMonth(targetMonth);
+      if (dt.getMonth() !== ((targetMonth % 12) + 12) % 12) dt.setDate(0);
+      const cutoff = getLocalDateString(dt);
+      const pruned: Record<string, Record<string, boolean>> = {};
+      for (const [k, v] of Object.entries(map)) {
+        if (k >= cutoff) pruned[k] = v;
+      }
+      return pruned;
+    };
+
     let mounted = true;
     AppStorage.getCompletionsByDate().then((cached) => {
       if (!mounted || !cached || Object.keys(cached).length === 0) return;
-      const merged = { ...cached, ...completionsByDateRef.current };
+      const todayKey = getLocalDateString();
+      const merged = pruneBeforeCutoff({ ...cached, ...completionsByDateRef.current }, todayKey);
       completionsByDateRef.current = merged;
       setCompletionsByDate(merged);
-      const todayKey = getLocalDateString();
+      AppStorage.setCompletionsByDate(merged).catch(() => {});
       const todayMap = merged[todayKey] || {};
       setActivities((prev) => {
         const updated = prev.map((act) => ({ ...act, completed: Boolean(todayMap[act.id]) }));
@@ -1783,16 +1801,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const fetchHabitHistoryForYear = useCallback(async (year: number) => {
     if (fetchedHabitYearsRef.current.has(year)) return;
     try {
-      const res = await fetchWithAuth(`${getBackendBaseUrl()}/api/health/habit-history?year=${year}`);
+      const todayStr = getLocalDateString();
+      const res = await fetchWithAuth(`${getBackendBaseUrl()}/api/health/habit-history?today=${todayStr}`);
       if (!res.ok) return;
       const data = await res.json();
       if (data?.success && Array.isArray(data.logs)) {
-        const nextMap: Record<string, Record<string, boolean>> = { ...completionsByDateRef.current };
+        const cutoff = typeof data.startDate === 'string' ? data.startDate : '';
+        const nextMap: Record<string, Record<string, boolean>> = {};
+        for (const [k, v] of Object.entries(completionsByDateRef.current)) {
+          if (!cutoff || k >= cutoff) nextMap[k] = v;
+        }
         for (const h of data.logs) {
           if (!h?.local_date || !h?.habit_key) continue;
           const dKey = String(h.local_date).slice(0, 10);
-          if (!nextMap[dKey]) nextMap[dKey] = {};
-          nextMap[dKey][String(h.habit_key)] = Boolean(h.completed);
+          if (!cutoff || dKey >= cutoff) {
+            if (!nextMap[dKey]) nextMap[dKey] = {};
+            nextMap[dKey][String(h.habit_key)] = Boolean(h.completed);
+          }
         }
         fetchedHabitYearsRef.current.add(year);
         completionsByDateRef.current = nextMap;

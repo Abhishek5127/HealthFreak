@@ -229,25 +229,21 @@ healthRouter.post('/habit', authenticateSupabaseToken as any, async (req: Reques
 
 /**
  * GET /api/health/habit-history
- * Fetches date-wise workout/habit completion records for a year or date range.
+ * Fetches date-wise workout/habit completion records for the last 1 month up to today,
+ * and prunes any older records from `habit_logs`.
  */
 healthRouter.get('/habit-history', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as AuthenticatedRequest).userId!;
-    const yearParam = typeof req.query.year === 'string' && /^\d{4}$/.test(req.query.year)
-      ? req.query.year
-      : String(new Date().getFullYear());
-    const startDate =
-      typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate)
-        ? req.query.startDate
-        : `${yearParam}-01-01`;
-    const endDate =
-      typeof req.query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.endDate)
-        ? req.query.endDate
-        : `${yearParam}-12-31`;
+    const todayDate =
+      typeof req.query.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.today)
+        ? req.query.today
+        : BulkSyncService.getTodayInTimezone('Asia/Kolkata');
+    const cutoffDate = SupabaseDb.getOneMonthAgoDate(todayDate);
 
-    const logs = await SupabaseDb.getHabitLogsForRange(userId, startDate, endDate);
-    res.json({ success: true, startDate, endDate, logs });
+    await SupabaseDb.pruneHabitLogsBefore(userId, cutoffDate);
+    const logs = await SupabaseDb.getHabitLogsForRange(userId, cutoffDate, todayDate);
+    res.json({ success: true, startDate: cutoffDate, endDate: todayDate, logs });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Error fetching habit history' });
   }
