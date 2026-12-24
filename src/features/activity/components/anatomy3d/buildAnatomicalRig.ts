@@ -36,6 +36,27 @@ export interface CableRigProps {
   handleR: THREE.Group;
 }
 
+export interface SmithMachineProps {
+  root: THREE.Group;
+  barCarriage: THREE.Group;
+}
+
+export interface LeverChestMachineProps {
+  root: THREE.Group;
+  backrestPivot: THREE.Group;
+  armPivot: THREE.Group;
+  handleL: THREE.Object3D;
+  handleR: THREE.Object3D;
+}
+
+export interface PecDeckMachineProps {
+  root: THREE.Group;
+  armL: THREE.Group;
+  armR: THREE.Group;
+  handleL: THREE.Object3D;
+  handleR: THREE.Object3D;
+}
+
 export interface AnatomicalRig {
   root: THREE.Group;
   pelvis: THREE.Bone;
@@ -48,15 +69,22 @@ export interface AnatomicalRig {
   bindPoses: Record<string, BoneBindPose>;
   props: {
     floorPad: THREE.Group;
+    clockMarkers: THREE.Group;
     bench: THREE.Group;
     benchBackrestPivot: THREE.Group;
+    benchRearPost: THREE.Mesh;
+    benchDeclineRoller: THREE.Group;
     barbell: THREE.Group;
     ezBar: THREE.Group;
     dumbbellL: THREE.Group;
     dumbbellR: THREE.Group;
     pullupBar: THREE.Group;
     dipBars: THREE.Group;
+    rowPole: THREE.Group;
     cableRig: CableRigProps;
+    smithMachine: SmithMachineProps;
+    leverChestMachine: LeverChestMachineProps;
+    pecDeckMachine: PecDeckMachineProps;
   };
   /** Optional material overrides per anatomical region */
   muscleMaterials: Partial<Record<MuscleRegionId, THREE.MeshPhongMaterial>>;
@@ -283,6 +311,23 @@ export async function buildAnatomicalRig(scene: THREE.Scene): Promise<Anatomical
     })
   );
   addPropMesh(floorPad, ringGeo, ringMat, [0, 0.002, 0], [Math.PI / 2, 0, 0]);
+
+  const clockMarkers = new THREE.Group();
+  const clockTickGeo = track(new THREE.BoxGeometry(0.022, 0.005, 0.11));
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const r = 0.98;
+    addPropMesh(
+      clockMarkers,
+      clockTickGeo,
+      ringMat,
+      [Math.sin(a) * r, 0.005, Math.cos(a) * r],
+      [0, a, 0]
+    );
+  }
+  addPropMesh(clockMarkers, track(new THREE.CylinderGeometry(0.045, 0.045, 0.005, 16)), ringMat, [0, 0.004, 0]);
+  clockMarkers.visible = false;
+  floorPad.add(clockMarkers);
   propsGroup.add(floorPad);
 
   const bench = new THREE.Group();
@@ -302,11 +347,19 @@ export async function buildAnatomicalRig(scene: THREE.Scene): Promise<Anatomical
   );
   // Front fixed seat cushion & support frame
   addPropMesh(bench, track(new THREE.BoxGeometry(0.28, 0.068, 0.42)), leatherMat, [0, 0.445, 0.21]);
-  addPropMesh(bench, track(new THREE.BoxGeometry(0.06, 0.41, 0.06)), frameMat, [0, 0.21, -0.58]);
+  const benchRearPost = addPropMesh(bench, track(new THREE.BoxGeometry(0.06, 0.41, 0.06)), frameMat, [0, 0.21, -0.58]);
   addPropMesh(bench, track(new THREE.BoxGeometry(0.06, 0.41, 0.06)), frameMat, [0, 0.21, 0.34]);
-  addPropMesh(bench, track(new THREE.BoxGeometry(0.055, 0.055, 0.98)), frameMat, [0, 0.39, -0.12]);
+  // Lower horizontal spine beam to base level (y = 0.12) so decline backrests & bodies never hit a mid-air rail
+  addPropMesh(bench, track(new THREE.BoxGeometry(0.055, 0.055, 0.98)), frameMat, [0, 0.12, -0.12]);
   addPropMesh(bench, track(new THREE.BoxGeometry(0.42, 0.045, 0.08)), frameMat, [0, 0.025, -0.58]);
   addPropMesh(bench, track(new THREE.BoxGeometry(0.42, 0.045, 0.08)), frameMat, [0, 0.025, 0.34]);
+
+  // Decline leg-lock ankle roller (visible when benchTiltRad < -0.05)
+  const benchDeclineRoller = new THREE.Group();
+  addPropMesh(benchDeclineRoller, track(new THREE.BoxGeometry(0.045, 0.16, 0.045)), frameMat, [0, 0.48, 0.44]);
+  addPropMesh(benchDeclineRoller, track(new THREE.CylinderGeometry(0.052, 0.052, 0.38, 16)), leatherMat, [0, 0.56, 0.46], [0, 0, Math.PI / 2]);
+  benchDeclineRoller.visible = false;
+  bench.add(benchDeclineRoller);
 
   // Articulated backrest pivoting from z = -0.02 toward head (-Z) or upright (+Y)
   const benchBackrestPivot = new THREE.Group();
@@ -390,14 +443,16 @@ export async function buildAnatomicalRig(scene: THREE.Scene): Promise<Anatomical
   // Pull-Up Station: tall crossbar + sturdy matte uprights
   const pullupBar = new THREE.Group();
   const barTopGeo = track(new THREE.CylinderGeometry(0.017, 0.017, 1.24, 16));
-  const uprightGeo = track(new THREE.BoxGeometry(0.055, 2.22, 0.055));
-  const footGeo = track(new THREE.BoxGeometry(0.07, 0.04, 0.72));
-  addPropMesh(pullupBar, barTopGeo, chromeMat, [0, 2.18, 0.02], [0, 0, Math.PI / 2]);
+  const uprightGeo = track(new THREE.BoxGeometry(0.055, 2.30, 0.055));
+  const footGeo = track(new THREE.BoxGeometry(0.07, 0.04, 0.86));
+  // Cantilever chrome pull-up bar well forward (z=+0.10, y=2.24) while placing rear frame far behind at z=-0.34 so head/skull never hit steel
+  addPropMesh(pullupBar, barTopGeo, chromeMat, [0, 2.24, 0.10], [0, 0, Math.PI / 2]);
   for (const s of [-1, 1] as const) {
-    addPropMesh(pullupBar, uprightGeo, frameMat, [s * 0.60, 1.11, -0.02]);
+    addPropMesh(pullupBar, uprightGeo, frameMat, [s * 0.60, 1.15, -0.34]);
+    addPropMesh(pullupBar, track(new THREE.BoxGeometry(0.05, 0.05, 0.48)), frameMat, [s * 0.60, 2.24, -0.12]);
     addPropMesh(pullupBar, footGeo, frameMat, [s * 0.60, 0.02, -0.14]);
   }
-  addPropMesh(pullupBar, track(new THREE.BoxGeometry(1.24, 0.05, 0.05)), frameMat, [0, 2.20, -0.02]);
+  addPropMesh(pullupBar, track(new THREE.BoxGeometry(1.24, 0.05, 0.05)), frameMat, [0, 2.30, -0.34]);
   pullupBar.visible = false;
   propsGroup.add(pullupBar);
 
@@ -413,6 +468,15 @@ export async function buildAnatomicalRig(scene: THREE.Scene): Promise<Anatomical
   addPropMesh(dipBars, track(new THREE.BoxGeometry(0.60, 0.05, 0.05)), frameMat, [0, 0.04, -0.26]);
   dipBars.visible = false;
   propsGroup.add(dipBars);
+
+  // Vertical Row / Anchor Pole + Wide Horizontal T-Bar Crossbar (distinguishes standard wide vs close-grip center bodyweight row)
+  const rowPole = new THREE.Group();
+  addPropMesh(rowPole, track(new THREE.CylinderGeometry(0.24, 0.26, 0.04, 24)), frameMat, [0, 0.02, 0.48]);
+  addPropMesh(rowPole, track(new THREE.CylinderGeometry(0.028, 0.028, 2.08, 18)), chromeMat, [0, 1.04, 0.48]);
+  addPropMesh(rowPole, track(new THREE.CylinderGeometry(0.036, 0.036, 0.34, 18)), leatherMat, [0, 1.18, 0.48]);
+  addPropMesh(rowPole, track(new THREE.CylinderGeometry(0.018, 0.018, 0.72, 16)), chromeMat, [0, 1.18, 0.48], [0, 0, Math.PI / 2]);
+  rowPole.visible = false;
+  propsGroup.add(rowPole);
 
   // Modular Cable Tower + Dynamic Taut Cables + Handles
   const cableRoot = new THREE.Group();
@@ -454,6 +518,103 @@ export async function buildAnatomicalRig(scene: THREE.Scene): Promise<Anatomical
   const handleR = buildCableHandle();
   cableRoot.visible = false;
   propsGroup.add(cableRoot);
+
+  // === SMITH MACHINE (Guided Twin-Rail Rack + Sliding Carriage Bar) ===
+  const smithRoot = new THREE.Group();
+  const guideX = 0.56;
+  const railZ = -0.26;
+  for (const s of [-1, 1] as const) {
+    // Base floor rails & side frame
+    addPropMesh(smithRoot, track(new THREE.BoxGeometry(0.07, 0.045, 1.16)), frameMat, [s * 0.65, 0.022, -0.24]);
+    // Front/main upright & rear support post
+    addPropMesh(smithRoot, track(new THREE.BoxGeometry(0.065, 2.08, 0.065)), frameMat, [s * 0.65, 1.04, -0.22]);
+    addPropMesh(smithRoot, track(new THREE.BoxGeometry(0.055, 2.08, 0.055)), frameMat, [s * 0.65, 1.04, -0.76]);
+    addPropMesh(smithRoot, track(new THREE.BoxGeometry(0.06, 0.06, 0.56)), frameMat, [s * 0.65, 2.06, -0.49]);
+    // Chrome vertical guide rail & linear bearing safety stop
+    addPropMesh(smithRoot, track(new THREE.CylinderGeometry(0.015, 0.015, 2.04, 14)), chromeMat, [s * guideX, 1.04, railZ]);
+    addPropMesh(smithRoot, track(new THREE.CylinderGeometry(0.032, 0.032, 0.06, 14)), collarMat, [s * guideX, 0.66, railZ]);
+  }
+  // Top overhead crossbar & rear weight-storage brace
+  addPropMesh(smithRoot, track(new THREE.BoxGeometry(1.38, 0.065, 0.075)), frameMat, [0, 2.08, -0.24]);
+  addPropMesh(smithRoot, track(new THREE.BoxGeometry(1.38, 0.055, 0.06)), frameMat, [0, 2.06, -0.76]);
+  addPropMesh(smithRoot, track(new THREE.BoxGeometry(1.38, 0.05, 0.06)), frameMat, [0, 0.05, -0.76]);
+
+  const smithBarCarriage = new THREE.Group();
+  smithBarCarriage.position.set(0, 1.05, railZ);
+  addPropMesh(smithBarCarriage, track(new THREE.CylinderGeometry(0.016, 0.016, 1.66, 16)), chromeMat, [0, 0, 0], [0, 0, Math.PI / 2]);
+  const sleeveGeo = track(new THREE.CylinderGeometry(0.034, 0.034, 0.14, 16));
+  for (const s of [-1, 1] as const) {
+    addPropMesh(smithBarCarriage, sleeveGeo, frameMat, [s * guideX, 0, 0]);
+    addPropMesh(smithBarCarriage, bigPlateGeo, plateMat, [s * 0.69, 0, 0], [0, 0, Math.PI / 2]);
+    addPropMesh(smithBarCarriage, smallPlateGeo, plateMat, [s * 0.74, 0, 0], [0, 0, Math.PI / 2]);
+    addPropMesh(smithBarCarriage, collarGeo, collarMat, [s * 0.645, 0, 0], [0, 0, Math.PI / 2]);
+  }
+  smithRoot.add(smithBarCarriage);
+  smithRoot.visible = false;
+  propsGroup.add(smithRoot);
+
+  // === LEVER CHEST PRESS / INCLINE LEVER PRESS MACHINE ===
+  const leverChestRoot = new THREE.Group();
+  addPropMesh(leverChestRoot, track(new THREE.BoxGeometry(0.56, 0.045, 1.06)), frameMat, [0, 0.022, -0.10]);
+  addPropMesh(leverChestRoot, track(new THREE.BoxGeometry(0.08, 1.66, 0.08)), frameMat, [0, 0.84, -0.56]);
+  addPropMesh(leverChestRoot, track(new THREE.BoxGeometry(0.08, 0.07, 0.60)), frameMat, [0, 1.66, -0.28]);
+  addPropMesh(leverChestRoot, track(new THREE.BoxGeometry(0.68, 0.06, 0.06)), frameMat, [0, 1.66, -0.02]);
+  // Seat cushion & post
+  addPropMesh(leverChestRoot, track(new THREE.BoxGeometry(0.30, 0.065, 0.38)), leatherMat, [0, 0.445, 0.16]);
+  addPropMesh(leverChestRoot, track(new THREE.BoxGeometry(0.06, 0.41, 0.06)), frameMat, [0, 0.22, 0.20]);
+  const leverBackrestPivot = new THREE.Group();
+  leverBackrestPivot.position.set(0, 0.445, -0.02);
+  addPropMesh(leverBackrestPivot, track(new THREE.BoxGeometry(0.28, 0.068, 0.78)), leatherMat, [0, 0, -0.40]);
+  addPropMesh(leverBackrestPivot, track(new THREE.BoxGeometry(0.055, 0.045, 0.70)), frameMat, [0, -0.05, -0.36]);
+  leverChestRoot.add(leverBackrestPivot);
+
+  const leverArmPivot = new THREE.Group();
+  leverArmPivot.position.set(0, 1.66, -0.02);
+  const leverHandleL = new THREE.Object3D();
+  const leverHandleR = new THREE.Object3D();
+  for (const [s, handleObj] of [[1, leverHandleL], [-1, leverHandleR]] as const) {
+    addPropMesh(leverArmPivot, track(new THREE.BoxGeometry(0.045, 0.76, 0.045)), frameMat, [s * 0.32, -0.38, 0.06]);
+    addPropMesh(leverArmPivot, track(new THREE.CylinderGeometry(0.017, 0.017, 0.16, 12)), chromeMat, [s * 0.25, -0.74, 0.10], [0, 0, Math.PI / 2]);
+    // Rear plate horn & loaded plates
+    addPropMesh(leverArmPivot, track(new THREE.CylinderGeometry(0.015, 0.015, 0.26, 12)), chromeMat, [s * 0.37, -0.22, -0.14], [0, 0, Math.PI / 2]);
+    addPropMesh(leverArmPivot, bigPlateGeo, plateMat, [s * 0.42, -0.22, -0.14], [0, 0, Math.PI / 2]);
+    addPropMesh(leverArmPivot, collarGeo, collarMat, [s * 0.455, -0.22, -0.14], [0, 0, Math.PI / 2]);
+    handleObj.position.set(s * 0.24, -0.74, 0.12);
+    leverArmPivot.add(handleObj);
+  }
+  leverChestRoot.add(leverArmPivot);
+  leverChestRoot.visible = false;
+  propsGroup.add(leverChestRoot);
+
+  // === PEC-DECK / LEVER SEATED FLY MACHINE (NO DUMBBELLS) ===
+  const pecDeckRoot = new THREE.Group();
+  addPropMesh(pecDeckRoot, track(new THREE.BoxGeometry(0.56, 0.045, 1.14)), frameMat, [0, 0.022, -0.16]);
+  addPropMesh(pecDeckRoot, track(new THREE.BoxGeometry(0.28, 1.50, 0.22)), plateMat, [0, 0.76, -0.62]);
+  addPropMesh(pecDeckRoot, track(new THREE.BoxGeometry(0.20, 0.90, 0.16)), frameMat, [0, 0.64, -0.62]);
+  addPropMesh(pecDeckRoot, track(new THREE.BoxGeometry(0.08, 0.06, 0.68)), frameMat, [0, 1.56, -0.30]);
+  addPropMesh(pecDeckRoot, track(new THREE.BoxGeometry(0.90, 0.055, 0.06)), frameMat, [0, 1.56, 0.04]);
+  // Upright seat + vertical backrest pad positioned cleanly behind character's back
+  addPropMesh(pecDeckRoot, track(new THREE.BoxGeometry(0.32, 0.065, 0.38)), leatherMat, [0, 0.445, 0.18]);
+  addPropMesh(pecDeckRoot, track(new THREE.BoxGeometry(0.06, 0.42, 0.06)), frameMat, [0, 0.22, 0.22]);
+  addPropMesh(pecDeckRoot, track(new THREE.BoxGeometry(0.26, 0.78, 0.065)), leatherMat, [0, 0.88, -0.11], [-0.04, 0, 0]);
+
+  const buildPecArm = (s: 1 | -1) => {
+    const arm = new THREE.Group();
+    arm.position.set(s * 0.42, 1.54, 0.04);
+    addPropMesh(arm, track(new THREE.BoxGeometry(0.045, 0.045, 0.42)), frameMat, [0, 0, 0.21]);
+    addPropMesh(arm, track(new THREE.BoxGeometry(0.042, 0.56, 0.042)), frameMat, [0, -0.28, 0.40]);
+    addPropMesh(arm, track(new THREE.CylinderGeometry(0.032, 0.032, 0.20, 12)), leatherMat, [s * -0.03, -0.44, 0.38]);
+    addPropMesh(arm, track(new THREE.CylinderGeometry(0.015, 0.015, 0.22, 12)), chromeMat, [s * -0.04, -0.50, 0.44]);
+    const handle = new THREE.Object3D();
+    handle.position.set(s * -0.04, -0.50, 0.44);
+    arm.add(handle);
+    pecDeckRoot.add(arm);
+    return { arm, handle };
+  };
+  const pecLeft = buildPecArm(1);
+  const pecRight = buildPecArm(-1);
+  pecDeckRoot.visible = false;
+  propsGroup.add(pecDeckRoot);
 
   const updateMuscleHighlights = (
     _primary: Set<MuscleRegionId>,
@@ -500,14 +661,18 @@ export async function buildAnatomicalRig(scene: THREE.Scene): Promise<Anatomical
     bindPoses,
     props: {
       floorPad,
+      clockMarkers,
       bench,
       benchBackrestPivot,
+      benchRearPost,
+      benchDeclineRoller,
       barbell,
       ezBar,
       dumbbellL,
       dumbbellR,
       pullupBar,
       dipBars,
+      rowPole,
       cableRig: {
         root: cableRoot,
         tower: cableTower,
@@ -519,6 +684,24 @@ export async function buildAnatomicalRig(scene: THREE.Scene): Promise<Anatomical
         cableLineR,
         handleL,
         handleR,
+      },
+      smithMachine: {
+        root: smithRoot,
+        barCarriage: smithBarCarriage,
+      },
+      leverChestMachine: {
+        root: leverChestRoot,
+        backrestPivot: leverBackrestPivot,
+        armPivot: leverArmPivot,
+        handleL: leverHandleL,
+        handleR: leverHandleR,
+      },
+      pecDeckMachine: {
+        root: pecDeckRoot,
+        armL: pecLeft.arm,
+        armR: pecRight.arm,
+        handleL: pecLeft.handle,
+        handleR: pecRight.handle,
       },
     },
     muscleMaterials,

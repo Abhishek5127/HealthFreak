@@ -1,6 +1,7 @@
 import { SupabaseDb } from '../../db/supabaseClient.js';
 import { healthMemoryStore } from '../../db/healthMemoryStore.js';
 import { db } from '../../db/index.js';
+import { CoachContextService } from '../../services/coachContextService.js';
 
 export interface PurgeResult {
   success: boolean;
@@ -256,6 +257,7 @@ export class MemoryPurgeService {
 
     // F4: Purge in-memory stores in the same function call
     this.purgeInMemory(userId, issueId, result.issueTitle);
+    CoachContextService.invalidateUserCache(userId);
 
     return result;
   }
@@ -306,6 +308,7 @@ export class MemoryPurgeService {
         facts.filter((f) => f.key.toLowerCase() !== factKey.toLowerCase())
       );
     }
+    CoachContextService.invalidateUserCache(userId);
 
     return { success: true, count };
   }

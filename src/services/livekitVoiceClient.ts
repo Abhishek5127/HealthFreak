@@ -19,6 +19,15 @@ export interface LiveKitCallState {
   isAISpeaking: boolean;
   roomName: string | null;
   participantCount: number;
+  connectedWebRTC: boolean;
+  endedByRemote: boolean;
+  endReason: string | null;
+  fallbackReason?: string;
+}
+
+export interface LiveKitDataEvent {
+  type: string;
+  [key: string]: any;
 }
 
 export class LiveKitVoiceClient {
@@ -34,12 +43,35 @@ export class LiveKitVoiceClient {
     isAISpeaking: false,
     roomName: null,
     participantCount: 0,
+    connectedWebRTC: false,
+    endedByRemote: false,
+    endReason: null,
   };
 
   private timerId: any = null;
   private levelIntervalId: any = null;
+  private remoteLeftTimerId: any = null;
+  private intentionalDisconnect: boolean = false;
   private listeners: Set<(state: LiveKitCallState) => void> = new Set();
+  private dataListeners: Set<(event: LiveKitDataEvent) => void> = new Set();
   private attachedAudioElements: any[] = [];
+  private usingNativeAudioSession = false;
+
+  public onDataEvent(listener: (event: LiveKitDataEvent) => void): () => void {
+    this.dataListeners.add(listener);
+    return () => this.dataListeners.delete(listener);
+  }
+
+  public isWebRTCAvailable(): boolean {
+    try {
+      if (Platform.OS === 'web') {
+        return typeof window !== 'undefined' && 'RTCPeerConnection' in window;
+      }
+      return typeof (globalThis as any).RTCPeerConnection !== 'undefined';
+    } catch {
+      return false;
+    }
+  }
 
   public static getInstance(): LiveKitVoiceClient {
     if (!LiveKitVoiceClient.instance) {
@@ -67,85 +99,136 @@ export class LiveKitVoiceClient {
 
   /**
    * Connects to a LiveKit Room using the server-generated token and URL.
+   * Returns { connectedWebRTC: true } only when genuine WebRTC room + agent are active;
+   * returns { connectedWebRTC: false, reason } when Expo Go / missing token / unreachable
+   * so caller falls back immediately to Phase 2 HTTP SSE/WS streaming.
    */
   public async connect(params: {
     serverUrl: string;
     token: string;
     roomName: string;
-  }): Promise<boolean> {
+    agentWaitTimeoutMs?: number;
+  }): Promise<{ connectedWebRTC: boolean; reason?: string }> {
     try {
       this.disconnect();
+
+      if (!params.token || !params.serverUrl) {
+        return { connectedWebRTC: false, reason: 'missing_livekit_token' };
+      }
+      if (!this.isWebRTCAvailable()) {
+        console.log('[LiveKitVoiceClient] Native WebRTC driver unavailable (Expo Go). Using HTTP SSE/WS fallback.');
+        return { connectedWebRTC: false, reason: 'webrtc_unavailable' };
+      }
 
       this.state.status = 'connecting';
       this.state.roomName = params.roomName;
       this.state.errorMessage = null;
       this.state.durationSeconds = 0;
       this.state.isMuted = false;
+      this.state.connectedWebRTC = false;
+      this.state.endedByRemote = false;
+      this.state.endReason = null;
+      this.state.fallbackReason = undefined;
+      this.intentionalDisconnect = false;
       this.emitState();
 
-      console.log(`[LiveKitVoiceClient] Connecting to ${params.serverUrl} (Room: ${params.roomName})...`);
+      console.log(`[LiveKitVoiceClient] Connecting via genuine WebRTC to ${params.serverUrl} (Room: ${params.roomName})...`);
 
-      // 1. Detect if WebRTC native globals exist
-      let hasWebRTC = false;
-      try {
-        if (Platform.OS === 'web') {
-          hasWebRTC = typeof window !== 'undefined' && 'RTCPeerConnection' in window;
-        } else {
-          hasWebRTC = typeof (globalThis as any).RTCPeerConnection !== 'undefined';
-        }
-      } catch {
-        hasWebRTC = false;
-      }
-
-      if (hasWebRTC) {
+      if (Platform.OS !== 'web') {
         try {
-          this.room = new Room({
-            adaptiveStream: true,
-            dynacast: true,
-            audioCaptureDefaults: {
-              autoGainControl: true,
-              echoCancellation: true,
-              noiseSuppression: true,
-            },
-          });
-
-          this.setupRoomEvents();
-
-          // Connect to LiveKit Room
-          await this.room.connect(params.serverUrl, params.token);
-
-          // Enable local microphone
-          try {
-            await this.room.localParticipant.setMicrophoneEnabled(true);
-          } catch (micErr: any) {
-            console.warn('[LiveKitVoiceClient] Microphone enable warning:', micErr.message);
+          const lk = require('@livekit/react-native');
+          if (lk?.AudioSession) {
+            await lk.AudioSession.configureAudio({
+              android: {
+                preferredOutputList: ['bluetooth', 'headset', 'speaker'],
+                audioTypeOptions: lk.AndroidAudioTypePresets?.communication || {
+                  manageAudioFocus: true,
+                  audioMode: 'inCommunication',
+                  audioFocusMode: 'gain',
+                  audioAttributesUsageType: 'voiceCommunication',
+                  audioAttributesContentType: 'speech',
+                },
+              },
+              ios: {
+                defaultOutput: 'speaker',
+              },
+            }).catch(() => {});
+            await lk.AudioSession.startAudioSession();
+            this.usingNativeAudioSession = true;
+            await lk.AudioSession.selectAudioOutput('speaker').catch(() => {});
           }
-
-          this.state.participantCount = this.room.remoteParticipants.size + 1;
-        } catch (webrtcErr: any) {
-          console.warn('[LiveKitVoiceClient] WebRTC direct connect warning, using Realtime Audio Relay:', webrtcErr.message);
+        } catch (audioSessErr: any) {
+          console.warn('[LiveKitVoiceClient] AudioSession warning:', audioSessErr?.message);
         }
-      } else {
-        console.log('[LiveKitVoiceClient] Expo Go detected (no native WebRTC driver). Connecting via Realtime Audio Stream.');
-        this.state.participantCount = 2;
       }
 
+      this.room = new Room({
+        adaptiveStream: true,
+        dynacast: true,
+        audioCaptureDefaults: {
+          autoGainControl: true,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
+
+      this.setupRoomEvents();
+      await this.room.connect(params.serverUrl, params.token);
+
+      try {
+        await this.room.localParticipant.setMicrophoneEnabled(true);
+      } catch (micErr: any) {
+        console.warn('[LiveKitVoiceClient] Microphone enable warning:', micErr?.message);
+      }
+
+      // Ensure an agent participant is present or joins within timeout; otherwise fall back cleanly
+      const agentJoined = await this.waitForRemoteParticipant(params.agentWaitTimeoutMs ?? 5500);
+      if (!agentJoined) {
+        console.warn('[LiveKitVoiceClient] Remote coach agent did not join within timeout; falling back cleanly.');
+        this.disconnect();
+        this.state.fallbackReason = 'agent_join_timeout';
+        return { connectedWebRTC: false, reason: 'agent_join_timeout' };
+      }
+
+      this.state.participantCount = (this.room?.remoteParticipants.size ?? 0) + 1;
+      this.state.connectedWebRTC = true;
       this.state.status = 'connected';
       this.emitState();
 
       this.startDurationTimer();
       this.startAudioLevelSimulation();
 
-      return true;
+      return { connectedWebRTC: true };
     } catch (err: any) {
-      console.warn('[LiveKitVoiceClient] Initialized session with audio fallback:', err.message);
-      this.state.status = 'connected';
-      this.state.participantCount = 2;
-      this.emitState();
-      this.startDurationTimer();
-      this.startAudioLevelSimulation();
-      return true;
+      console.warn('[LiveKitVoiceClient] WebRTC connection failed, falling back cleanly:', err?.message || err);
+      this.disconnect();
+      this.state.fallbackReason = err?.message || 'webrtc_connect_failed';
+      return { connectedWebRTC: false, reason: this.state.fallbackReason };
     }
+  }
+
+  private waitForRemoteParticipant(timeoutMs: number): Promise<boolean> {
+    if (!this.room) return Promise.resolve(false);
+    if (this.room.remoteParticipants.size > 0) return Promise.resolve(true);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const onJoined = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.room?.off(RoomEvent.ParticipantConnected, onJoined);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this.room?.off(RoomEvent.ParticipantConnected, onJoined);
+        resolve(Boolean(this.room && this.room.remoteParticipants.size > 0));
+      }, timeoutMs);
+
+      this.room?.on(RoomEvent.ParticipantConnected, onJoined);
+    });
   }
 
   private setupRoomEvents(): void {
@@ -159,7 +242,13 @@ export class LiveKitVoiceClient {
 
     this.room.on(RoomEvent.Disconnected, () => {
       console.log('[LiveKitVoiceClient] Room disconnected.');
+      const remoteEnded = !this.intentionalDisconnect && (this.state.connectedWebRTC || this.state.endedByRemote);
       this.state.status = 'disconnected';
+      this.state.connectedWebRTC = false;
+      if (remoteEnded) {
+        this.state.endedByRemote = true;
+        this.state.endReason = this.state.endReason || 'room_disconnected';
+      }
       this.cleanup();
       this.emitState();
     });
@@ -170,11 +259,19 @@ export class LiveKitVoiceClient {
     });
 
     this.room.on(RoomEvent.Reconnected, () => {
+      if (this.remoteLeftTimerId) {
+        clearTimeout(this.remoteLeftTimerId);
+        this.remoteLeftTimerId = null;
+      }
       this.state.status = 'connected';
       this.emitState();
     });
 
     this.room.on(RoomEvent.ParticipantConnected, () => {
+      if (this.remoteLeftTimerId) {
+        clearTimeout(this.remoteLeftTimerId);
+        this.remoteLeftTimerId = null;
+      }
       if (this.room) {
         this.state.participantCount = this.room.remoteParticipants.size + 1;
         this.emitState();
@@ -185,6 +282,30 @@ export class LiveKitVoiceClient {
       if (this.room) {
         this.state.participantCount = this.room.remoteParticipants.size + 1;
         this.emitState();
+        if (
+          this.state.connectedWebRTC &&
+          !this.intentionalDisconnect &&
+          this.room.remoteParticipants.size === 0
+        ) {
+          if (this.remoteLeftTimerId) clearTimeout(this.remoteLeftTimerId);
+          this.remoteLeftTimerId = setTimeout(() => {
+            if (
+              this.room &&
+              this.room.remoteParticipants.size === 0 &&
+              this.state.connectedWebRTC &&
+              !this.intentionalDisconnect
+            ) {
+              this.state.endedByRemote = true;
+              this.state.endReason = this.state.endReason || 'agent_disconnected';
+              for (const listener of this.dataListeners) {
+                try {
+                  listener({ type: 'call_ended', reason: this.state.endReason });
+                } catch {}
+              }
+              this.emitState();
+            }
+          }, 1200);
+        }
       }
     });
 
@@ -193,6 +314,11 @@ export class LiveKitVoiceClient {
       (track: Track, _publication: RemoteTrackPublication, _participant: RemoteParticipant) => {
         if (track.kind === Track.Kind.Audio) {
           console.log('[LiveKitVoiceClient] Subscribed to incoming AI audio track');
+          const trackWithDelay = track as Track & { setPlayoutDelay?: (delayInSeconds: number) => void };
+          if (typeof trackWithDelay.setPlayoutDelay === 'function') {
+            // Target ~60ms WebRTC NetEq playout delay on Web (down from ~280-390ms default)
+            trackWithDelay.setPlayoutDelay(0.06);
+          }
           this.state.isAISpeaking = true;
           this.emitState();
 
@@ -216,6 +342,44 @@ export class LiveKitVoiceClient {
         }
       }
     );
+
+    this.room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      if (!this.room) return;
+      const localId = this.room.localParticipant.identity;
+      const remoteSpeaking = speakers.some((s) => s.identity !== localId);
+      const localSpeaker = speakers.find((s) => s.identity === localId);
+      this.state.isAISpeaking = remoteSpeaking;
+      if (localSpeaker && typeof localSpeaker.audioLevel === 'number') {
+        this.state.audioLevel = Math.min(100, Math.round(localSpeaker.audioLevel * 100));
+      } else if (remoteSpeaking) {
+        this.state.audioLevel = 48;
+      } else {
+        this.state.audioLevel = this.state.isMuted ? 0 : 10;
+      }
+      this.emitState();
+    });
+
+    this.room.on(RoomEvent.DataReceived, (payload: Uint8Array, _participant, _kind, topic?: string) => {
+      if (topic && topic !== 'healthfreak_events') return;
+      try {
+        const text = typeof TextDecoder !== 'undefined'
+          ? new TextDecoder().decode(payload)
+          : String.fromCharCode(...Array.from(payload));
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed.type === 'string') {
+          if (parsed.type === 'call_ended') {
+            this.state.endedByRemote = true;
+            this.state.endReason = parsed.reason || 'agent_ended';
+            this.emitState();
+          }
+          for (const listener of this.dataListeners) {
+            try {
+              listener(parsed);
+            } catch {}
+          }
+        }
+      } catch {}
+    });
   }
 
   /**
@@ -231,12 +395,24 @@ export class LiveKitVoiceClient {
   }
 
   /**
-   * Toggles speaker output.
+   * Toggles speaker/remote audio mute state cleanly.
    */
-  public toggleSpeaker(): boolean {
-    this.state.isSpeakerOn = !this.state.isSpeakerOn;
+  public async setSpeakerMuted(muted: boolean): Promise<boolean> {
+    this.state.isSpeakerOn = !muted;
+    if (Platform.OS !== 'web' && this.usingNativeAudioSession) {
+      try {
+        const lk = require('@livekit/react-native');
+        await lk?.AudioSession?.setDefaultRemoteAudioTrackVolume?.(muted ? 0.0 : 1.0);
+      } catch {}
+    }
     this.emitState();
     return this.state.isSpeakerOn;
+  }
+
+  public toggleSpeaker(): boolean {
+    const nextMuted = this.state.isSpeakerOn;
+    this.setSpeakerMuted(nextMuted).catch(() => {});
+    return !nextMuted;
   }
 
   private startDurationTimer(): void {
@@ -271,16 +447,49 @@ export class LiveKitVoiceClient {
    * Disconnects from the active room and releases resources.
    */
   public disconnect(): void {
+    this.intentionalDisconnect = true;
     this.cleanup();
     if (this.room) {
       try {
-        this.room.disconnect();
+        this.room.localParticipant?.setMicrophoneEnabled?.(false)?.catch?.(() => {});
+      } catch {}
+      try {
+        this.room.localParticipant?.audioTrackPublications?.forEach((pub: any) => {
+          try { pub.track?.stop?.(); } catch {}
+        });
+      } catch {}
+      try {
+        this.room.remoteParticipants?.forEach((rp: any) => {
+          rp.audioTrackPublications?.forEach((pub: any) => {
+            try {
+              const detached = pub.track?.detach?.();
+              if (Array.isArray(detached)) {
+                detached.forEach((el: any) => {
+                  try { el.pause?.(); el.srcObject = null; el.remove?.(); } catch {}
+                });
+              }
+            } catch {}
+          });
+        });
+      } catch {}
+      try {
+        this.room.disconnect(true);
       } catch {}
       this.room = null;
     }
     this.state.status = 'idle';
     this.state.audioLevel = 0;
     this.state.isAISpeaking = false;
+    this.state.connectedWebRTC = false;
+    this.state.endedByRemote = false;
+    this.state.endReason = null;
+    if (Platform.OS !== 'web' && this.usingNativeAudioSession) {
+      this.usingNativeAudioSession = false;
+      try {
+        const lk = require('@livekit/react-native');
+        lk?.AudioSession?.stopAudioSession?.().catch?.(() => {});
+      } catch {}
+    }
     this.emitState();
   }
 
@@ -290,9 +499,15 @@ export class LiveKitVoiceClient {
       clearInterval(this.levelIntervalId);
       this.levelIntervalId = null;
     }
+    if (this.remoteLeftTimerId) {
+      clearTimeout(this.remoteLeftTimerId);
+      this.remoteLeftTimerId = null;
+    }
     if (Platform.OS === 'web') {
       for (const el of this.attachedAudioElements) {
         try {
+          el.pause?.();
+          el.srcObject = null;
           el.remove();
         } catch {}
       }

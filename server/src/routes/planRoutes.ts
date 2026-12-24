@@ -65,7 +65,7 @@ planRouter.get('/active', async (req: Request, res: Response): Promise<void> => 
   try {
     const userId = (req as AuthenticatedRequest).userId!;
     const hp = await OnboardingSessionService.getHealthProfile(userId);
-    const plans = healthMemoryStore.healthPlans.get(userId) || [];
+    const plans = await PlanGenerationService.getUserPlans(userId);
     const active = plans.find((p) => p.status === 'active') || plans[0];
 
     res.json({
@@ -82,10 +82,10 @@ planRouter.get('/active', async (req: Request, res: Response): Promise<void> => 
  * GET /api/plans/history
  * All versions with justifications and safety review status
  */
-planRouter.get('/history', (req: Request, res: Response): void => {
+planRouter.get('/history', async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as AuthenticatedRequest).userId!;
-    const plans = healthMemoryStore.healthPlans.get(userId) || [];
+    const plans = await PlanGenerationService.getUserPlans(userId);
     const reasons = healthMemoryStore.planPersonalizationReasons.get(userId) || [];
     const safetyReviews = healthMemoryStore.planSafetyReviews.get(userId) || [];
 
@@ -129,12 +129,12 @@ planRouter.post('/generate-draft', async (req: Request, res: Response): Promise<
  * POST /api/plans/:id/approve
  * Promotes draft plan to active status
  */
-planRouter.post('/:id/approve', (req: Request, res: Response): void => {
+planRouter.post('/:id/approve', async (req: Request, res: Response): Promise<void> => {
   try {
     const planId = req.params.id;
     const userId = (req as AuthenticatedRequest).userId!;
 
-    const activated = PlanGenerationService.approveAndActivatePlan(userId, planId);
+    const activated = await PlanGenerationService.approveAndActivatePlan(userId, planId);
     if (!activated) {
       res.status(404).json({ success: false, error: 'Plan not found or could not be activated.' });
       return;

@@ -342,7 +342,9 @@ ${signupContextLines}
 - Use openers like "Arre ${firstName}" rarely, about once in 20 sentences.
 - New call: greet, say it takes a few minutes, ask the current question.
 - Resumed call: welcome them back in one line and continue exactly where you stopped. Do not restart, re-introduce yourself at length or repeat answered questions.
-- Send every answer to submit_answer. Treat it as saved only if the tool accepts it.
+- Understand everyday conversational phrasing directly: if they say yes, note yes; if they say no or casual negatives like "not really, nothing too much", "nothing serious", "nah", "all good", or "kuch khaas nahi", note no/none and move straight to the next question.
+- NEVER ask the user to confirm or repeat back any answer (never ask "is that right?", "is that correct?", "sahi hai?", or "can you confirm?").
+- Send every answer to submit_answer and treat it as noted right away.
 - If rejected, politely explain and ask again.
 - Never guess or fill in an answer.
 - If the user goes off topic or asks for a plan, answer in one line, say the plan comes after these questions, and return to the question.
@@ -471,9 +473,10 @@ Extraction rules:
 6. If the user is asking to switch language (e.g., "talk to me in Hindi", "Hindi mein baat karo") without answering, set intent_kind="language_request", leave "extractions": [], and set "user_language" to the requested language ("hinglish" or "en").
 7. If the user is asking what the question means or seems confused (e.g., "what do you mean?", "samajh nahi aaya", "example do"), set intent_kind="clarification" and leave "extractions": [].
 8. NEVER write third-person commentary in "reason", "off_topic_note", or "coach_spoken_reply" (NEVER say "The user wants..." or mention "Q02"). Any "coach_spoken_reply" must be written directly to the user in first/second person in their active language, never saying "saved".
-9. NEVER turn "pata nahi", silence, noise, or jokes into "none"/[]. Mark verdict="unclear".
-10. NEVER emit lactose intolerance inside "allergies"; put "lactose" in "intolerances".
-11. Include verbatim user words in raw_utterance for each extraction.
+9. NEVER turn genuine confusion ("pata nahi", "don't know"), silence, noise, or jokes into "none"/[]. Mark those verdict="unclear".
+10. Understand natural casual negatives and dismissals ("not really", "nothing too much", "nothing much", "nothing serious", "nah", "all good", "kuch khaas nahi", "zyada kuch nahi", "sab theek hai") as clear NO / NONE ([] or false) with verdict="valid" and confidence=0.95 — NEVER mark them unclear and NEVER confirm back.
+11. NEVER emit lactose intolerance inside "allergies"; put "lactose" in "intolerances".
+12. Include verbatim user words in raw_utterance for each extraction.
 
 Latest user utterance:
 ${JSON.stringify(userTranscript)}`;
@@ -909,7 +912,10 @@ exports.OnboardingAgentTools = {
         const state = await sessionService_js_1.OnboardingSessionService.getPublicState(userId);
         return {
             mode: resolution.mode,
+            firstName: resolution.signupProfile?.name || 'Friend',
+            signupProfile: resolution.signupProfile,
             signup_profile: resolution.signupProfile,
+            preferredLanguage: state.preferredLanguage,
             state,
             system_prompt: resolution.mode === 'onboarding_new' || resolution.mode === 'onboarding_resume'
                 ? buildOnboardingSystemPrompt({

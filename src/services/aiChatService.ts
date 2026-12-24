@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
-import { fetchWithAuth } from './apiClient';
+import { fetchWithAuth, getAuthHeaders } from './apiClient';
 import { PROMPT_VERSION } from '../constants/version';
 import { LabReportService } from './labReportService';
 import {
@@ -208,6 +208,171 @@ export async function askHealthCoachAI(
   };
 }
 
+interface SseCallbacks {
+  onTranscript?: (data: { userTranscript: string; isEcho?: boolean }) => void;
+  onTextDelta?: (delta: string) => void;
+  onAudioChunk?: (chunk: AudioChunkPayload) => void;
+  onEvent?: (data: any) => void;
+}
+
+/**
+ * Shared incremental SSE transport across Web ReadableStream and React Native XMLHttpRequest.
+ * Delivers partial text_delta and audio_chunk events as they stream rather than awaiting res.text().
+ */
+async function executeIncrementalSse(params: {
+  url: string;
+  body: Record<string, any>;
+  signal?: AbortSignal;
+  callbacks: SseCallbacks;
+}): Promise<{ ok: boolean; status: number; events: any[] }> {
+  const { url, body, signal, callbacks } = params;
+  const events: any[] = [];
+
+  const handleSseLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const dataStr = trimmed.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') return;
+    try {
+      const data = JSON.parse(dataStr);
+      events.push(data);
+      if (typeof data.userTranscript === 'string' && !data.fullText && !data.durationMs) {
+        callbacks.onTranscript?.({ userTranscript: data.userTranscript, isEcho: data.isEcho });
+      }
+      if (data.delta) {
+        callbacks.onTextDelta?.(data.delta);
+      }
+      if (data.audioBase64) {
+        callbacks.onAudioChunk?.({
+          sequence: data.sequence,
+          text: data.text,
+          audioBase64: data.audioBase64,
+          mimeType: data.mimeType || 'audio/mp3',
+          sampleRate: data.sampleRate || 22050,
+        });
+      }
+      callbacks.onEvent?.(data);
+    } catch {}
+  };
+
+  // Native / React Native: XMLHttpRequest delivers progressive responseText chunks live!
+  if (typeof XMLHttpRequest !== 'undefined' && (Platform.OS !== 'web' || typeof ReadableStream === 'undefined')) {
+    const headers = await getAuthHeaders({ Accept: 'text/event-stream' });
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        resolve({ ok: false, status: 0, events });
+        return;
+      }
+
+      const xhr = new XMLHttpRequest();
+      let processedLen = 0;
+      let lineRemainder = '';
+      let settled = false;
+
+      const drainBuffer = (flushRemainder: boolean) => {
+        if (signal?.aborted) return;
+        const fullText = xhr.responseText || '';
+        if (fullText.length <= processedLen && !flushRemainder) return;
+        const newChunk = fullText.slice(processedLen);
+        processedLen = fullText.length;
+        const combined = lineRemainder + newChunk;
+        const lines = combined.split('\n');
+        lineRemainder = flushRemainder ? '' : (lines.pop() || '');
+        for (const line of lines) {
+          handleSseLine(line);
+        }
+        if (flushRemainder && lineRemainder.trim()) {
+          handleSseLine(lineRemainder);
+          lineRemainder = '';
+        }
+      };
+
+      const onAbort = () => {
+        try { xhr.abort(); } catch {}
+        if (!settled) {
+          settled = true;
+          resolve({ ok: false, status: 0, events });
+        }
+      };
+
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      xhr.open('POST', url, true);
+      for (const [k, v] of Object.entries(headers)) {
+        xhr.setRequestHeader(k, v);
+      }
+
+      xhr.onprogress = () => {
+        drainBuffer(false);
+      };
+
+      xhr.onreadystatechange = () => {
+        if (xhr.readyState >= 3) {
+          drainBuffer(xhr.readyState === 4);
+        }
+        if (xhr.readyState === 4 && !settled) {
+          settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          resolve({
+            ok: xhr.status >= 200 && xhr.status < 300,
+            status: xhr.status,
+            events,
+          });
+        }
+      };
+
+      xhr.onerror = () => {
+        if (!settled) {
+          settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          reject(new Error(`XHR SSE error (status ${xhr.status})`));
+        }
+      };
+
+      xhr.send(JSON.stringify(body));
+    });
+  }
+
+  // Web ReadableStream progressive reader
+  const res = await fetchWithAuth(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!res.ok) {
+    return { ok: false, status: res.status, events };
+  }
+
+  if (res.body && typeof (res.body as any).getReader === 'function') {
+    const reader = (res.body as any).getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel();
+        break;
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) handleSseLine(line);
+    }
+    if (buffer.trim()) handleSseLine(buffer);
+    return { ok: true, status: res.status, events };
+  }
+
+  const rawText = await res.text();
+  for (const line of rawText.split('\n')) {
+    if (signal?.aborted) break;
+    handleSseLine(line);
+  }
+  return { ok: true, status: res.status, events };
+}
+
 /**
  * Genuine SSE streaming client for Coach Mack.
  * Streams token deltas to UI and emits chunked audio events for instant playback.
@@ -229,6 +394,14 @@ export async function streamHealthCoachAI(params: {
     suggestions: string[];
     end?: boolean;
     signupIncomplete?: boolean;
+    completed?: boolean;
+    callMode?: string;
+    onboardingProgress?: {
+      answeredCount: number;
+      totalQuestions: number;
+      remainingCount: number;
+      completed: boolean;
+    };
     workoutActivity?: WorkoutActivityData;
     mealChart?: MealChartData;
     mealClarification?: MealClarificationData;
@@ -255,142 +428,34 @@ export async function streamHealthCoachAI(params: {
       labReports: localLabReports.slice(0, 3),
     };
 
-    const res = await fetchWithAuth(`${backendUrl}/api/voice/chat/stream`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, userId, userName, activityContext: enrichedActivityContext, history, sessionId, callId, userMessageId, coachMessageId }),
+    let accumulatedText = '';
+    let finalSuggestions: string[] = [];
+    let serverEnd = false;
+    let serverSignupIncomplete = false;
+    let serverCompleted = false;
+    let serverCallMode: string | undefined;
+    let onboardingProgress:
+      | { answeredCount: number; totalQuestions: number; remainingCount: number; completed: boolean }
+      | undefined;
+    let workoutActivity: WorkoutActivityData | undefined;
+    let mealChart: MealChartData | undefined;
+    let mealClarification: MealClarificationData | undefined;
+    let loggedMeal: MealAnalysisResult | undefined;
+    let loggedSleep: LoggedSleepPayload | undefined;
+
+    const sseRes = await executeIncrementalSse({
+      url: `${backendUrl}/api/voice/chat/stream`,
+      body: { message, userId, userName, activityContext: enrichedActivityContext, history, sessionId, callId, userMessageId, coachMessageId },
       signal,
-    });
-
-    if (res.ok && res.body && typeof (res.body as any).getReader === 'function') {
-      const reader = (res.body as any).getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-      let accumulatedText = '';
-      let finalSuggestions: string[] = [];
-      let serverEnd = false;
-      let serverSignupIncomplete = false;
-      let workoutActivity: WorkoutActivityData | undefined;
-      let mealChart: MealChartData | undefined;
-      let mealClarification: MealClarificationData | undefined;
-      let loggedMeal: MealAnalysisResult | undefined;
-      let loggedSleep: LoggedSleepPayload | undefined;
-
-      while (true) {
-        if (signal?.aborted) {
-          await reader.cancel();
-          break;
-        }
-
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const dataStr = trimmed.slice(5).trim();
-
-          try {
-            const data = JSON.parse(dataStr);
-            if (data.delta) {
-              accumulatedText += data.delta;
-              onTextDelta?.(data.delta);
-            }
-            if (data.audioBase64) {
-              onAudioChunk?.({
-                sequence: data.sequence,
-                text: data.text,
-                audioBase64: data.audioBase64,
-                mimeType: data.mimeType || 'audio/wav',
-                sampleRate: data.sampleRate || 22050,
-              });
-            }
-            if (data.fullText) {
-              accumulatedText = data.fullText;
-              finalSuggestions = data.suggestions || [];
-            }
-            if (data.workoutActivity) workoutActivity = data.workoutActivity;
-            if (data.mealChart) mealChart = data.mealChart;
-            if (data.mealClarification) mealClarification = data.mealClarification;
-            if (data.loggedMeal) loggedMeal = data.loggedMeal;
-            if (data.loggedSleep) loggedSleep = data.loggedSleep;
-            if (data.end) serverEnd = true;
-            if (data.signupIncomplete) serverSignupIncomplete = true;
-          } catch {}
-        }
-      }
-
-      if (accumulatedText.trim() || serverEnd || serverSignupIncomplete) {
-        const suggestions = finalSuggestions.length > 0 ? finalSuggestions : ['Check my active plan', 'Hydration target', 'Log my workout'];
-        onComplete?.({
-          fullText: accumulatedText.trim(),
-          suggestions,
-          end: serverEnd,
-          signupIncomplete: serverSignupIncomplete,
-          workoutActivity,
-          mealChart,
-          mealClarification,
-          loggedMeal,
-          loggedSleep,
-        });
-        return {
-          text: accumulatedText.trim(),
-          suggestions,
-          workoutActivity,
-          mealChart,
-          mealClarification,
-          loggedMeal,
-          loggedSleep,
-        };
-      }
-    } else if (res.ok) {
-      if (signal?.aborted) {
-        return { text: '', suggestions: [] };
-      }
-      // React Native (iOS / Android) standard text response handling
-      const rawText = await res.text();
-      if (signal?.aborted) {
-        return { text: '', suggestions: [] };
-      }
-      let accumulatedText = '';
-      let finalSuggestions: string[] = [];
-      let serverEnd = false;
-      let serverSignupIncomplete = false;
-      let workoutActivity: WorkoutActivityData | undefined;
-      let mealChart: MealChartData | undefined;
-      let mealClarification: MealClarificationData | undefined;
-      let loggedMeal: MealAnalysisResult | undefined;
-      let loggedSleep: LoggedSleepPayload | undefined;
-
-      const lines = rawText.split('\n');
-      for (const line of lines) {
-        if (signal?.aborted) {
-          return { text: '', suggestions: [] };
-        }
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const dataStr = trimmed.slice(5).trim();
-        try {
-          const data = JSON.parse(dataStr);
-          if (data.delta) {
-            accumulatedText += data.delta;
-            if (!signal?.aborted) onTextDelta?.(data.delta);
-          }
-          if (data.audioBase64) {
-            if (!signal?.aborted) {
-              onAudioChunk?.({
-                sequence: data.sequence,
-                text: data.text,
-                audioBase64: data.audioBase64,
-                mimeType: data.mimeType || 'audio/wav',
-                sampleRate: data.sampleRate || 22050,
-              });
-            }
-          }
+      callbacks: {
+        onTextDelta: (delta) => {
+          accumulatedText += delta;
+          if (!signal?.aborted) onTextDelta?.(delta);
+        },
+        onAudioChunk: (chunk) => {
+          if (!signal?.aborted) onAudioChunk?.(chunk);
+        },
+        onEvent: (data) => {
           if (data.fullText) {
             accumulatedText = data.fullText;
             finalSuggestions = data.suggestions || [];
@@ -402,80 +467,72 @@ export async function streamHealthCoachAI(params: {
           if (data.loggedSleep) loggedSleep = data.loggedSleep;
           if (data.end) serverEnd = true;
           if (data.signupIncomplete) serverSignupIncomplete = true;
-        } catch {}
-      }
+          if (typeof data.completed === 'boolean') serverCompleted = data.completed;
+          if (typeof data.mode === 'string') serverCallMode = data.mode;
+          if (data.onboardingProgress) onboardingProgress = data.onboardingProgress;
+        },
+      },
+    });
 
-      if (signal?.aborted) {
-        return { text: '', suggestions: [] };
-      }
+    if (signal?.aborted) {
+      return { text: '', suggestions: [] };
+    }
 
-      if (accumulatedText.trim() || serverEnd || serverSignupIncomplete) {
-        const suggestions = finalSuggestions.length > 0 ? finalSuggestions : ['Check my active plan', 'Hydration target', 'Log my workout'];
-        onComplete?.({
-          fullText: accumulatedText.trim(),
-          suggestions,
-          end: serverEnd,
-          signupIncomplete: serverSignupIncomplete,
-          workoutActivity,
-          mealChart,
-          mealClarification,
-          loggedMeal,
-          loggedSleep,
-        });
-        return {
-          text: accumulatedText.trim(),
-          suggestions,
-          workoutActivity,
-          mealChart,
-          mealClarification,
-          loggedMeal,
-          loggedSleep,
-        };
-      } else {
-        const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId, callId);
-        if (signal?.aborted) return { text: '', suggestions: [] };
-        onComplete?.({
-          fullText: fallback.text,
-          suggestions: fallback.suggestions,
-          end: fallback.end,
-          signupIncomplete: fallback.signupIncomplete,
-          workoutActivity: fallback.workoutActivity,
-          mealChart: fallback.mealChart,
-          mealClarification: fallback.mealClarification,
-          loggedMeal: fallback.loggedMeal,
-          loggedSleep: fallback.loggedSleep,
-        });
-        return fallback;
-      }
-    } else {
-      if (res.status === 401) {
+    if (sseRes.ok && (accumulatedText.trim() || serverEnd || serverSignupIncomplete)) {
+      const suggestions = finalSuggestions.length > 0 ? finalSuggestions : ['Check my active plan', 'Hydration target', 'Log my workout'];
+      onComplete?.({
+        fullText: accumulatedText.trim(),
+        suggestions,
+        end: serverEnd,
+        signupIncomplete: serverSignupIncomplete,
+        completed: serverCompleted,
+        callMode: serverCallMode,
+        onboardingProgress,
+        workoutActivity,
+        mealChart,
+        mealClarification,
+        loggedMeal,
+        loggedSleep,
+      });
+      return {
+        text: accumulatedText.trim(),
+        suggestions,
+        workoutActivity,
+        mealChart,
+        mealClarification,
+        loggedMeal,
+        loggedSleep,
+      };
+    } else if (!sseRes.ok) {
+      if (sseRes.status === 401) {
         const authMsg = 'Session expired or sign-in required. Please sign in to chat with Coach Mack.';
         onComplete?.({ fullText: authMsg, suggestions: ['Sign in again'] });
         return { text: authMsg, suggestions: ['Sign in again'] };
       }
-      if (res.status === 428) {
+      if (sseRes.status === 428) {
         onComplete?.({ fullText: '', suggestions: [], end: true, signupIncomplete: true });
         return { text: '', suggestions: [] };
       }
-      if (res.status === 409) {
+      if (sseRes.status === 409) {
         onComplete?.({ fullText: '', suggestions: [], end: true });
         return { text: '', suggestions: [] };
       }
-      const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId, callId);
-      if (signal?.aborted) return { text: '', suggestions: [] };
-      onComplete?.({
-        fullText: fallback.text,
-        suggestions: fallback.suggestions,
-        end: fallback.end,
-        signupIncomplete: fallback.signupIncomplete,
-        workoutActivity: fallback.workoutActivity,
-        mealChart: fallback.mealChart,
-        mealClarification: fallback.mealClarification,
-        loggedMeal: fallback.loggedMeal,
-        loggedSleep: fallback.loggedSleep,
-      });
-      return fallback;
     }
+
+    const fallback = await askHealthCoachAI(message, userName || 'Abhishek', [], activityContext, userId, history, sessionId, userMessageId, coachMessageId, callId);
+    if (signal?.aborted) return { text: '', suggestions: [] };
+    onComplete?.({
+      fullText: fallback.text,
+      suggestions: fallback.suggestions,
+      end: fallback.end,
+      signupIncomplete: fallback.signupIncomplete,
+      workoutActivity: fallback.workoutActivity,
+      mealChart: fallback.mealChart,
+      mealClarification: fallback.mealClarification,
+      loggedMeal: fallback.loggedMeal,
+      loggedSleep: fallback.loggedSleep,
+    });
+    return fallback;
   } catch (err: any) {
     if (signal?.aborted || err?.name === 'AbortError') {
       return { text: '', suggestions: [] };
@@ -500,8 +557,6 @@ export async function streamHealthCoachAI(params: {
       return { text: errorMsg, suggestions: ['Try asking again'] };
     }
   }
-
-  return { text: '', suggestions: [] };
 }
 
 export function isSelfEcho(userText: string, coachText: string): boolean {
@@ -580,6 +635,14 @@ export interface AudioTurnResponse {
   isEcho?: boolean;
   wrap_up?: boolean;
   end?: boolean;
+  completed?: boolean;
+  callMode?: string;
+  onboardingProgress?: {
+    answeredCount: number;
+    totalQuestions: number;
+    remainingCount: number;
+    completed: boolean;
+  };
   signupIncomplete?: boolean;
   staleCall?: boolean;
   loggedMeal?: MealAnalysisResult;
@@ -629,6 +692,9 @@ export async function transcribeAndReplyAudio(
         isEcho: data.isEcho || false,
         wrap_up: Boolean(data.wrap_up),
         end: Boolean(data.end),
+        completed: Boolean(data.completed),
+        callMode: typeof data.mode === 'string' ? data.mode : undefined,
+        onboardingProgress: data.onboardingProgress,
         loggedMeal: data.loggedMeal,
         loggedSleep: data.loggedSleep,
       };
@@ -655,6 +721,123 @@ export async function transcribeAndReplyAudio(
     wrap_up: false,
     end: false,
   };
+}
+
+/**
+ * Streaming SSE audio turn client (HTTP voice fallback):
+ * streams transcript, LLM tokens, and sentence-chunked Bulbul WS audio as they generate.
+ */
+export async function streamAudioTurn(params: {
+  base64Audio: string;
+  mimeType?: string;
+  userName?: string;
+  lastCoachReply?: string;
+  callId?: string;
+  isCrisis?: boolean;
+  signal?: AbortSignal;
+  onTranscript?: (data: { userTranscript: string; isEcho?: boolean }) => void;
+  onTextDelta?: (delta: string) => void;
+  onAudioChunk?: (chunk: AudioChunkPayload) => void;
+}): Promise<AudioTurnResponse & { streamed?: boolean; metrics?: Record<string, any> }> {
+  const backendUrl = getBackendBaseUrl();
+  const { base64Audio, mimeType = 'audio/mp4', userName = 'Friend', lastCoachReply = '', callId = '', isCrisis = false, signal } = params;
+
+  let userTranscript = '';
+  let coachReply = '';
+  let isEcho = false;
+  let wrap_up = false;
+  let end = false;
+  let signupIncomplete = false;
+  let staleCall = false;
+  let loggedMeal: MealAnalysisResult | undefined;
+  let loggedSleep: LoggedSleepPayload | undefined;
+  let callMode: string | undefined;
+  let onboardingProgress: AudioTurnResponse['onboardingProgress'];
+  let serverCompleted = false;
+  let metrics: Record<string, any> | undefined;
+  let completed = false;
+
+  try {
+    const sseRes = await executeIncrementalSse({
+      url: `${backendUrl}/api/voice/audio-turn-stream`,
+      body: { audioBase64: base64Audio, mimeType, userName, lastCoachReply, callId, isCrisis },
+      signal,
+      callbacks: {
+        onTranscript: (t) => {
+          userTranscript = t.userTranscript || '';
+          isEcho = Boolean(t.isEcho);
+          params.onTranscript?.(t);
+        },
+        onTextDelta: (delta) => {
+          coachReply += delta;
+          params.onTextDelta?.(delta);
+        },
+        onAudioChunk: (chunk) => {
+          params.onAudioChunk?.(chunk);
+        },
+        onEvent: (data) => {
+          if (typeof data.userTranscript === 'string') userTranscript = data.userTranscript;
+          if (typeof data.fullText === 'string') coachReply = data.fullText;
+          if (typeof data.isEcho === 'boolean') isEcho = data.isEcho;
+          if (typeof data.wrap_up === 'boolean') wrap_up = data.wrap_up;
+          if (typeof data.end === 'boolean') end = data.end;
+          if (typeof data.completed === 'boolean') serverCompleted = data.completed;
+          if (typeof data.mode === 'string') callMode = data.mode;
+          if (data.onboardingProgress) onboardingProgress = data.onboardingProgress;
+          if (data.signupIncomplete) signupIncomplete = true;
+          if (data.staleCall) staleCall = true;
+          if (data.loggedMeal) loggedMeal = data.loggedMeal;
+          if (data.loggedSleep) loggedSleep = data.loggedSleep;
+          if (data.metrics) metrics = data.metrics;
+          if (typeof data.durationMs === 'number') completed = true;
+        },
+      },
+    });
+
+    if (signal?.aborted) {
+      return { userTranscript, coachReply, isEcho, wrap_up: false, end: false, streamed: true };
+    }
+
+    if (sseRes.status === 410 || sseRes.status === 409 || sseRes.status === 428) {
+      return {
+        userTranscript: '',
+        coachReply: '',
+        isEcho: false,
+        wrap_up: true,
+        end: true,
+        signupIncomplete: sseRes.status === 428,
+        staleCall: sseRes.status === 409,
+        streamed: true,
+      };
+    }
+
+    if (sseRes.ok && (completed || coachReply.trim() || isEcho || !userTranscript)) {
+      return {
+        userTranscript: userTranscript.trim(),
+        coachReply: coachReply.trim(),
+        isEcho,
+        wrap_up,
+        end,
+        completed: serverCompleted,
+        callMode,
+        onboardingProgress,
+        signupIncomplete,
+        staleCall,
+        loggedMeal,
+        loggedSleep,
+        metrics,
+        streamed: true,
+      };
+    }
+  } catch (err: any) {
+    if (signal?.aborted) {
+      return { userTranscript: '', coachReply: '', isEcho: false, wrap_up: false, end: false, streamed: true };
+    }
+    console.warn('[streamAudioTurn] SSE fallback to JSON /audio-turn:', err?.message || err);
+  }
+
+  // Fallback to legacy JSON /api/voice/audio-turn only on transport failure
+  return transcribeAndReplyAudio(base64Audio, mimeType, userName, [], lastCoachReply, '', callId, isCrisis);
 }
 
 export interface RemoteChatMessageDTO {

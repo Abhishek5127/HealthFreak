@@ -6,7 +6,17 @@ const labReportStore_js_1 = require("../db/labReportStore.js");
 const purgeService_js_1 = require("../coach/memory/purgeService.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const coachContextService_js_1 = require("./coachContextService.js");
+const secondaryMemoryCache = new Map();
+const SECONDARY_MEMORY_TTL_MS = 45_000;
 class HealthMemoryEngine {
+    static cacheListenerRegistered = (() => {
+        (0, coachContextService_js_1.onCoachContextCacheInvalidated)((uid) => HealthMemoryEngine.invalidateSecondaryCache(uid));
+        return true;
+    })();
+    static invalidateSecondaryCache(userId) {
+        if (userId)
+            secondaryMemoryCache.delete(userId);
+    }
     /**
      * Intelligently retrieves and ranks memories based on user message semantic context.
      * Execution budget: < 35 ms.
@@ -42,45 +52,87 @@ class HealthMemoryEngine {
         let activeIssues = [];
         let historicalIssues = [];
         let commitments = [];
-        // Query database if pool available
-        if (pool) {
-            try {
-                // Query active and recent issues
-                const res = await pool.query(`SELECT id, title, category, severity, status, first_reported_at, last_mentioned_at, mention_count, resolved_at, notes
-           FROM user_issues
-           WHERE user_id = $1
-           ORDER BY last_mentioned_at DESC
-           LIMIT 10;`, [userId]);
-                for (const row of res.rows) {
-                    if (row.status === 'open' || row.status === 'improving') {
-                        activeIssues.push({
-                            id: row.id,
-                            title: row.title,
-                            category: row.category,
-                            severity: row.severity,
-                            firstReported: row.first_reported_at ? new Date(row.first_reported_at).toLocaleDateString() : 'earlier',
-                            lastMentioned: row.last_mentioned_at ? new Date(row.last_mentioned_at).toLocaleDateString() : 'recently',
-                            mentionCount: row.mention_count || 1,
-                            notes: Array.isArray(row.notes) ? row.notes.slice(-2).map((n) => typeof n === 'string' ? n : n.text || JSON.stringify(n)) : [],
-                        });
-                    }
-                    else if (row.status === 'resolved') {
-                        historicalIssues.push({
-                            id: row.id,
-                            title: row.title,
-                            category: row.category,
-                            resolvedAt: row.resolved_at ? new Date(row.resolved_at).toLocaleDateString() : 'earlier',
-                        });
-                    }
-                }
-                // Query commitments from recent calls
-                const notesRes = await pool.query(`SELECT note FROM call_notes
-           WHERE user_id = $1 AND checkpoint_type = 'commitment_made'
-           ORDER BY created_at DESC LIMIT 3;`, [userId]);
-                commitments = notesRes.rows.map((r) => r.note);
+        const cachedSec = secondaryMemoryCache.get(userId);
+        const hasFreshSecondary = Boolean(cachedSec && Date.now() - cachedSec.cachedAt < SECONDARY_MEMORY_TTL_MS);
+        // Run independent DB lookups in ONE Promise.all; when secondary cache is warm, reuse
+        // builtPack.open_issues (which is ALWAYS fetched fresh by CoachContextService) + cached notes/reports!
+        const [builtPack, issuesRes, notesRes, dbReports] = await Promise.all([
+            coachContextService_js_1.CoachContextService.buildContextPack(userId).catch(() => undefined),
+            pool && !hasFreshSecondary
+                ? pool
+                    .query(`SELECT id, title, category, severity, status, first_reported_at, last_mentioned_at, mention_count, resolved_at, notes
+               FROM user_issues
+               WHERE user_id = $1
+               ORDER BY last_mentioned_at DESC
+               LIMIT 10;`, [userId])
+                    .catch((err) => {
+                    console.warn('[HealthMemoryEngine] DB issues retrieval notice:', err.message);
+                    return { rows: [] };
+                })
+                : Promise.resolve({ rows: [] }),
+            pool && !hasFreshSecondary
+                ? pool
+                    .query(`SELECT note FROM call_notes
+               WHERE user_id = $1 AND checkpoint_type = 'commitment_made'
+               ORDER BY created_at DESC LIMIT 3;`, [userId])
+                    .catch((err) => {
+                    console.warn('[HealthMemoryEngine] DB notes retrieval notice:', err.message);
+                    return { rows: [] };
+                })
+                : Promise.resolve({ rows: [] }),
+            hasFreshSecondary
+                ? Promise.resolve(cachedSec.dbReports)
+                : userId && userId !== 'default'
+                    ? labReportStore_js_1.LabReportStore.getInstance().getReportsForUser(userId, 3).catch(() => [])
+                    : Promise.resolve([]),
+        ]);
+        if (hasFreshSecondary && cachedSec) {
+            historicalIssues = [...cachedSec.historicalIssues];
+            commitments = [...cachedSec.commitments];
+            if (builtPack?.open_issues?.length) {
+                activeIssues = builtPack.open_issues.map((i) => ({
+                    id: i.id,
+                    title: i.title,
+                    category: i.category,
+                    severity: i.severity,
+                    firstReported: i.last_mentioned || 'earlier',
+                    lastMentioned: i.last_mentioned || 'recently',
+                    mentionCount: 1,
+                    notes: [],
+                }));
             }
-            catch (err) {
-                console.warn('[HealthMemoryEngine] DB retrieval notice:', err.message);
+        }
+        else {
+            for (const row of issuesRes.rows) {
+                if (row.status === 'open' || row.status === 'improving') {
+                    activeIssues.push({
+                        id: row.id,
+                        title: row.title,
+                        category: row.category,
+                        severity: row.severity,
+                        firstReported: row.first_reported_at ? new Date(row.first_reported_at).toLocaleDateString() : 'earlier',
+                        lastMentioned: row.last_mentioned_at ? new Date(row.last_mentioned_at).toLocaleDateString() : 'recently',
+                        mentionCount: row.mention_count || 1,
+                        notes: Array.isArray(row.notes) ? row.notes.slice(-2).map((n) => typeof n === 'string' ? n : n.text || JSON.stringify(n)) : [],
+                    });
+                }
+                else if (row.status === 'resolved') {
+                    historicalIssues.push({
+                        id: row.id,
+                        title: row.title,
+                        category: row.category,
+                        resolvedAt: row.resolved_at ? new Date(row.resolved_at).toLocaleDateString() : 'earlier',
+                    });
+                }
+            }
+            commitments = notesRes.rows.map((r) => r.note);
+            if (pool) {
+                secondaryMemoryCache.set(userId, {
+                    historicalIssues,
+                    commitments,
+                    dbReports,
+                    cachedAt: Date.now(),
+                });
             }
         }
         // Relevance filtering: Only include orthopedic pain when relevant to movement or if user mentions pain
@@ -91,28 +143,24 @@ class HealthMemoryEngine {
         }
         // Format concise prompt snippet (guaranteed compact & grounded in committed health profile + daily snapshots + mood)
         const promptLines = [];
-        const committedHealthProfile = await sessionService_js_1.OnboardingSessionService.getHealthProfile(userId);
-        let builtPack;
-        try {
-            builtPack = await coachContextService_js_1.CoachContextService.buildContextPack(userId);
+        const committedHealthProfile = builtPack?.health_profile ?? (await sessionService_js_1.OnboardingSessionService.getHealthProfile(userId));
+        if (builtPack) {
             if (committedHealthProfile) {
                 promptLines.push(coachContextService_js_1.CoachContextService.renderInstructionBlock(builtPack));
             }
         }
-        catch {
-            if (committedHealthProfile) {
-                if (committedHealthProfile.allergies?.length) {
-                    promptLines.push(`ALLERGIES (NEVER SUGGEST): ${committedHealthProfile.allergies.join(', ')}`);
-                }
-                if (committedHealthProfile.intolerances?.length) {
-                    promptLines.push(`INTOLERANCES (NEVER TRIGGER): ${committedHealthProfile.intolerances.join(', ')}`);
-                }
-                if (committedHealthProfile.food_exclusions?.length) {
-                    promptLines.push(`EXCLUDED FOODS: ${committedHealthProfile.food_exclusions.join(', ')}`);
-                }
-                if ((0, sessionService_js_1.isExerciseClearancePending)(committedHealthProfile)) {
-                    promptLines.push('SAFETY GATE: exercise_clearance_required=true (withhold workouts until cleared).');
-                }
+        else if (committedHealthProfile) {
+            if (committedHealthProfile.allergies?.length) {
+                promptLines.push(`ALLERGIES (NEVER SUGGEST): ${committedHealthProfile.allergies.join(', ')}`);
+            }
+            if (committedHealthProfile.intolerances?.length) {
+                promptLines.push(`INTOLERANCES (NEVER TRIGGER): ${committedHealthProfile.intolerances.join(', ')}`);
+            }
+            if (committedHealthProfile.food_exclusions?.length) {
+                promptLines.push(`EXCLUDED FOODS: ${committedHealthProfile.food_exclusions.join(', ')}`);
+            }
+            if ((0, sessionService_js_1.isExerciseClearancePending)(committedHealthProfile)) {
+                promptLines.push('SAFETY GATE: exercise_clearance_required=true (withhold workouts until cleared).');
             }
         }
         if (committedHealthProfile) {
@@ -136,12 +184,10 @@ class HealthMemoryEngine {
         if (activityContext) {
             promptLines.push(`TODAY'S ACTIVITY: ${activityContext.todaySteps || 0} / ${activityContext.stepGoal || 10000} steps, ${activityContext.caloriesBurned || 0} active kcal.`);
         }
-        // Include stored medical/lab reports (DB + client fallback) so the AI coach can explain values, normal ranges & precautions
+        // Reuse prefetched stored medical/lab reports (DB + client fallback) so the AI coach can explain values, normal ranges & precautions
         const labSummaryParts = [];
         try {
-            let savedReports = userId && userId !== 'default'
-                ? await labReportStore_js_1.LabReportStore.getInstance().getReportsForUser(userId, 3)
-                : [];
+            let savedReports = [...dbReports];
             const clientReports = Array.isArray(activityContext?.labReports)
                 ? activityContext.labReports
                 : [];
@@ -294,6 +340,7 @@ class HealthMemoryEngine {
                    updated_at = NOW()
                WHERE id = $2;`, [JSON.stringify(currentNotes), existing.id]);
                         console.log(`[HealthMemoryEngine] Resolved issue ${existing.id} from user message`);
+                        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
                     }
                     else if (isImproving) {
                         // Improvement: set status = improving, DO NOT increment mention_count or update last_mentioned_at
@@ -303,6 +350,7 @@ class HealthMemoryEngine {
                    updated_at = NOW()
                WHERE id = $2;`, [JSON.stringify(currentNotes), existing.id]);
                         console.log(`[HealthMemoryEngine] Marked issue ${existing.id} as improving`);
+                        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
                     }
                     else {
                         // Active complaint: increment mention count and update last_mentioned_at
@@ -314,6 +362,7 @@ class HealthMemoryEngine {
                    updated_at = NOW()
                WHERE id = $3;`, [newCount, JSON.stringify(currentNotes), existing.id]);
                         console.log(`[HealthMemoryEngine] Updated existing issue ${existing.id} (mention count: ${newCount})`);
+                        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
                     }
                 }
                 else if (!isResolution && !isImproving) {
@@ -322,6 +371,7 @@ class HealthMemoryEngine {
                     await pool.query(`INSERT INTO user_issues (user_id, title, category, severity, status, first_reported_at, last_mentioned_at, mention_count, notes)
              VALUES ($1, $2, $3, $4, 'open', NOW(), NOW(), 1, $5::jsonb);`, [userId, symptom.title, symptom.category, symptom.severity || 'mild', JSON.stringify(notes)]);
                     console.log(`[HealthMemoryEngine] Created new structured issue for user ${userId}: "${symptom.title}"`);
+                    coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
                 }
             }
             catch (err) {
@@ -359,6 +409,7 @@ class HealthMemoryEngine {
         }
         if (status === 'resolved') {
             const purgeRes = await purgeService_js_1.MemoryPurgeService.purgeResolvedIssue(userId, issue.id);
+            coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
             return { id: issue.id, status: 'resolved', purged: true, details: purgeRes };
         }
         const updateRes = await pool.query(`UPDATE user_issues
@@ -368,6 +419,7 @@ class HealthMemoryEngine {
            updated_at = NOW()
        WHERE id = $3 AND user_id = $4
        RETURNING *;`, [status, JSON.stringify(notes), issue.id, userId]);
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
         return updateRes.rows[0];
     }
 }

@@ -147,6 +147,7 @@ aiCallRouter.post('/token', async (req: Request, res: Response): Promise<void> =
       providerOverride: 'gemini',
       callIdOverride: callId,
       roomNameOverride: roomName,
+      dispatchAgent: true,
     });
 
     if (!result.success) {
@@ -210,38 +211,49 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
       startedAt,
     });
 
+    // Set up tokens + call mode resolution AND prefetch health context in parallel
     const scheduledCallDbId = (session as any).scheduledCallDbId || dbMeta?.dbId || null;
-    await CallService.createOrGetCall({
+    const callRecordPromise = CallService.createOrGetCall({
       callId: session.id,
       userId: session.userId,
       channel: 'app',
       purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
       scheduledCallId: scheduledCallDbId,
+    }).then(async () => {
+      if (scheduledCallDbId || dbMeta) {
+        await AICallScheduler.updateScheduledCallOutcome(callId, 'completed', session.id);
+      }
     });
-    if (scheduledCallDbId || dbMeta) {
-      await AICallScheduler.updateScheduledCallOutcome(callId, 'completed', session.id);
-    }
 
-    if (config.voiceProvider === 'openai' && config.openai.apiKey) {
-      await OpenAIRealtimeBridge.startSession({
-        callId: session.id,
+    const realtimeBridgePromise =
+      config.voiceProvider === 'openai' && config.openai.apiKey
+        ? OpenAIRealtimeBridge.startSession({
+            callId: session.id,
+            userId: session.userId,
+            roomName: session.roomName,
+            onError: (err) => {
+              console.warn(`[AICallRoutes] Realtime bridge error on ${callId}:`, err);
+            },
+          })
+        : Promise.resolve();
+
+    // Preload health context AND prewarm Bulbul v3 WebSocket + Sarvam chat TLS in parallel before Turn 1 starts
+    SarvamService.prewarmTtsSocket('shubh');
+    SarvamService.prewarmChatConnection();
+    const [, , tokenResult, resolvedCtx] = await Promise.all([
+      callRecordPromise,
+      realtimeBridgePromise,
+      LiveKitTokenService.createCallSessionAndToken({
         userId: session.userId,
-        roomName: session.roomName,
-        onError: (err) => {
-          console.warn(`[AICallRoutes] Realtime bridge error on ${callId}:`, err);
-        },
-      });
-    }
-
-    // Set up session tokens & resolve authoritative call mode once answered
-    const tokenResult = await LiveKitTokenService.createCallSessionAndToken({
-      userId: session.userId,
-      callType: 'in_app',
-      callIdOverride: session.id,
-      roomNameOverride: session.roomName,
-      purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
-      scheduledCallId: scheduledCallDbId || undefined,
-    });
+        callType: 'in_app',
+        callIdOverride: session.id,
+        roomNameOverride: session.roomName,
+        purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
+        scheduledCallId: scheduledCallDbId || undefined,
+        dispatchAgent: true,
+      }),
+      HealthMemoryEngine.getRelevantContext(session.userId, '').catch(() => null),
+    ]);
 
     if (!tokenResult.success && tokenResult.errorCode === 'SIGNUP_INCOMPLETE') {
       res.status(428).json({
@@ -252,18 +264,24 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
       return;
     }
 
-    // Preload health context in parallel so first spoken user turn has full memory immediately ready
-    const contextPromise = HealthMemoryEngine.getRelevantContext(session.userId, '').catch(() => null);
     const user = db.getUser(session.userId) || { name: 'there' };
-    const resolvedCtx = await contextPromise;
     const contextFirstName = resolvedCtx?.contextPack?.profile?.first_name?.trim();
     const firstName = contextFirstName || (user.name ? user.name.split(' ')[0] : 'there');
     const lang = (session as any).language || dbMeta?.language || 'English';
 
+    let onboardingProgress = tokenResult.data?.onboardingProgress;
     let greeting = `Hello ${firstName}! Coach Mack here. How is your energy and body feeling today?`;
     if (tokenResult.data?.callMode === 'onboarding_new' || tokenResult.data?.callMode === 'onboarding_resume') {
-      const resolution = await OnboardingSessionService.resolveCallMode(session.userId);
-      const state = await OnboardingSessionService.getPublicState(session.userId);
+      const [resolution, state] = await Promise.all([
+        OnboardingSessionService.resolveCallMode(session.userId),
+        OnboardingSessionService.getPublicState(session.userId),
+      ]);
+      onboardingProgress = {
+        answeredCount: state.answeredCount,
+        totalQuestions: state.totalQuestions,
+        remainingCount: state.completed ? 0 : Math.max(0, state.totalQuestions - state.answeredCount),
+        completed: state.completed,
+      };
       greeting = buildOnboardingGreeting({
         name: resolution.signupProfile?.name || firstName,
         mode: tokenResult.data.callMode,
@@ -288,8 +306,9 @@ aiCallRouter.post('/:id/accept', async (req: Request, res: Response): Promise<vo
       success: true,
       message: 'Call accepted and connected',
       call: db.getCallSession(callId),
-      livekit: tokenResult.data,
+      livekit: tokenResult.data ? { ...tokenResult.data, ...(onboardingProgress ? { onboardingProgress } : {}) } : undefined,
       greeting,
+      ...(onboardingProgress ? { onboardingProgress } : {}),
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

@@ -69,11 +69,15 @@ const REFUSAL_RE =
   /\b(refuse|won'?t tell|will not tell|don'?t want to (tell|answer|share)|none of your business|skip this|not telling|nahi batana|nahi bataunga|nahi bataungi)\b/i;
 
 const EXPLICIT_NONE_RE =
-  /^(none|no|nothing|nil|na|n\/a|nope|nahi|nai|kuch nahi|koi nahi|no conditions|no pain|no injury|no injuries|no allergies|no food exclusions|no exclusions|no equipment|nothing like that|none of these|no surgery|no major illness|नहीं|कोई नहीं|कुछ नहीं|कोई बीमारी नहीं|कोई दर्द नहीं|कोई चोट नहीं)$/i;
+  /^(none|no|nothing|nil|na|n\/a|nope|nah|nahi|nai|kuch nahi|koi nahi|not really|nothing much|nothing too much|nothing serious|nothing major|no conditions|no pain|no injury|no injuries|no allergies|no food exclusions|no exclusions|no equipment|nothing like that|none of these|no surgery|no major illness|all good|sab theek|नहीं|कोई नहीं|कुछ नहीं|कोई बीमारी नहीं|कोई दर्द नहीं|कोई चोट नहीं)$/i;
 
 function hasExplicitNone(raw: string): boolean {
   if (EXPLICIT_NONE_RE.test(raw.trim())) return true;
-  if (/\b(no|none|nothing|nil|nope|nahi|nai|koi nahi|kuch nahi|none for both|neither|no conditions|no pain|no injury|no allergies|no exclusions)\b/i.test(raw)) {
+  if (
+    /\b(no|none|nothing|nil|nope|nah|nahi|nai|koi nahi|kuch nahi|kuch khaas nahi|zyada kuch nahi|koi dikkat nahi|koi problem nahi|not really|nothing too much|nothing much|nothing serious|nothing major|not at all|hardly anything|barely anything|all good|sab theek|none for both|neither|no conditions|no pain|no injury|no allergies|no exclusions)\b/i.test(
+      raw
+    )
+  ) {
     return true;
   }
   return /(नहीं|कोई\s*नहीं|कुछ\s*नहीं|बिल्कुल\s*नहीं|कोई\s+[\p{L}\p{M}]+\s*नहीं)/u.test(raw);
@@ -626,7 +630,7 @@ export function validateQuestionAnswer(params: {
     }
 
     case 'q05': {
-      const explicitNone = EXPLICIT_NONE_RE.test(raw) || ((Array.isArray(val) || Array.isArray(val?.medical_conditions)) && ((val?.medical_conditions || val)?.length === 0) && hasExplicitNone(raw));
+      const explicitNone = hasExplicitNone(raw) && cleanStringList(Array.isArray(val) ? val : val?.medical_conditions).length === 0;
       const list = explicitNone ? [] : cleanStringList(Array.isArray(val) ? val : val?.medical_conditions);
       if (!explicitNone && list.length === 0) {
         return {
@@ -634,57 +638,51 @@ export function validateQuestionAnswer(params: {
           verdict: 'incomplete',
           needsConfirmation: false,
           normalizedValue: null,
-          reason: 'Please say "none" explicitly if you have no medical conditions, or name any condition.',
+          reason: 'Please let me know if you have any medical conditions, or say none if you do not.',
         };
       }
-      const needsConfirm = !alreadyConfirmed;
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q05', list) : undefined,
+        needsConfirmation: false,
         normalizedValue: list,
         reason: '',
       };
     }
 
     case 'q06': {
-      const explicitNone = EXPLICIT_NONE_RE.test(raw) || ((Array.isArray(val) || Array.isArray(val?.injuries)) && ((val?.injuries || val)?.length === 0) && hasExplicitNone(raw));
-      let injuries: Array<{ body_part: string; note: string }> = [];
-      if (!explicitNone) {
-        const rawArr = Array.isArray(val) ? val : Array.isArray(val?.injuries) ? val.injuries : [];
-        injuries = rawArr
-          .map((item: any) => {
-            if (typeof item === 'string') {
-              const bp = item.trim();
-              return bp && !EXPLICIT_NONE_RE.test(bp) ? { body_part: bp.toLowerCase(), note: raw || bp } : null;
-            }
-            if (item && typeof item === 'object') {
-              const bp = normalizeText(item.body_part).toLowerCase();
-              const note = normalizeText(item.note) || bp;
-              return bp && !EXPLICIT_NONE_RE.test(bp) ? { body_part: bp, note } : null;
-            }
-            return null;
-          })
-          .filter(Boolean) as Array<{ body_part: string; note: string }>;
+      const rawArr = Array.isArray(val) ? val : Array.isArray(val?.injuries) ? val.injuries : [];
+      const parsedInjuries = rawArr
+        .map((item: any) => {
+          if (typeof item === 'string') {
+            const bp = item.trim();
+            return bp && !EXPLICIT_NONE_RE.test(bp) && !hasExplicitNone(bp) ? { body_part: bp.toLowerCase(), note: raw || bp } : null;
+          }
+          if (item && typeof item === 'object') {
+            const bp = normalizeText(item.body_part).toLowerCase();
+            const note = normalizeText(item.note) || bp;
+            return bp && !EXPLICIT_NONE_RE.test(bp) && !hasExplicitNone(bp) ? { body_part: bp, note } : null;
+          }
+          return null;
+        })
+        .filter(Boolean) as Array<{ body_part: string; note: string }>;
 
-        if (injuries.length === 0) {
-          return {
-            accepted: false,
-            verdict: 'incomplete',
-            needsConfirmation: false,
-            normalizedValue: null,
-            reason: 'Please name the injured/painful body part (or say "none" if you have no pain or injury).',
-          };
-        }
+      const explicitNone = hasExplicitNone(raw) && parsedInjuries.length === 0;
+      const injuries = explicitNone ? [] : parsedInjuries;
+      if (!explicitNone && injuries.length === 0) {
+        return {
+          accepted: false,
+          verdict: 'incomplete',
+          needsConfirmation: false,
+          normalizedValue: null,
+          reason: 'Please name the injured/painful body part (or say "none" if you have no pain or injury).',
+        };
       }
 
-      const needsConfirm = !alreadyConfirmed;
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q06', injuries) : undefined,
+        needsConfirmation: false,
         normalizedValue: injuries,
         reason: '',
       };
@@ -732,12 +730,10 @@ export function validateQuestionAnswer(params: {
         symptoms,
         note: normalizeText(obj.note) || (doctorRestricted || symptoms.length > 0 ? raw : 'none'),
       };
-      const needsConfirm = !alreadyConfirmed;
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q07', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         triggersClearance: doctorRestricted || symptoms.length > 0,
         reason: '',
@@ -775,24 +771,20 @@ export function validateQuestionAnswer(params: {
           };
         }
         const normalized = { has: true, what, when };
-        const needsConfirm = !alreadyConfirmed;
         return {
           accepted: true,
           verdict: 'valid',
-          needsConfirmation: needsConfirm,
-          confirmationPrompt: needsConfirm ? buildConfirmationReadback('q09', normalized) : undefined,
+          needsConfirmation: false,
           normalizedValue: normalized,
           reason: '',
         };
       }
 
       const normalized = { has: false };
-      const needsConfirm = !alreadyConfirmed;
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q09', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -856,12 +848,10 @@ export function validateQuestionAnswer(params: {
         allergies: allergiesOut,
         intolerances: Array.from(new Set(intolerancesOut)),
       };
-      const needsConfirm = !alreadyConfirmed;
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q11', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -961,7 +951,34 @@ export function validateQuestionAnswer(params: {
 
     case 'q18': {
       const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
-      const cups = typeof obj.caffeine_cups_per_day === 'number' && !isNaN(obj.caffeine_cups_per_day) ? obj.caffeine_cups_per_day : undefined;
+      const periodRaw = normalizeText(obj.caffeine_period || obj.period).toLowerCase();
+      const rawWeekly =
+        typeof obj.caffeine_cups_per_week === 'number' && !isNaN(obj.caffeine_cups_per_week)
+          ? obj.caffeine_cups_per_week
+          : undefined;
+      let cups =
+        typeof obj.caffeine_cups_per_day === 'number' && !isNaN(obj.caffeine_cups_per_day)
+          ? obj.caffeine_cups_per_day
+          : undefined;
+
+      if (rawWeekly !== undefined && rawWeekly >= 0) {
+        if (rawWeekly > 105) {
+          return {
+            accepted: false,
+            verdict: 'unrealistic',
+            needsConfirmation: false,
+            normalizedValue: null,
+            reason: 'Weekly tea or coffee cups look unrealistic (max 15 per day / 105 per week).',
+          };
+        }
+        cups = rawWeekly === 0 ? 0 : Math.max(0.1, Math.round((rawWeekly / 7) * 100) / 100);
+      } else if (periodRaw === 'week' && cups !== undefined && cups > 0 && cups === Math.trunc(cups)) {
+        // Keep exact weekly equivalent if caller passed count with period='week'
+        const wk = cups;
+        cups = Math.max(0.1, Math.round((wk / 7) * 100) / 100);
+        obj.caffeine_cups_per_week = wk;
+      }
+
       const sugarRaw = normalizeText(obj.sugar_intake).toLowerCase();
       const validSugar = new Set(['none', 'low', 'moderate', 'high']);
 
@@ -969,6 +986,8 @@ export function validateQuestionAnswer(params: {
         const partial: Record<string, any> = {};
         if (cups !== undefined && cups >= REALISM_CONFIG.caffeineMinCups && cups <= REALISM_CONFIG.caffeineMaxCups) {
           partial.caffeine_cups_per_day = cups;
+          if (obj.caffeine_cups_per_week !== undefined) partial.caffeine_cups_per_week = obj.caffeine_cups_per_week;
+          if (periodRaw) partial.caffeine_period = periodRaw;
         }
         if (validSugar.has(sugarRaw)) partial.sugar_intake = sugarRaw;
         return {
@@ -979,7 +998,7 @@ export function validateQuestionAnswer(params: {
           partialValue: partial,
           reason:
             cups === undefined
-              ? 'Please tell me how many cups of tea or coffee you have per day (0 to 15).'
+              ? 'Please tell me how many cups of tea or coffee you have per day or per week (0 to 15 per day).'
               : 'Please also tell me whether your sugary food/drink intake is none, low, moderate, or high.',
         };
       }
@@ -994,13 +1013,20 @@ export function validateQuestionAnswer(params: {
         };
       }
 
-      const normalized = { caffeine_cups_per_day: Math.round(cups * 10) / 10, sugar_intake: sugarRaw };
-      const needsConfirm = cups > REALISM_CONFIG.caffeineConfirmAboveCups && !alreadyConfirmed;
+      const normalized: Record<string, any> = {
+        caffeine_cups_per_day: cups > 0 && cups < 1 ? Math.round(cups * 100) / 100 : Math.round(cups * 10) / 10,
+        sugar_intake: sugarRaw,
+      };
+      if (periodRaw === 'week' || obj.caffeine_cups_per_week !== undefined) {
+        normalized.caffeine_period = 'week';
+        if (obj.caffeine_cups_per_week !== undefined) {
+          normalized.caffeine_cups_per_week = obj.caffeine_cups_per_week;
+        }
+      }
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q18', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -1030,17 +1056,11 @@ export function validateQuestionAnswer(params: {
         };
       }
 
-      const monthlyEq = period === 'day' ? amount * 30 : period === 'week' ? amount * 4.33 : amount;
-      const implausible =
-        monthlyEq < REALISM_CONFIG.budgetMinMonthlyEquivalentInr ||
-        monthlyEq > REALISM_CONFIG.budgetMaxMonthlyEquivalentInr;
-      const needsConfirm = implausible && !alreadyConfirmed;
       const normalized = { no_limit: false, amount_inr: Math.round(amount), period };
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q19', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -1096,8 +1116,20 @@ export function validateQuestionAnswer(params: {
 
     case 'q23': {
       const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
+      const rawEquipStr = typeof obj.equipment === 'string' ? normalizeText(obj.equipment).toLowerCase() : '';
+      const strNoneEquip = /^(none|no|nothing|nil|na|n\/a|no equipments?|zero equipment|bodyweight(?: only)?|koi equipment nahi|kuch nahi)$/.test(
+        rawEquipStr
+      );
+      if (typeof obj.equipment === 'string') {
+        obj.equipment = strNoneEquip
+          ? []
+          : rawEquipStr
+              .split(/,|and/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+      }
       const mentionsGym = /\b(gym|fitness center|health club)\b/i.test(raw) && !/\b(no gym|not going to gym|don'?t go to gym)\b/i.test(raw);
-      const noEquipPhrase = /\b(no equipment|zero equipment|bodyweight only|nothing at home|kuch nahi)\b/i.test(raw);
+      const noEquipPhrase = /\b(no equipments?|zero equipment|bodyweight only|nothing at home|kuch nahi|koi equipment nahi)\b/i.test(raw) || strNoneEquip;
       const equipmentProvided = Array.isArray(obj.equipment) || noEquipPhrase || Array.isArray(existingPartial?.equipment) || mentionsGym;
       const equipment = noEquipPhrase && !Array.isArray(existingPartial?.equipment) && !mentionsGym
         ? []
@@ -1239,16 +1271,11 @@ export function validateQuestionAnswer(params: {
         hours: computedHours,
         quality: validQuality,
       };
-      const needsConfirm =
-        (computedHours < REALISM_CONFIG.sleepConfirmBelowHours ||
-          computedHours > REALISM_CONFIG.sleepConfirmAboveHours) &&
-        !alreadyConfirmed;
 
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: needsConfirm,
-        confirmationPrompt: needsConfirm ? buildConfirmationReadback('q27', normalized) : undefined,
+        needsConfirmation: false,
         normalizedValue: normalized,
         reason: '',
       };
@@ -1337,8 +1364,7 @@ export function validateQuestionAnswer(params: {
       return {
         accepted: true,
         verdict: 'valid',
-        needsConfirmation: qConfig.confirm === 'always' && !alreadyConfirmed,
-        confirmationPrompt: qConfig.confirm === 'always' && !alreadyConfirmed ? buildConfirmationReadback(questionId, val) : undefined,
+        needsConfirmation: false,
         normalizedValue: val,
         reason: '',
       };

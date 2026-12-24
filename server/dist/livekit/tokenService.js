@@ -169,6 +169,16 @@ class LiveKitTokenService {
             callInsertFailureCounter++;
             console.error(`[CRITICAL TokenService] Call record creation failed (missing tables?), proceeding with session: ${callRes.error}`);
         }
+        let onboardingProgress;
+        if (!isLegacySyntheticInMem && (resolvedMode === 'onboarding_new' || resolvedMode === 'onboarding_resume')) {
+            const pubState = await sessionService_js_1.OnboardingSessionService.getPublicState(params.userId);
+            onboardingProgress = {
+                answeredCount: pubState.answeredCount,
+                totalQuestions: pubState.totalQuestions,
+                remainingCount: pubState.completed ? 0 : Math.max(0, pubState.totalQuestions - pubState.answeredCount),
+                completed: pubState.completed,
+            };
+        }
         return {
             success: true,
             data: {
@@ -181,6 +191,7 @@ class LiveKitTokenService {
                 maxDurationSeconds: onboardingMaxDurationSeconds,
                 isSynthetic: index_js_1.config.privacy.syntheticDataMode,
                 callMode: resolvedMode,
+                ...(onboardingProgress ? { onboardingProgress } : {}),
             },
         };
     }

@@ -14,8 +14,8 @@ import {
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   streamHealthCoachAI,
+  streamAudioTurn,
   type AudioChunkPayload,
-  transcribeAndReplyAudio,
   getBackendBaseUrl,
   isSelfEcho,
   cleanCoachReplyOnly,
@@ -47,6 +47,12 @@ export interface VoiceSessionState {
   signupIncomplete?: boolean;
   callEndedByServer?: boolean;
   callMode?: string;
+  onboardingProgress?: {
+    answeredCount: number;
+    totalQuestions: number;
+    remainingCount: number;
+    completed: boolean;
+  } | null;
 }
 
 export class VoiceClientService {
@@ -66,6 +72,7 @@ export class VoiceClientService {
   private signupIncomplete: boolean = false;
   private callEndedByServer: boolean = false;
   private callMode: string = 'normal';
+  private onboardingProgress: VoiceSessionState['onboardingProgress'] = null;
   private currentUserId: string = '';
   private currentUserName: string = 'Abhishek';
   private audioLevel: number = 0;
@@ -98,10 +105,16 @@ export class VoiceClientService {
   private cachedIndianVoices: { hindi?: string; indianEnglish?: string } = {};
   private lastCoachReply: string = '';
 
-  // Streaming Audio Chunk Queue
+  // Streaming Audio Chunk Queue + Barge-In & Session Epoch Guards
   private audioChunkQueue: AudioChunkPayload[] = [];
   private isPlayingChunkQueue: boolean = false;
   private currentStreamAbortController: AbortController | null = null;
+  private playbackEpoch: number = 0;
+  private sessionEpoch: number = 0;
+  private resumeListenTimer: any = null;
+  private interruptResumeTimer: any = null;
+  private turnSpeechEndAt: number = 0;
+  private turnFirstPlaybackRecorded: boolean = false;
 
   // Half-Duplex Audio & Idle Silence Monitoring
   private halfDuplexEnabled: boolean = true;
@@ -218,6 +231,7 @@ export class VoiceClientService {
       signupIncomplete: this.signupIncomplete,
       callEndedByServer: this.callEndedByServer,
       callMode: this.callMode,
+      onboardingProgress: this.onboardingProgress,
     };
   }
 
@@ -247,18 +261,19 @@ export class VoiceClientService {
    * Enqueues an incremental audio chunk emitted by the streaming backend.
    * Immediately plays chunk 0 upon arrival, while sequentially chaining subsequent chunks.
    */
-  public enqueueAudioChunk(chunk: AudioChunkPayload): void {
+  public enqueueAudioChunk(chunk: AudioChunkPayload, epoch?: number): void {
     if (this.isDisconnected()) return;
+    if (typeof epoch === 'number' && epoch !== this.playbackEpoch) return;
     if (this.currentStreamAbortController?.signal.aborted) return;
     this.audioChunkQueue.push(chunk);
     this.audioChunkQueue.sort((a, b) => a.sequence - b.sequence);
 
     if (!this.isPlayingChunkQueue) {
-      this.playChunkQueue();
+      this.playChunkQueue(this.playbackEpoch);
     }
   }
 
-  private async playChunkQueue(): Promise<void> {
+  private async playChunkQueue(expectedEpoch: number): Promise<void> {
     if (this.isPlayingChunkQueue || this.isDisconnected()) {
       this.audioChunkQueue = [];
       return;
@@ -267,19 +282,23 @@ export class VoiceClientService {
 
     try {
       while (this.audioChunkQueue.length > 0) {
-        if (this.isDisconnected() || this.currentStreamAbortController?.signal.aborted) {
+        if (
+          this.isDisconnected() ||
+          expectedEpoch !== this.playbackEpoch ||
+          this.currentStreamAbortController?.signal.aborted
+        ) {
           this.audioChunkQueue = [];
           break;
         }
 
         const nextChunk = this.audioChunkQueue.shift();
         if (nextChunk && (nextChunk.audioBase64 || nextChunk.text)) {
-          if (this.isDisconnected()) break;
+          if (this.isDisconnected() || expectedEpoch !== this.playbackEpoch) break;
           this.status = 'speaking';
           this.notify();
           await this.playGeneratedAudio(
             nextChunk.audioBase64,
-            nextChunk.mimeType || 'audio/wav',
+            nextChunk.mimeType || 'audio/mp3',
             nextChunk.text,
             undefined,
             false
@@ -288,7 +307,7 @@ export class VoiceClientService {
       }
     } finally {
       this.isPlayingChunkQueue = false;
-      if (!this.isDisconnected()) {
+      if (!this.isDisconnected() && expectedEpoch === this.playbackEpoch) {
         this.finishTurnSpeaking();
       }
     }
@@ -307,8 +326,11 @@ export class VoiceClientService {
         this.notify();
         if (this.halfDuplexEnabled) {
           // Half-duplex: resume microphone ~450ms after playback ends to prevent tail-echo capture
-          setTimeout(() => {
-            if (this.status === 'listening' && !this.isDisconnected()) {
+          if (this.resumeListenTimer) clearTimeout(this.resumeListenTimer);
+          const mySession = this.sessionEpoch;
+          this.resumeListenTimer = setTimeout(() => {
+            this.resumeListenTimer = null;
+            if (mySession === this.sessionEpoch && this.status === 'listening' && !this.isDisconnected()) {
               this.startListening();
             }
           }, 450);
@@ -361,7 +383,10 @@ export class VoiceClientService {
         try {
           if (this.currentWebAudio) {
             try {
+              this.currentWebAudio.onended = null;
+              this.currentWebAudio.onerror = null;
               this.currentWebAudio.pause();
+              this.currentWebAudio.src = '';
             } catch {}
             this.currentWebAudio = null;
           }
@@ -374,6 +399,12 @@ export class VoiceClientService {
           }
 
           if (webSrc) {
+            const myEpoch = this.playbackEpoch;
+            const mySession = this.sessionEpoch;
+            if (this.isDisconnected()) {
+              onFinished();
+              return;
+            }
             const audio = new Audio(webSrc);
             this.currentWebAudio = audio;
 
@@ -381,6 +412,12 @@ export class VoiceClientService {
             const watchdogMs = Math.max(4000, wordCount * 550 + 2000);
             const watchdog = setTimeout(() => {
               if (this.currentWebAudio === audio) {
+                try {
+                  audio.onended = null;
+                  audio.onerror = null;
+                  audio.pause();
+                  audio.src = '';
+                } catch {}
                 this.currentWebAudio = null;
                 onFinished();
               }
@@ -388,17 +425,36 @@ export class VoiceClientService {
 
             audio.onended = () => {
               clearTimeout(watchdog);
-              this.currentWebAudio = null;
+              if (this.currentWebAudio === audio) {
+                this.currentWebAudio = null;
+              }
               onFinished();
             };
 
             audio.onerror = (e) => {
               clearTimeout(watchdog);
               console.warn('[VoiceClient] Web audio error:', e);
-              this.currentWebAudio = null;
-              this.speakAloud(fallbackText, onFinished);
+              if (this.currentWebAudio === audio) {
+                this.currentWebAudio = null;
+              }
+              if (myEpoch === this.playbackEpoch && mySession === this.sessionEpoch && !this.isDisconnected()) {
+                this.speakAloud(fallbackText, onFinished);
+              } else {
+                onFinished();
+              }
             };
 
+            if (myEpoch !== this.playbackEpoch || mySession !== this.sessionEpoch || this.isDisconnected()) {
+              clearTimeout(watchdog);
+              this.currentWebAudio = null;
+              onFinished();
+              return;
+            }
+            if (!this.turnFirstPlaybackRecorded && this.turnSpeechEndAt > 0) {
+              this.turnFirstPlaybackRecorded = true;
+              const ttfaMs = Date.now() - this.turnSpeechEndAt;
+              console.log(`[VoiceClient/Latency] ttfa_ms=${ttfaMs} source=web_audio`);
+            }
             await audio.play();
             return;
           }
@@ -434,7 +490,8 @@ export class VoiceClientService {
           const fullUrl = audioUrl.startsWith('http') ? audioUrl : `${getBackendBaseUrl()}${audioUrl}`;
           playerSource = fullUrl;
         } else if (audioBase64) {
-          const speechPath = `${FileSystem.cacheDirectory || ''}healthfreak_speech_${Date.now()}.wav`;
+          const ext = audioMime.toLowerCase().includes('mp3') || audioMime.toLowerCase().includes('mpeg') ? 'mp3' : 'wav';
+          const speechPath = `${FileSystem.cacheDirectory || ''}healthfreak_speech_${Date.now()}.${ext}`;
           try {
             await FileSystem.writeAsStringAsync(speechPath, audioBase64, {
               encoding: FileSystem.EncodingType.Base64,
@@ -453,6 +510,11 @@ export class VoiceClientService {
           const player = createAudioPlayer(playerSource);
           this.currentPlayer = player;
           try { player.volume = 1.0; } catch {}
+          if (!this.turnFirstPlaybackRecorded && this.turnSpeechEndAt > 0) {
+            this.turnFirstPlaybackRecorded = true;
+            const ttfaMs = Date.now() - this.turnSpeechEndAt;
+            console.log(`[VoiceClient/Latency] ttfa_ms=${ttfaMs} source=${playerSource.endsWith('.mp3') ? 'ws_mp3' : 'wav'}`);
+          }
 
           const wordCount = (fallbackText || '').split(/\s+/).length;
           const watchdogMs = Math.max(5000, wordCount * 650 + 3000);
@@ -527,6 +589,8 @@ export class VoiceClientService {
       return;
     }
 
+    const mySession = this.sessionEpoch;
+    const myEpoch = this.playbackEpoch;
     this.status = 'speaking';
     this.lastCoachReply = text;
     this.notify();
@@ -544,7 +608,7 @@ export class VoiceClientService {
       });
       clearTimeout(timer);
 
-      if (this.isDisconnected()) {
+      if (mySession !== this.sessionEpoch || myEpoch !== this.playbackEpoch || this.isDisconnected()) {
         if (onEnd) onEnd();
         return;
       }
@@ -552,7 +616,7 @@ export class VoiceClientService {
       if (res.ok) {
         const data = await res.json();
         if (data.audioBase64) {
-          if (this.isDisconnected()) {
+          if (mySession !== this.sessionEpoch || myEpoch !== this.playbackEpoch || this.isDisconnected()) {
             if (onEnd) onEnd();
             return;
           }
@@ -564,7 +628,7 @@ export class VoiceClientService {
       console.warn('[VoiceClient] Neural TTS synthesis notice:', err);
     }
 
-    if (this.isDisconnected()) {
+    if (mySession !== this.sessionEpoch || myEpoch !== this.playbackEpoch || this.isDisconnected()) {
       if (onEnd) onEnd();
       return;
     }
@@ -577,7 +641,7 @@ export class VoiceClientService {
         pitch: 1.0,
         rate: 0.95,
         onDone: () => {
-          if (this.status === 'speaking') {
+          if (mySession === this.sessionEpoch && myEpoch === this.playbackEpoch && this.status === 'speaking') {
             this.status = 'listening';
             this.notify();
             this.startListening();
@@ -585,7 +649,7 @@ export class VoiceClientService {
           if (onEnd) onEnd();
         },
         onError: () => {
-          if (this.status === 'speaking') {
+          if (mySession === this.sessionEpoch && myEpoch === this.playbackEpoch && this.status === 'speaking') {
             this.status = 'listening';
             this.notify();
             this.startListening();
@@ -599,7 +663,7 @@ export class VoiceClientService {
     }
 
     setTimeout(() => {
-      if (this.status === 'speaking') {
+      if (mySession === this.sessionEpoch && myEpoch === this.playbackEpoch && this.status === 'speaking') {
         this.status = 'listening';
         this.notify();
         this.startListening();
@@ -675,6 +739,7 @@ export class VoiceClientService {
     // -------------------------------------------------------------
     if (typeof window === 'undefined') return;
 
+    const initSession = this.sessionEpoch;
     if (navigator?.mediaDevices?.getUserMedia && !this.mediaStream) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -684,6 +749,13 @@ export class VoiceClientService {
             autoGainControl: true,
           },
         });
+        // If call was hung up while awaiting permission prompt, immediately stop acquired tracks!
+        if (initSession !== this.sessionEpoch || this.isDisconnected()) {
+          try {
+            stream.getTracks().forEach((t: any) => t.stop());
+          } catch {}
+          return;
+        }
         this.mediaStream = stream;
         this.hasAudioPermission = true;
         this.setupAudioAnalyser(stream);
@@ -732,13 +804,14 @@ export class VoiceClientService {
 
             if (this.silenceTimer) clearTimeout(this.silenceTimer);
 
+            const waitMs = finalTranscript.trim() ? 350 : 680;
             this.silenceTimer = setTimeout(() => {
               if (this.currentSpeechText.trim() && !this.isProcessingTurn) {
                 const phrase = this.currentSpeechText.trim();
                 this.currentSpeechText = '';
                 this.handleUserSpokenInput(phrase);
               }
-            }, 1400);
+            }, waitMs);
           }
         };
 
@@ -748,11 +821,12 @@ export class VoiceClientService {
           }
         };
 
+        const recSession = this.sessionEpoch;
         this.recognition.onend = () => {
           this.isRecognitionActive = false;
-          if (this.status === 'listening' && !this.isMuted) {
+          if (recSession === this.sessionEpoch && this.status === 'listening' && !this.isMuted && !this.isDisconnected()) {
             try {
-              this.recognition.start();
+              this.recognition?.start();
               this.isRecognitionActive = true;
             } catch {
               // Ignore
@@ -790,18 +864,25 @@ export class VoiceClientService {
           ? 'audio/webm'
           : 'audio/mp4';
 
-      this.mediaRecorder = new MediaRecorder(stream, { mimeType });
+      const rec = new MediaRecorder(stream, { mimeType });
+      this.mediaRecorder = rec;
+      const recSession = this.sessionEpoch;
 
-      this.mediaRecorder.ondataavailable = (e: any) => {
+      rec.ondataavailable = (e: any) => {
+        if (recSession !== this.sessionEpoch || this.isDisconnected()) return;
         if (e.data && e.data.size > 0) {
           this.audioChunks.push(e.data);
         }
       };
 
-      this.mediaRecorder.onstop = async () => {
+      rec.onstop = async () => {
+        if (recSession !== this.sessionEpoch || this.isDisconnected()) {
+          this.audioChunks = [];
+          return;
+        }
         if (this.audioChunks.length === 0 || this.isProcessingTurn) return;
 
-        const blob = new Blob(this.audioChunks, { type: this.mediaRecorder.mimeType || 'audio/webm' });
+        const blob = new Blob(this.audioChunks, { type: rec.mimeType || 'audio/webm' });
         this.audioChunks = [];
 
         if (blob.size < 400) return;
@@ -809,6 +890,7 @@ export class VoiceClientService {
         const reader = new FileReader();
         reader.readAsDataURL(blob);
         reader.onloadend = async () => {
+          if (recSession !== this.sessionEpoch || this.isDisconnected()) return;
           const result = reader.result as string;
           const base64Data = result.split(',')[1];
           // On Web: if Web Speech Recognition is active, avoid double-submitting duplicate raw audio turns
@@ -827,8 +909,14 @@ export class VoiceClientService {
 
     const bufferLength = this.analyser.frequencyBinCount;
     const dataArray = new Uint8Array(bufferLength);
+    const monitorSession = this.sessionEpoch;
 
     const checkAudioFrame = () => {
+      if (monitorSession !== this.sessionEpoch || this.isDisconnected() || !this.analyser || !this.audioContext) {
+        this.animFrameId = null;
+        return;
+      }
+
       this.analyser.getByteFrequencyData(dataArray);
       let sum = 0;
       for (let i = 0; i < bufferLength; i++) {
@@ -873,7 +961,11 @@ export class VoiceClientService {
       }
 
       this.notify();
-      this.animFrameId = requestAnimationFrame(checkAudioFrame);
+      if (monitorSession === this.sessionEpoch && !this.isDisconnected()) {
+        this.animFrameId = requestAnimationFrame(checkAudioFrame);
+      } else {
+        this.animFrameId = null;
+      }
     };
 
     checkAudioFrame();
@@ -883,28 +975,68 @@ export class VoiceClientService {
     if (this.isProcessingTurn) return;
     this.isProcessingTurn = true;
     this.status = 'connecting';
+    this.audioChunkQueue = [];
+    this.isPlayingChunkQueue = false;
+    this.playbackEpoch += 1;
+    const turnEpoch = this.playbackEpoch;
+    this.currentStreamAbortController = new AbortController();
+    this.turnSpeechEndAt = Date.now();
+    this.turnFirstPlaybackRecorded = false;
     this.notify();
 
-    const turnStartTime = Date.now();
-    try {
-      const result = await transcribeAndReplyAudio(
-        base64Data,
-        mimeType,
-        this.currentUserName || 'Abhishek',
-        ['patellofemoral_knee_pain'],
-        this.lastCoachReply,
-        this.currentUserId || '',
-        this.callId || ''
-      );
-      console.log(`[VoiceClient] Turn response received from backend in ${Date.now() - turnStartTime}ms`);
+    let receivedStreamAudio = false;
 
-      // Server-Enforced Call End (Hard Limit or Onboarding Completed)
+    try {
+      const result = await streamAudioTurn({
+        base64Audio: base64Data,
+        mimeType,
+        userName: this.currentUserName || 'Abhishek',
+        lastCoachReply: this.lastCoachReply,
+        callId: this.callId || '',
+        signal: this.currentStreamAbortController.signal,
+        onTranscript: (t) => {
+          if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
+          if (!t.isEcho && t.userTranscript) {
+            this.userTranscript = t.userTranscript;
+            this.coachTranscript = '';
+            this.notify();
+          }
+        },
+        onTextDelta: (delta) => {
+          if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
+          this.status = 'speaking';
+          this.coachTranscript += delta;
+          this.notify();
+        },
+        onAudioChunk: (chunk) => {
+          if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
+          if (chunk.audioBase64) receivedStreamAudio = true;
+          this.enqueueAudioChunk(chunk, turnEpoch);
+        },
+      });
+
+      if (turnEpoch !== this.playbackEpoch || this.currentStreamAbortController?.signal.aborted || this.isDisconnected()) {
+        return;
+      }
+
+      const completeLatencyMs = Date.now() - this.turnSpeechEndAt;
+      console.log(
+        `[VoiceClient/Latency] turn_complete_ms=${completeLatencyMs} streamed=${Boolean(result.streamed)} server_metrics=${JSON.stringify(result.metrics || {})}`
+      );
+
       if (result.signupIncomplete) {
         this.signupIncomplete = true;
         this.errorMessage = 'Please complete your signup profile first.';
         this.isProcessingTurn = false;
         this.endSession();
         return;
+      }
+
+      if (result.callMode) {
+        this.callMode = result.callMode;
+      }
+      if (result.onboardingProgress) {
+        this.onboardingProgress = result.onboardingProgress;
       }
 
       if (result.end) {
@@ -918,11 +1050,14 @@ export class VoiceClientService {
         this.isProcessingTurn = false;
         this.notify();
 
+        if (receivedStreamAudio) {
+          return;
+        }
         if (cleanReply) {
           if (result.audioUrl || result.audioBase64) {
             await this.playGeneratedAudio(
               result.audioBase64,
-              result.audioMime || 'audio/wav',
+              result.audioMime || 'audio/mp3',
               cleanReply,
               result.audioUrl,
               false,
@@ -941,7 +1076,6 @@ export class VoiceClientService {
         return;
       }
 
-      // Anti-Echo Guard: If result is an echo of Coach's previous utterance, suppress it!
       if (
         result.isEcho ||
         !result.coachReply?.trim() ||
@@ -959,18 +1093,23 @@ export class VoiceClientService {
       this.lastCoachReply = cleanReply;
       this.userTranscript = result.userTranscript;
       this.coachTranscript = cleanReply;
-      this.status = 'speaking';
       this.isProcessingTurn = false;
       this.emitLoggedData({ loggedMeal: result.loggedMeal, loggedSleep: result.loggedSleep });
-      this.notify();
 
+      if (receivedStreamAudio) {
+        this.finishTurnSpeaking();
+        return;
+      }
+
+      this.status = 'speaking';
+      this.notify();
       if (result.audioUrl || result.audioBase64) {
-        await this.playGeneratedAudio(result.audioBase64, result.audioMime || 'audio/wav', cleanReply, result.audioUrl);
+        await this.playGeneratedAudio(result.audioBase64, result.audioMime || 'audio/mp3', cleanReply, result.audioUrl);
       } else {
         this.speakAloud(cleanReply);
       }
     } catch (err) {
-      if (this.isDisconnected()) return;
+      if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
       console.error('[VoiceClient] Audio turn error:', err);
       this.isProcessingTurn = false;
       this.coachTranscript = 'Error: Voice turn failed. Please try speaking again.';
@@ -1142,8 +1281,8 @@ export class VoiceClientService {
                 if (isQuietNow) {
                   silenceDurationMs += 80;
 
-                  // Allow natural pauses (~1.05s) so users finish complete answers uninterrupted
-                  const requiredSilenceMs = speechDurationMs >= 600 ? 1050 : 1200;
+                  // Dynamic endpointing (~560-720ms) for faster HTTP turn handoff without clipping mid-sentence
+                  const requiredSilenceMs = speechDurationMs >= 600 ? 560 : 720;
 
                   if (silenceDurationMs >= requiredSilenceMs) {
                     if (speechDurationMs < 400) {
@@ -1254,10 +1393,11 @@ export class VoiceClientService {
             }
           }
 
+          if (this.isDisconnected()) return;
           if (base64Data && base64Data.length > 300 && !this.isProcessingTurn) {
             console.log('[VoiceClient] Submitting turn, base64 length:', base64Data.length);
             await this.processRecordedAudioTurn(base64Data, 'audio/mp4');
-          } else if (!this.isProcessingTurn) {
+          } else if (!this.isProcessingTurn && !this.isDisconnected()) {
             console.warn('[VoiceClient] Audio turn was too short/empty, restarting listening');
             this.startListening();
           }
@@ -1325,6 +1465,10 @@ export class VoiceClientService {
 
     this.audioChunkQueue = [];
     this.isPlayingChunkQueue = false;
+    this.playbackEpoch += 1;
+    const turnEpoch = this.playbackEpoch;
+    this.turnSpeechEndAt = Date.now();
+    this.turnFirstPlaybackRecorded = false;
     this.currentStreamAbortController = new AbortController();
 
     this.userTranscript = text;
@@ -1340,22 +1484,30 @@ export class VoiceClientService {
         callId: this.callId || undefined,
         signal: this.currentStreamAbortController.signal,
         onTextDelta: (delta) => {
-          if (this.status === 'disconnected' || this.status === 'idle') return;
+          if (turnEpoch !== this.playbackEpoch || this.status === 'disconnected' || this.status === 'idle') return;
           this.status = 'speaking';
           this.coachTranscript += delta;
           this.notify();
         },
         onAudioChunk: (chunk) => {
-          if (this.status === 'disconnected' || this.status === 'idle') return;
-          this.enqueueAudioChunk(chunk);
+          if (turnEpoch !== this.playbackEpoch || this.status === 'disconnected' || this.status === 'idle') return;
+          this.enqueueAudioChunk(chunk, turnEpoch);
         },
         onComplete: (result) => {
-          if (this.isDisconnected()) return;
+          if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
+          const totalMs = this.turnSpeechEndAt > 0 ? Date.now() - this.turnSpeechEndAt : 0;
+          console.log(`[VoiceClient/Latency] speech_turn_complete_ms=${totalMs}`);
           if (result.signupIncomplete) {
             this.signupIncomplete = true;
             this.errorMessage = 'Please complete your signup profile first.';
             this.endSession();
             return;
+          }
+          if (result.callMode) {
+            this.callMode = result.callMode;
+          }
+          if (result.onboardingProgress) {
+            this.onboardingProgress = result.onboardingProgress;
           }
           if (result.end) {
             this.callEndedByServer = true;
@@ -1402,6 +1554,10 @@ export class VoiceClientService {
       return;
     }
 
+    this.sessionEpoch += 1;
+    const mySession = this.sessionEpoch;
+    this.playbackEpoch += 1;
+
     this.currentUserId = userId;
     this.currentUserName = userName;
     if (callId) {
@@ -1412,6 +1568,7 @@ export class VoiceClientService {
     this.signupIncomplete = false;
     this.callEndedByServer = false;
     this.callMode = 'normal';
+    this.onboardingProgress = null;
     this.durationSeconds = 0;
     this.provider = 'sarvam';
     const defaultGreeting =
@@ -1426,7 +1583,9 @@ export class VoiceClientService {
 
     this.unlockAudio();
     await this.initMicrophone();
+    if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
     await this.initAvailableVoices();
+    if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
 
     const backendUrl = getBackendBaseUrl();
     const isLocalhostOnNative =
@@ -1442,6 +1601,7 @@ export class VoiceClientService {
           signal: configController.signal,
         });
         clearTimeout(configTimeout);
+        if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
         if (configRes.ok) {
           const cfg = await configRes.json();
           if (typeof cfg.half_duplex_enabled === 'boolean') {
@@ -1453,9 +1613,12 @@ export class VoiceClientService {
         }
       } catch {}
 
+      if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
+
       try {
         // Pre-call flush (3s timeout) to ensure server context has today's metrics
         await syncService.flushPreCall(3000).catch(() => {});
+        if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
         const clientState = syncService.getImmediateState();
 
         const res = await fetchWithAuth(`${backendUrl}/api/voice/session`, {
@@ -1463,6 +1626,7 @@ export class VoiceClientService {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ userName, client_state: clientState }),
         });
+        if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
 
         if (res.ok) {
           const data = await res.json();
@@ -1470,6 +1634,7 @@ export class VoiceClientService {
           this.provider = data.provider || 'sarvam';
           this.isSynthetic = data.isSynthetic ?? true;
           if (data.callMode) this.callMode = data.callMode;
+          if (data.onboardingProgress) this.onboardingProgress = data.onboardingProgress;
         } else if (res.status === 428) {
           const data = await res.json().catch(() => ({}));
           this.signupIncomplete = true;
@@ -1484,11 +1649,14 @@ export class VoiceClientService {
       }
     }
 
+    if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
+
     this.status = 'connected';
     this.notify();
 
     if (this.timer) clearInterval(this.timer);
     this.timer = setInterval(() => {
+      if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
       this.durationSeconds++;
       this.notify();
     }, 1000);
@@ -1508,9 +1676,11 @@ export class VoiceClientService {
           signal: controller.signal,
         });
         clearTimeout(timeout);
+        if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
 
         if (greetRes.ok) {
           const greetData = await greetRes.json();
+          if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
           if (greetData.signupIncomplete || greetData.mode === 'signup_incomplete') {
             this.signupIncomplete = true;
             this.errorMessage = 'Please finish your signup profile before starting a call.';
@@ -1519,6 +1689,9 @@ export class VoiceClientService {
           }
           if (greetData.mode) {
             this.callMode = greetData.mode;
+          }
+          if (greetData.onboardingProgress) {
+            this.onboardingProgress = greetData.onboardingProgress;
           }
           if (!customGreeting && greetData.greeting) {
             greeting = greetData.greeting;
@@ -1540,6 +1713,8 @@ export class VoiceClientService {
       }
     }
 
+    if (mySession !== this.sessionEpoch || this.isDisconnected()) return;
+
     // High-reliability speech fallback: always speak the greeting aloud!
     // Ensures Coach Mack speaks immediately upon answering, never leaving the user in dead silence.
     this.coachTranscript = greeting;
@@ -1548,8 +1723,20 @@ export class VoiceClientService {
 
   public toggleMute(): void {
     this.isMuted = !this.isMuted;
+    if (this.mediaStream) {
+      try {
+        this.mediaStream.getAudioTracks().forEach((track: any) => {
+          track.enabled = !this.isMuted;
+        });
+      } catch {}
+    }
     if (this.isMuted) {
       this.stopListening();
+      if (this.recognition && this.isRecognitionActive) {
+        try {
+          this.recognition.stop();
+        } catch {}
+      }
     } else if (this.status === 'listening') {
       this.startListening();
     }
@@ -1557,9 +1744,11 @@ export class VoiceClientService {
   }
 
   /**
-   * Instant interruption: yields floor to user immediately.
+   * Instant interruption (barge-in): stops playback, clears queued chunks,
+   * invalidates playback epoch, and aborts active SSE/WebSocket TTS stream.
    */
   public interrupt(): void {
+    this.playbackEpoch += 1;
     if (this.currentStreamAbortController) {
       try {
         this.currentStreamAbortController.abort();
@@ -1569,6 +1758,10 @@ export class VoiceClientService {
     this.audioChunkQueue = [];
     this.isPlayingChunkQueue = false;
     this.isProcessingTurn = false;
+
+    try {
+      Speech.stop().catch(() => {});
+    } catch {}
 
     if (this.currentPlayer) {
       try {
@@ -1584,12 +1777,20 @@ export class VoiceClientService {
       } catch {}
       this.currentWebAudio = null;
     }
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
     this.status = 'interrupted';
     this.notify();
 
-    setTimeout(() => {
-      this.startListening();
-    }, 150);
+    if (this.interruptResumeTimer) clearTimeout(this.interruptResumeTimer);
+    const mySession = this.sessionEpoch;
+    this.interruptResumeTimer = setTimeout(() => {
+      this.interruptResumeTimer = null;
+      if (mySession === this.sessionEpoch && !this.isDisconnected()) {
+        this.startListening();
+      }
+    }, 100);
   }
 
   public async replayLastReply(): Promise<void> {
@@ -1607,8 +1808,20 @@ export class VoiceClientService {
   }
 
   public endSession(): void {
+    this.sessionEpoch += 1;
+    this.playbackEpoch += 1;
     this.clearIdleSilenceTimer();
     this.consecutiveIdleSilences = 0;
+    this.isUserSpeakingVAD = false;
+    this.vadSilenceStart = 0;
+    if (this.resumeListenTimer) {
+      clearTimeout(this.resumeListenTimer);
+      this.resumeListenTimer = null;
+    }
+    if (this.interruptResumeTimer) {
+      clearTimeout(this.interruptResumeTimer);
+      this.interruptResumeTimer = null;
+    }
     this.status = 'disconnected';
     this.isProcessingTurn = false;
     this.isPlayingChunkQueue = false;
@@ -1630,6 +1843,7 @@ export class VoiceClientService {
     // Conclude call session on backend (Rule H4: marks status=completed and enqueues extraction)
     if (this.callId) {
       const cId = this.callId;
+      this.callId = null;
       try {
         const backendUrl = getBackendBaseUrl();
         fetchWithAuth(`${backendUrl}/api/voice/session/end`, {
@@ -1678,36 +1892,69 @@ export class VoiceClientService {
       this.currentPlayer = null;
     }
 
-    // 3. Stop web audio
+    // 3. Stop web audio & cancel browser speech synthesis completely
     if (this.currentWebAudio) {
       try {
+        this.currentWebAudio.onended = null;
+        this.currentWebAudio.onerror = null;
         this.currentWebAudio.pause();
+        this.currentWebAudio.src = '';
       } catch {}
       this.currentWebAudio = null;
     }
     if (Platform.OS === 'web' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
     }
 
-    // 5. CRITICAL: Stop and release browser microphone tracks!
+    // 4. Stop Web MediaRecorder cleanly WITHOUT triggering onstop upload
+    if (this.mediaRecorder) {
+      try {
+        this.mediaRecorder.ondataavailable = null;
+        this.mediaRecorder.onstop = null;
+        if (this.mediaRecorder.state !== 'inactive') {
+          this.mediaRecorder.stop();
+        }
+      } catch {}
+      this.mediaRecorder = null;
+      this.audioChunks = [];
+    }
+
+    // 5. CRITICAL: Close Web AudioContext & Analyser so browser releases hardware graph!
+    if (this.audioContext) {
+      try {
+        this.audioContext.close?.().catch?.(() => {});
+      } catch {}
+      this.audioContext = null;
+      this.analyser = null;
+    }
+
+    // 6. CRITICAL: Stop and release all browser microphone tracks!
     if (this.mediaStream) {
       try {
-        this.mediaStream.getTracks().forEach((track: any) => track.stop());
+        this.mediaStream.getTracks().forEach((track: any) => {
+          try { track.enabled = false; } catch {}
+          try { track.stop(); } catch {}
+        });
       } catch {}
       this.mediaStream = null;
     }
 
-    // 6. CRITICAL: Stop Web SpeechRecognition completely without auto-restarting!
+    // 7. CRITICAL: Detach handlers and stop Web SpeechRecognition completely without auto-restarting!
     if (this.recognition) {
       try {
+        this.recognition.onresult = null;
+        this.recognition.onerror = null;
         this.recognition.onend = null;
         this.recognition.abort();
+        this.recognition.stop?.();
       } catch {}
       this.recognition = null;
       this.isRecognitionActive = false;
     }
 
-    // 7. CRITICAL: Turn OFF native microphone recording session in mobile OS!
+    // 8. CRITICAL: Turn OFF native microphone recording session in mobile OS!
     if (Platform.OS !== 'web') {
       setAudioModeAsync({
         allowsRecording: false, // Releases the OS microphone hardware cleanly
@@ -1717,7 +1964,7 @@ export class VoiceClientService {
       }).catch(() => {});
     }
 
-    // 8. Clear timers and visual frames
+    // 9. Clear timers and visual frames
     if (this.animFrameId) {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;

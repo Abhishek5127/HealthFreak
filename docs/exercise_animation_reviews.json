@@ -1,0 +1,1748 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-19T05:57:38.127Z",
+  "reviews": {
+    "1299": {
+      "sourceId": "1299",
+      "name": "lever incline chest press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T12:07:49.616Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "there is no equipment for this excercise the user is just sitting on a bench. and so create the 3d equipment machine.",
+          "at": "2026-12-18T08:34:15.703Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Built 3D Leverage Incline Chest Press machine (tilted backrest, frame, pivoted dual lever arms, weight horns) and locked hands to handles with 69-164 deg press stroke.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:07:49.616Z"
+        }
+      ]
+    },
+    "1311": {
+      "sourceId": "1311",
+      "name": "wide hand push up",
+      "bodyPart": "chest",
+      "archetype": "pushup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T13:17:31.787Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the arms are not wide enough also the hand palm bounce slightly up from the bottom platform making it not touching it.",
+          "at": "2026-12-18T07:41:21.579Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Widened grip stance to +/-0.43m and locked wrists/palms cleanly onto mat at y=0.028 across the full push-up cycle.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the arms are not wide enough also the hand palm bounce slightly up from the bottom platform making it not touching it.; the legs are",
+          "source": "voice",
+          "at": "2026-12-18T11:45:01.778Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the arms are not wide enough also the hand palm bounce slightly up from the bottom platform making it not touching it.; the legs are; the legs are getting below the bottom plate suffix that",
+          "source": "voice",
+          "at": "2026-12-18T11:45:49.413Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Widened push-up hand stance to +/-0.50m, set palm contact to y=0.044m (handVertMinY=0.0032m), raised plank ankle pivot to y=0.198m, and pivoted downward on over-reach so feet/legs never sink below the bottom plate (footVertMinY>=0.0027m).",
+          "at": "2026-12-18T11:52:31.263Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:17:31.787Z"
+        }
+      ]
+    },
+    "1326": {
+      "sourceId": "1326",
+      "name": "chin-up",
+      "bodyPart": "back",
+      "archetype": "pullup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-19T05:33:39.276Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the 3D model goes right through the pool when he goes up also it is a chain of exercise which head should be upwards and change should be touching the pole",
+          "source": "voice",
+          "at": "2026-12-18T13:21:34.158Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Moved chin-up torso cleanly behind z=+0.06m bar and tilted neck upward (-0.26..-0.38 rad) so chin clears/reaches bar without skull piercing steel.",
+          "at": "2026-12-18T13:24:42.621Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the head coach right through the machine",
+          "source": "voice",
+          "at": "2026-12-18T15:23:43.879Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Moved pullupBar chrome bar forward to z=+0.10, y=2.24m and rear brace back to z=-0.34m while keeping upward chin-up gaze clear of all steel frame members.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:33:39.276Z"
+        }
+      ]
+    },
+    "1327": {
+      "sourceId": "1327",
+      "name": "close grip chin-up",
+      "bodyPart": "back",
+      "archetype": "pullup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-19T05:33:43.611Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "I really recommend you watched video on YouTube and fix it and he goes right through the pool very closer",
+          "source": "voice",
+          "at": "2026-12-18T13:22:05.188Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Set close-grip chin-up width to +/-0.13m (supinated, elbows forward) with torso/head positioned cleanly behind z=+0.06m bar.",
+          "at": "2026-12-18T13:24:42.621Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the head penetrates the machine while going up",
+          "source": "voice",
+          "at": "2026-12-18T15:24:04.788Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Cleared close-grip chin-up head trajectory between z=+0.06m max skull face and z=-0.34m rear uprights/top crossbar.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:33:43.611Z"
+        }
+      ]
+    },
+    "1329": {
+      "sourceId": "1329",
+      "name": "dumbbell palm rotational bent over row",
+      "bodyPart": "back",
+      "archetype": "bent_row_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-19T05:34:34.005Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "watch a yt video and fix it everythinng is misplaced",
+          "source": "manual",
+          "at": "2026-12-18T13:28:21.416Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Fixed standing propMode guard + built hip-hinged rotational bent-over row with full pronated-to-supinated forearm twist.",
+          "source": "assistant",
+          "at": "2026-12-18T13:33:00.000Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:34:34.005Z"
+        }
+      ]
+    },
+    "1352": {
+      "sourceId": "1352",
+      "name": "lower back curl",
+      "bodyPart": "back",
+      "archetype": "back_extension",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T13:19:55.254Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "recommend you watch this https://youtube.com/shorts/oD-5g-IpREI?si=PkbQG_-uxgOXyPMT",
+          "source": "manual",
+          "at": "2026-12-18T12:09:36.490Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Rebuilt floor Lower Back Curl: lying prone with legs grounded, arms resting calmly at hips (zero flapping), curling chest smoothly upward off mat and lowering with control.",
+          "at": "2026-12-18T12:16:05.636Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:19:55.254Z"
+        }
+      ]
+    },
+    "1362": {
+      "sourceId": "1362",
+      "name": "sphinx",
+      "bodyPart": "back",
+      "archetype": "back_extension",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T13:20:01.757Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "make the hands rest in the position of a plank and the rest of the moment remains same",
+          "source": "voice",
+          "at": "2026-12-18T12:10:45.127Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Placed both forearms and palms flat forward on the mat in forearm-plank rest position (elY>=0.015m) with legs resting behind and chest arching smoothly.",
+          "at": "2026-12-18T12:16:05.636Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:20:01.757Z"
+        }
+      ]
+    },
+    "1366": {
+      "sourceId": "1366",
+      "name": "upward facing dog",
+      "bodyPart": "back",
+      "archetype": "back_extension",
+      "status": "fixed_pending_recheck",
+      "issueNote": "the waste is supposed to be touching the panel at the bottom",
+      "fixNote": "Kept waist/hips resting low touching the bottom mat (pelVertMinY=+0.0028m) and insteps grounded (+0.007m), while locking elbows straight (~159 deg) across a smooth upward chest/spine arch.",
+      "source": "voice",
+      "updatedAt": "2026-12-18T15:25:06.934Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the hands remains Street vertically and the there is no Movement in it",
+          "source": "voice",
+          "at": "2026-12-18T12:11:18.112Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Added dynamic press from prone chest-low (57 deg bent elbows) up onto extended vertical arms (~158 deg) with thighs/knees hovered clear above floor and tops of feet grounded.",
+          "at": "2026-12-18T12:16:05.636Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the hands remains Street vertically and the there is no Movement in it; 3D models legs are not properly at angle and the hands are flying when it goes up",
+          "source": "voice",
+          "at": "2026-12-18T13:20:33.636Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Locked updog palms onto mat (zero flying off floor) and grounded insteps with gentle leg slope while chest arches dynamically upward.",
+          "at": "2026-12-18T13:24:42.621Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the hands remains Street vertically and the there is no Movement in it; 3D models legs are not properly at angle and the hands are flying when it goes up; will the elbows are supposed to be straight",
+          "source": "voice",
+          "at": "2026-12-18T13:31:22.263Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Locked arms straight vertically over floor palms (elb=155-160 deg) while hips hover clear above mat, insteps stay grounded, and spine/chest arch smoothly upward.",
+          "source": "assistant",
+          "at": "2026-12-18T13:40:43.390Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the waste is supposed to be touching the panel",
+          "source": "voice",
+          "at": "2026-12-18T13:47:53.827Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the waste is supposed to be touching the panel at the bottom",
+          "source": "voice",
+          "at": "2026-12-18T15:22:54.016Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Kept waist/hips resting low touching the bottom mat (pelVertMinY=+0.0028m) and insteps grounded (+0.007m), while locking elbows straight (~159 deg) across a smooth upward chest/spine arch.",
+          "source": "assistant",
+          "at": "2026-12-18T15:25:06.934Z"
+        }
+      ]
+    },
+    "1429": {
+      "sourceId": "1429",
+      "name": "wide grip pull-up",
+      "bodyPart": "back",
+      "archetype": "pullup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-19T05:33:41.709Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the 3D model goes right through the pole when he goes up",
+          "source": "voice",
+          "at": "2026-12-18T13:21:47.552Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Moved pullupBar chrome bar forward to z=+0.06m with wide grip (+/-0.42m) and torso behind bar so body never clips through bar.",
+          "at": "2026-12-18T13:24:42.621Z"
+        },
+        {
+          "status": "flagged",
+          "note": "that goes right through the machine",
+          "source": "voice",
+          "at": "2026-12-18T15:23:53.719Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Cleared wide-grip pull-up head trajectory between front chrome bar (z=+0.10m) and rear frame (z=-0.34m) across full pull height.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:33:41.709Z"
+        }
+      ]
+    },
+    "1772": {
+      "sourceId": "1772",
+      "name": "elbow lift - reverse push-up",
+      "bodyPart": "back",
+      "archetype": "back_extension",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T13:19:47.099Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the model is supposed to be lying flat, check this video and correct it, https://youtu.be/0vhJ52ecZzo?si=rY5ybQNYQnYBj5EW",
+          "at": "2026-12-18T08:36:42.519Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Re-mapped to supine Elbow Lift - Reverse Push-up: flat supine posture with knees bent, feet planted, and elbows pinned above mat (y=0.022..0.037m) driving upper back lift.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the model is supposed to be lying flat, check this video and correct it, https://youtu.be/0vhJ52ecZzo?si=rY5ybQNYQnYBj5EW; legs are not touching the ground make them touch and fix a question better for the exercise",
+          "source": "voice",
+          "at": "2026-12-18T12:08:36.023Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Flattened supine legs onto floor (footVertMinY=0.0141..0.0391m) while elbows stay grounded (elY=0.023..0.033m) pushing upper back up cleanly.",
+          "at": "2026-12-18T12:16:05.636Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:19:47.099Z"
+        }
+      ]
+    },
+    "2300": {
+      "sourceId": "2300",
+      "name": "inverted row bent knees",
+      "bodyPart": "back",
+      "archetype": "inverted_row",
+      "status": "fixed_pending_recheck",
+      "issueNote": "the head slightly goes inside the bar when model lifts up",
+      "fixNote": "Shifted inverted-row pelvis forward to z=0.44m and pullup bar to (0,-1.24,-0.02) (crossbar y=1.00,z=+0.08; rear top brace y=0.91,z=-0.36) so chest pulls cleanly under the bar while head (z=-0.168) clears both bars.",
+      "source": "assistant",
+      "updatedAt": "2026-12-19T05:57:38.127Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the legs are supposed to be touching the bottom panel and",
+          "source": "voice",
+          "at": "2026-12-18T13:23:37.304Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Pinned feet onto floor mat with 2-bone leg IK and aligned wrists to low bar at z=+0.02, y=0.94.",
+          "source": "assistant",
+          "at": "2026-12-18T13:30:00.000Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T15:24:33.871Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the head slightly goes inside the bar when model lifts up",
+          "source": "manual",
+          "at": "2026-12-19T05:34:15.961Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Shifted inverted-row pelvis forward to z=0.44m and pullup bar to (0,-1.24,-0.02) (crossbar y=1.00,z=+0.08; rear top brace y=0.91,z=-0.36) so chest pulls cleanly under the bar while head (z=-0.168) clears both bars.",
+          "source": "assistant",
+          "at": "2026-12-19T05:57:38.127Z"
+        }
+      ]
+    },
+    "2363": {
+      "sourceId": "2363",
+      "name": "wide-grip chest dip on high parallel bars",
+      "bodyPart": "chest",
+      "archetype": "chest_dip",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "updatedAt": "2026-12-18T08:11:57.653Z",
+      "history": [
+        {
+          "status": "approved",
+          "note": "approved",
+          "at": "2026-12-18T08:11:57.653Z"
+        }
+      ]
+    },
+    "3021": {
+      "sourceId": "3021",
+      "name": "scapula push-up",
+      "bodyPart": "chest",
+      "archetype": "pushup",
+      "status": "fixed_pending_recheck",
+      "issueNote": "this is stupid, in scapula pushups hands never bent its the back gets up a little and waist which gets down. in this one the hands and legs also bounce. would suggest see this video https://www.instagram.com/reel/DITOQJSOzyE/?utm_source=ig_web_copy_link&knvt=NTc4MTIwNjQ2YQ==; instead of using his hip and waist and back he is you just flying out some fix",
+      "fixNote": "Pinned feet & palms motionless on mat (footVertMinY=0.0028..0.0048m, ZERO flying legs) while keeping arms straight (reach=0.475..0.496m) and driving waist/hip dip + thoracic back dome.",
+      "source": "voice",
+      "updatedAt": "2026-12-18T11:57:33.578Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "this is stupid, in scapula pushups hands never bent its the back gets up a little and waist which gets down. in this one the hands and legs also bounce. would suggest see this video https://www.instagram.com/reel/DITOQJSOzyE/?utm_source=ig_web_copy_link&knvt=NTc4MTIwNjQ2YQ==",
+          "at": "2026-12-18T07:57:19.205Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Locked elbows straight (~155 deg) and glued palms/toes to mat while isolating thoracic scapular protraction/retraction up and down.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "this is stupid, in scapula pushups hands never bent its the back gets up a little and waist which gets down. in this one the hands and legs also bounce. would suggest see this video https://www.instagram.com/reel/DITOQJSOzyE/?utm_source=ig_web_copy_link&knvt=NTc4MTIwNjQ2YQ==; instead of using his hip and waist and back he is you just flying out some fix",
+          "source": "voice",
+          "at": "2026-12-18T11:48:00.326Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Pinned feet & palms motionless on mat (footVertMinY=0.0028..0.0048m, ZERO flying legs) while keeping arms straight (reach=0.475..0.496m) and driving waist/hip dip + thoracic back dome.",
+          "at": "2026-12-18T11:57:33.578Z"
+        }
+      ]
+    },
+    "3145": {
+      "sourceId": "3145",
+      "name": "push-up plus",
+      "bodyPart": "chest",
+      "archetype": "pushup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T12:04:39.467Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "again the hand bounces of the platform while going up and make the user get more down. i will suggest see a video and make it proper",
+          "at": "2026-12-18T07:52:51.283Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Glued palms at y=0.028m across full rep depth (~46 deg bottom) followed by explicit scapular protraction (plus) at lockout.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "again the hand bounces of the platform while going up and make the user get more down. i will suggest see a video and make it proper; it approved",
+          "source": "voice",
+          "at": "2026-12-18T11:47:40.250Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved via voice (it approved)",
+          "at": "2026-12-18T11:57:33.578Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:04:39.467Z"
+        }
+      ]
+    },
+    "3158": {
+      "sourceId": "3158",
+      "name": "bodyweight standing close-grip row",
+      "bodyPart": "back",
+      "archetype": "bent_row_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-19T05:33:34.341Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the 3D model is penetrating the pole",
+          "source": "voice",
+          "at": "2026-12-18T13:20:53.232Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Set close-grip bodyweight row width (+/-0.04m) with feet at z=+0.28m and backward lean behind z=+0.48m pole (zero pole clipping).",
+          "at": "2026-12-18T13:24:42.621Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the 3D model is penetrating the pole; hands detach from the pool when he lives back",
+          "source": "voice",
+          "at": "2026-12-18T13:31:41.711Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Pinned feet behind pole at z=+0.20m with reach clamp so hands stay locked on collar (zero detachment) and torso stays at z<=0.404m (zero pole penetration).",
+          "source": "assistant",
+          "at": "2026-12-18T13:40:43.390Z"
+        },
+        {
+          "status": "flagged",
+          "note": "there is no difference between body weight standing row and body weight standing close Crypto",
+          "source": "voice",
+          "at": "2026-12-18T15:23:20.143Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Made bodyweight standing close-grip row unmistakably distinct: hands grip narrow vertical center sleeve (+/-0.042m) with tucked elbows vs wide crossbar on 3166.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:33:34.341Z"
+        }
+      ]
+    },
+    "3166": {
+      "sourceId": "3166",
+      "name": "bodyweight standing row",
+      "bodyPart": "back",
+      "archetype": "bent_row_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-19T05:33:32.679Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "I recommend you create a pole or something I guess there should be an equipment in it",
+          "source": "voice",
+          "at": "2026-12-18T12:12:06.979Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Added 3D vertical row pole equipment (row_pole at z=0.46m), leaned torso back onto straight arms (164 deg), and pulled chest forward toward pole gripping collar (80 deg) with feet planted.",
+          "at": "2026-12-18T12:16:05.636Z"
+        },
+        {
+          "status": "flagged",
+          "note": "I recommend you create a pole or something I guess there should be an equipment in it; the 3D model is fire penetrating the bar",
+          "source": "voice",
+          "at": "2026-12-18T13:20:42.518Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Positioned feet at z=+0.28m well behind z=+0.48m pole and capped lean (-0.32..-0.06 rad) so chest & knees stay clear in front of pole.",
+          "at": "2026-12-18T13:24:42.621Z"
+        },
+        {
+          "status": "flagged",
+          "note": "I recommend you create a pole or something I guess there should be an equipment in it; the 3D model is fire penetrating the bar; the hands of detached from the pool when he leans back",
+          "source": "voice",
+          "at": "2026-12-18T13:31:34.781Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Pinned feet behind pole at z=+0.20m with reach clamp so hands stay locked on collar (zero detachment) and torso stays at z<=0.404m (zero pole penetration).",
+          "source": "assistant",
+          "at": "2026-12-18T13:40:43.390Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:48:11.233Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Added wide T-bar crossbar to rowPole; 3166 grips wide pronated (+/-0.25m, flared elbows) clearly distinct from 3158 close neutral sleeve grip.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:33:32.679Z"
+        }
+      ]
+    },
+    "3211": {
+      "sourceId": "3211",
+      "name": "kneeling push-up (male)",
+      "bodyPart": "chest",
+      "archetype": "pushup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "updatedAt": "2026-12-18T10:10:25.577Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the knees are not touching the bottom platform making the person flying.",
+          "at": "2026-12-18T07:42:11.987Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Anchored both knees onto mat (kY=0.062m) with shins angled up behind so body pivots from grounded knees without floating.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "at": "2026-12-18T10:10:25.577Z"
+        }
+      ]
+    },
+    "3217": {
+      "sourceId": "3217",
+      "name": "modified hindu push-up (male)",
+      "bodyPart": "chest",
+      "archetype": "pushup",
+      "status": "fixed_pending_recheck",
+      "issueNote": "i don't know what to say but its not correct at all. recommend watch multiple videos and do some research on how to exactly do it. then proceed to correct it.; he is not to pushing by his hand so add that to",
+      "fixNote": "Deepened Dand push-up dive in Phase 2 so elbows bend down to 86 deg with chest swooping low over mat (y=0.222m), then press strongly through palms to 153 deg Upward Dog extension with feet clear of mat.",
+      "source": "voice",
+      "updatedAt": "2026-12-18T12:10:53.874Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "i don't know what to say but its not correct at all. recommend watch multiple videos and do some research on how to exactly do it. then proceed to correct it.",
+          "at": "2026-12-18T08:10:43.747Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Implemented 4-phase Dand (High Pike -> Low Swoop -> Upward Dog Scoop -> Return) keeping knees clear above floor (kY>=0.124m) and palms grounded (wY=0.028m).",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "i don't know what to say but its not correct at all. recommend watch multiple videos and do some research on how to exactly do it. then proceed to correct it.; he is not to pushing by his hand so add that to",
+          "source": "voice",
+          "at": "2026-12-18T12:05:33.267Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Deepened Dand push-up dive in Phase 2 so elbows bend down to 86 deg with chest swooping low over mat (y=0.222m), then press strongly through palms to 153 deg Upward Dog extension with feet clear of mat.",
+          "at": "2026-12-18T12:10:53.874Z"
+        }
+      ]
+    },
+    "3294": {
+      "sourceId": "3294",
+      "name": "archer push up",
+      "bodyPart": "chest",
+      "archetype": "pushup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T12:01:42.770Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the legs also moves while doing which is not alright since toes never move in archer pushups. also the hand bounces off wihle doing it and make it more difficult like make the hands fold more there. for this excercise i would recommend you specially render it and see it youreslf",
+          "at": "2026-12-18T07:46:18.495Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Fixed toes stationary on mat (ankY=0.045..0.072m, drift=0.027m) while shifting chest deeper into alternating left/right archer sides with grounded palms.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the legs also moves while doing which is not alright since toes never move in archer pushups. also the hand bounces off wihle doing it and make it more difficult like make the hands fold more there. for this excercise i would recommend you specially render it and see it youreslf; same issue the legs are penetrating the bottom panel suffix that",
+          "source": "voice",
+          "at": "2026-12-18T11:46:09.062Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Kept toes frozen above mat (ankleY=0.198m, footVertMinY>=0.0025m), locked palms cleanly to mat at +/-0.42m (handVertMinY=0.0032m), and shifted torso +/-0.19m laterally with deeper pitch (0.06 rad) so active arm folds cleanly (~0.254m reach).",
+          "at": "2026-12-18T11:52:31.263Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:01:42.770Z"
+        }
+      ]
+    },
+    "0662": {
+      "sourceId": "0662",
+      "name": "push-up",
+      "bodyPart": "chest",
+      "archetype": "pushup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "updatedAt": "2026-12-18T07:39:44.581Z",
+      "history": [
+        {
+          "status": "approved",
+          "note": "approved",
+          "at": "2026-12-18T07:39:44.581Z"
+        }
+      ]
+    },
+    "0258": {
+      "sourceId": "0258",
+      "name": "clock push-up",
+      "bodyPart": "chest",
+      "archetype": "pushup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T12:04:34.769Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "these are not clocup pushups since in clockup pushups user rotates around like a clock hand and does pushups along it, i recommend see some videos then properly mark the platform with some some marks and cross check by rendering.",
+          "at": "2026-12-18T07:49:09.774Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Added 12 radial clock ticks on the mat and 360-degree clockwise pivot rotation around stationary center toes with dips along each clock quadrant.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "these are not clocup pushups since in clockup pushups user rotates around like a clock hand and does pushups along it, i recommend see some videos then properly mark the platform with some some marks and cross check by rendering.; just spinning him around",
+          "source": "voice",
+          "at": "2026-12-18T11:46:42.900Z"
+        },
+        {
+          "status": "flagged",
+          "note": "these are not clocup pushups since in clockup pushups user rotates around like a clock hand and does pushups along it, i recommend see some videos then properly mark the platform with some some marks and cross check by rendering.; just spinning him around; I am saying instead of just spinning in around make it spin step by step while doing the push up using hands and body to spin",
+          "source": "voice",
+          "at": "2026-12-18T11:47:18.603Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Rebuilt Clock Push-Up as 4-station step-and-push sequence (6.8s cycle): hands step clockwise tick-by-tick during top plank, pause stationary at each clock hour, and execute a full push-up.",
+          "at": "2026-12-18T11:57:33.578Z"
+        },
+        {
+          "status": "flagged",
+          "note": "these are not clocup pushups since in clockup pushups user rotates around like a clock hand and does pushups along it, i recommend see some videos then properly mark the platform with some some marks and cross check by rendering.; just spinning him around; I am saying instead of just spinning in around make it spin step by step while doing the push up using hands and body to spin; hey why don't you just watch video on YouTube how to do it and then fix it",
+          "source": "voice",
+          "at": "2026-12-18T12:02:04.003Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Rebuilt Clock Push-Up from form research: 16 small clockwise clock steps (24s cycle) — stationary push-up with planted hands, followed by alternating lead-hand (~24cm step) and trailing-hand catch-up around center toes.",
+          "at": "2026-12-18T12:03:28.880Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:04:34.769Z"
+        }
+      ]
+    },
+    "0699": {
+      "sourceId": "0699",
+      "name": "shoulder push-up",
+      "bodyPart": "chest",
+      "archetype": "pushup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T13:47:21.603Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "these are not shoulder pushups since in shoulder pushups the hip stays up legs and hands are close. so resolve this too.",
+          "at": "2026-12-18T07:50:29.962Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Changed to inverted-V Pike Shoulder Push-up (hipY=0.582..0.733m) with hands and feet brought closer together on the mat.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "these are not shoulder pushups since in shoulder pushups the hip stays up legs and hands are close. so resolve this too.; legs are penetrating the bottom panel fixed at",
+          "source": "voice",
+          "at": "2026-12-18T11:47:27.472Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Raised plank ankle pivot height (0.218m) with ankle-pivoted reach clamping so feet never penetrate the bottom mat (footVertMinY=0.0265..0.0394m).",
+          "at": "2026-12-18T11:57:33.578Z"
+        },
+        {
+          "status": "flagged",
+          "note": "these are not shoulder pushups since in shoulder pushups the hip stays up legs and hands are close. so resolve this too.; legs are penetrating the bottom panel fixed at; I am shouldn't be sliding on the panel keep them intact but I mean arms are sliding on the panel which they shouldn't and",
+          "source": "voice",
+          "at": "2026-12-18T12:02:36.630Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:04:36.489Z"
+        },
+        {
+          "status": "flagged",
+          "note": "change the exercise name to shoulder push up and remove the tap",
+          "source": "voice",
+          "at": "2026-12-18T12:04:57.467Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Renamed 0699 to shoulder push-up, locked palms at fixed (0.24, 0.044, 0.30) so hands stop sliding, and deepened pike shoulder dip.",
+          "at": "2026-12-18T12:06:46.783Z"
+        },
+        {
+          "status": "flagged",
+          "note": "change the exercise name to shoulder push up and remove the tap; he is not pushing down with his arms",
+          "source": "voice",
+          "at": "2026-12-18T13:17:59.105Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Deepened Pike Shoulder Push-Up elbow bend & downward press stroke (reach=0.495m -> 0.223m) with palms and feet anchored motionless on mat.",
+          "at": "2026-12-18T13:18:47.072Z"
+        },
+        {
+          "status": "flagged",
+          "note": "change the exercise name to shoulder push up and remove the tap; he is not pushing down with his arms; when the head just penetrate out of the panel when he goes down suffix that",
+          "source": "voice",
+          "at": "2026-12-18T13:30:07.587Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Balanced pike shoulder push-up dip (elb=85-149 deg) with neck/head gaze raised so head stays +6.2cm clear above bottom mat.",
+          "source": "assistant",
+          "at": "2026-12-18T13:40:43.390Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:47:21.603Z"
+        }
+      ]
+    },
+    "0251": {
+      "sourceId": "0251",
+      "name": "chest dip",
+      "bodyPart": "chest",
+      "archetype": "chest_dip",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "updatedAt": "2026-12-18T10:11:21.860Z",
+      "history": [
+        {
+          "status": "approved",
+          "note": "approved",
+          "at": "2026-12-18T08:10:57.662Z"
+        },
+        {
+          "status": "flagged",
+          "note": "these are more like wide chest dips so make the user dip a little less",
+          "at": "2026-12-18T08:11:55.610Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Separated standard chest dip (shallower controlled dip with 1.05m top height) from wide-grip dips.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "at": "2026-12-18T10:11:21.860Z"
+        }
+      ]
+    },
+    "0289": {
+      "sourceId": "0289",
+      "name": "dumbbell bench press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "updatedAt": "2026-12-18T08:12:02.700Z",
+      "history": [
+        {
+          "status": "approved",
+          "note": "approved",
+          "at": "2026-12-18T08:12:02.700Z"
+        }
+      ]
+    },
+    "0314": {
+      "sourceId": "0314",
+      "name": "dumbbell incline bench press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "updatedAt": "2026-12-18T10:11:35.068Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the equipment's back supporting area where back rest is opposite or inverted so correct that, also try to fix the angle of hands (its good but could be better)",
+          "at": "2026-12-18T08:13:33.635Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Fixed backrest tilt rotation sign (+benchTiltRad) so incline backrest supports upper back from behind, and raised press lockout height (96-161 deg).",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "at": "2026-12-18T10:11:35.068Z"
+        }
+      ]
+    },
+    "0301": {
+      "sourceId": "0301",
+      "name": "dumbbell decline bench press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T13:18:18.784Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "well again the back supporter part of equipment is way up and not inclined down making it penitrating right off chest",
+          "at": "2026-12-18T08:16:18.284Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Fixed decline backrest tilt sign (-0.24 rad downward with ankle roller hook) so backrest slopes away from chest cleanly.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:18:18.784Z"
+        }
+      ]
+    },
+    "0308": {
+      "sourceId": "0308",
+      "name": "dumbbell fly",
+      "bodyPart": "chest",
+      "archetype": "bench_fly",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T13:18:21.958Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the way he holds the dumbell with his palms could be imporved since it looks impossible to hold that way the wrist look all twisted",
+          "at": "2026-12-18T08:17:58.505Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Replaced twisted palm orientation with smooth neutral hammer-grip fly arc and aligned flat fly top lockout (113-161 deg).",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:18:21.958Z"
+        }
+      ]
+    },
+    "0319": {
+      "sourceId": "0319",
+      "name": "dumbbell incline fly",
+      "bodyPart": "chest",
+      "archetype": "bench_fly",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T13:18:25.381Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "again the back supporting problem of equipment and the way he holds the dumbell with his twisted wrist, looks ugly and inhuman",
+          "at": "2026-12-18T08:21:08.061Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Fixed incline backrest direction (+0.56 rad) and smooth neutral hammer-grip fly wrist orientation (126-162 deg).",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:18:25.381Z"
+        }
+      ]
+    },
+    "0375": {
+      "sourceId": "0375",
+      "name": "dumbbell pullover",
+      "bodyPart": "chest",
+      "archetype": "pullover",
+      "status": "fixed_pending_recheck",
+      "issueNote": "this is not the right way to do it fix it",
+      "fixNote": "Rebuilt Dumbbell Pullover: feet planted solidly on mat straddling flat bench (+0.0027m), head at rear bench edge, natural diamond cup grip under top dumbbell plate, and locked soft-bent ~145 deg pullover elbows.",
+      "source": "voice",
+      "updatedAt": "2026-12-18T15:25:06.934Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "dumbell pull over is done with one dumbell holding it from an end with both hands while keeping your head as close to the end edge of bench. i recommend watch a video and fix it.",
+          "at": "2026-12-18T08:22:54.602Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Added single-dumbbell pullover mode (1 dumbbell held at head edge of flat bench with both hands, pelvis near bench edge).",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "dumbell pull over is done with one dumbell holding it from an end with both hands while keeping your head as close to the end edge of bench. i recommend watch a video and fix it.; this exercise completely wrong I recommend you watching a video on YouTube and fix it",
+          "source": "voice",
+          "at": "2026-12-18T12:06:51.923Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Rebuilt Dumbbell Pullover from proper form guide: head placed near top bench edge (z=-0.77m), single dumbbell cradled vertically by cupped palms along a static 142-deg bent-elbow circular arc from chest (z=-0.48) overhead behind bench (z=-0.98).",
+          "at": "2026-12-18T12:10:53.874Z"
+        },
+        {
+          "status": "flagged",
+          "note": "dumbell pull over is done with one dumbell holding it from an end with both hands while keeping your head as close to the end edge of bench. i recommend watch a video and fix it.; this exercise completely wrong I recommend you watching a video on YouTube and fix it; make the 3D model set",
+          "source": "voice",
+          "at": "2026-12-18T13:18:47.999Z"
+        },
+        {
+          "status": "flagged",
+          "note": "dumbell pull over is done with one dumbell holding it from an end with both hands while keeping your head as close to the end edge of bench. i recommend watch a video and fix it.; this exercise completely wrong I recommend you watching a video on YouTube and fix it; make the 3D model set; I really recommend you watch video on YouTube and fix it this is not a proper it is doing a vertical particular moment with arms but the moment should be horizontal",
+          "source": "voice",
+          "at": "2026-12-18T13:19:23.900Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Seated legs cleanly outside bench edges with feet planted on mat (anL.y=0.08m, x=0.32m), head at bench edge (z=-0.78m), and widened pullover arc to sweep backward from mid-chest (z=-0.39, y=0.90) down behind head to bench height (z=-0.99, y=0.46).",
+          "at": "2026-12-18T13:21:59.377Z"
+        },
+        {
+          "status": "flagged",
+          "note": "this is not the right way to do it fix it",
+          "source": "voice",
+          "at": "2026-12-18T15:22:23.086Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Rebuilt Dumbbell Pullover: feet planted solidly on mat straddling flat bench (+0.0027m), head at rear bench edge, natural diamond cup grip under top dumbbell plate, and locked soft-bent ~145 deg pullover elbows.",
+          "source": "assistant",
+          "at": "2026-12-18T15:25:06.934Z"
+        }
+      ]
+    },
+    "0025": {
+      "sourceId": "0025",
+      "name": "barbell bench press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_bar",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T13:19:06.158Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "there is a lot to imporve here since the  person should be on the edge of bench and legs widen more and waist a little up while back being sticking to the bench. i recommend check the steps to do it and then fix it. same goes for other bench presses. check the steps and fix.",
+          "at": "2026-12-18T08:25:54.794Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Updated barbell bench posture: glutes near bench edge, wider planted feet, subtle athletic lumbar arch with upper back on pad, full 54-161 deg lockout.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:06:58.017Z"
+        },
+        {
+          "status": "flagged",
+          "note": "I mean make the 3D model be more on the edge and not this one forget it",
+          "source": "voice",
+          "at": "2026-12-18T13:19:00.331Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:19:06.158Z"
+        }
+      ]
+    },
+    "0047": {
+      "sourceId": "0047",
+      "name": "barbell incline bench press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_bar",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T12:07:01.301Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "equipment back support problem",
+          "at": "2026-12-18T08:26:20.192Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Fixed incline barbell bench backrest direction (+0.58 rad) and raised bar path for full 92-162 deg top extension.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:07:01.301Z"
+        }
+      ]
+    },
+    "0033": {
+      "sourceId": "0033",
+      "name": "barbell decline bench press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_bar",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T13:19:31.875Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "equipment back support problem",
+          "at": "2026-12-18T08:26:25.420Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Fixed decline barbell bench backrest direction (-0.26 rad downward) with lower-leg ankle roller hook.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "equipment back support problem; see the 3D model is getting overlapped on machine and they are kind of emerging suffix that",
+          "source": "voice",
+          "at": "2026-12-18T12:07:24.252Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Lowered bench longitudinal frame beam to base height (y=0.12m) and raised supine decline pelY to 0.595m so torso/back/shoulders rest cleanly atop the declined cushion without merging into pad or frame.",
+          "at": "2026-12-18T12:10:53.874Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:19:31.875Z"
+        }
+      ]
+    },
+    "0227": {
+      "sourceId": "0227",
+      "name": "cable standing fly",
+      "bodyPart": "chest",
+      "archetype": "cable_fly",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T12:07:35.189Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "its mostly correct but only hands do movement there which looks unreal. if there iis a little movement in chest muscle then would be great",
+          "at": "2026-12-18T08:28:06.254Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Added thoracic/chest flexion/extension opening & squeezing with curved cable fly sweep (134-160 deg).",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:07:35.189Z"
+        }
+      ]
+    },
+    "0188": {
+      "sourceId": "0188",
+      "name": "cable middle fly",
+      "bodyPart": "chest",
+      "archetype": "cable_fly",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T12:07:36.853Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "not correct the hands should be straight by then time you pull it comepletely",
+          "at": "2026-12-18T08:29:19.296Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Used curved horizontal fly sweep so arms extend straight (~160 deg) at center chest meeting point.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:07:36.853Z"
+        }
+      ]
+    },
+    "0179": {
+      "sourceId": "0179",
+      "name": "cable low fly",
+      "bodyPart": "chest",
+      "archetype": "cable_fly",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T12:07:38.198Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "again the hands should be straight by the time you pull it completely. also we never bend hand in this the form is incorrect, recommend you to watch a video.",
+          "at": "2026-12-18T08:31:24.053Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Used spherical low-to-high sweep keeping soft-locked straight arms (135-161 deg) across the entire arc.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:07:38.198Z"
+        }
+      ]
+    },
+    "0151": {
+      "sourceId": "0151",
+      "name": "cable bench press",
+      "bodyPart": "chest",
+      "archetype": "cable_fly",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T12:07:40.698Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "hands should be straight by the end",
+          "at": "2026-12-18T08:31:59.098Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Extended forward cable press reach so arms finish straight (~152 deg) at full extension.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:07:40.698Z"
+        }
+      ]
+    },
+    "0577": {
+      "sourceId": "0577",
+      "name": "lever chest press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T12:07:44.850Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "there is no equipment for this excercise the user is just sitting on a bench. and so create the 3d equipment machine.",
+          "at": "2026-12-18T08:33:08.373Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Built 3D Leverage Seated Chest Press machine with upright backrest, lever arms, plates, and handle-locked IK.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:07:44.850Z"
+        }
+      ]
+    },
+    "0596": {
+      "sourceId": "0596",
+      "name": "lever seated fly",
+      "bodyPart": "chest",
+      "archetype": "bench_fly",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-18T13:19:39.032Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "there is no equipment for this excercise the user is just sitting on a bench. and so create the 3d equipment machine. no dumbells are used in this",
+          "at": "2026-12-18T08:34:00.560Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Built 3D Pec-Deck seated fly machine with weight shroud, upright backrest, and swinging vertical handles (removed dumbbells).",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "flagged",
+          "note": "there is no equipment for this excercise the user is just sitting on a bench. and so create the 3d equipment machine. no dumbells are used in this; 3D model and the machine are overlapping on each other such that",
+          "source": "voice",
+          "at": "2026-12-18T12:08:03.460Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Positioned seated torso upright in front of vertical backrest (spineMinZ=0.128m vs backrest front -0.077m) and widened pec-deck gantry/arm mount (z=+0.04, +/-0.42m) so character and machine never overlap.",
+          "at": "2026-12-18T12:10:53.874Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T13:19:39.032Z"
+        }
+      ]
+    },
+    "0748": {
+      "sourceId": "0748",
+      "name": "smith bench press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_bar",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T12:08:13.591Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "there is no equipment for this excercise  and so create the 3d equipment machine. see some photos and create the 3d model of machine",
+          "at": "2026-12-18T08:35:12.536Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Built 3D Smith Machine rack with twin vertical chrome guide rails, sliding bar carriage, and bench aligned inside.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:08:13.591Z"
+        }
+      ]
+    },
+    "0757": {
+      "sourceId": "0757",
+      "name": "smith incline bench press",
+      "bodyPart": "chest",
+      "archetype": "bench_press_bar",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-18T12:08:18.867Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "there is no equipment for this excercise  and so create the 3d equipment machine. see some photos and create the 3d model of machine",
+          "at": "2026-12-18T08:35:21.402Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Aligned 3D Smith Machine guide rails & sliding bar carriage with incline bench backrest (+0.58 rad) and full 79-162 deg press path.",
+          "at": "2026-12-18T08:54:14.116Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-18T12:08:18.867Z"
+        }
+      ]
+    },
+    "0652": {
+      "sourceId": "0652",
+      "name": "pull-up",
+      "bodyPart": "back",
+      "archetype": "pullup",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-19T05:33:37.364Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "3D model goes right through the pole when he goes up",
+          "source": "voice",
+          "at": "2026-12-18T13:21:12.338Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Moved pullupBar chrome bar forward to z=+0.06m (crossbar behind at z=-0.18m) and kept torso/head behind bar (z=-0.06..-0.10m, lift=0.34m) so head/body never pierce the bar.",
+          "at": "2026-12-18T13:24:42.621Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the head goes right through the",
+          "source": "voice",
+          "at": "2026-12-18T15:23:36.182Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Moved pullupBar chrome bar forward to z=+0.10, y=2.24m and rear uprights/top brace back to z=-0.34m so head/skull clear both front bar and rear frame cleanly.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:33:37.364Z"
+        }
+      ]
+    },
+    "0293": {
+      "sourceId": "0293",
+      "name": "dumbbell bent over row",
+      "bodyPart": "back",
+      "archetype": "bent_row_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "manual",
+      "updatedAt": "2026-12-19T05:34:24.474Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "watch this video and fix it https://youtube.com/shorts/IOOLhrkN_NI?si=zcAb7eOryLu8bp8i",
+          "source": "manual",
+          "at": "2026-12-18T13:26:43.995Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Built hip-hinged bilateral dumbbell bent-over row pulling toward hips with neutral palms and scapular retraction.",
+          "source": "assistant",
+          "at": "2026-12-18T13:33:00.000Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:34:24.474Z"
+        }
+      ]
+    },
+    "0292": {
+      "sourceId": "0292",
+      "name": "dumbbell one arm bent-over row",
+      "bodyPart": "back",
+      "archetype": "bent_row_db",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-19T05:34:26.488Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "I recommend to watch one or two video from YouTube and fix this exercise",
+          "source": "voice",
+          "at": "2026-12-18T13:26:58.264Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Implemented staggered single-arm stance, thigh brace hand, single right dumbbell visibility, and hip-pocket row arc.",
+          "source": "assistant",
+          "at": "2026-12-18T13:33:00.000Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the hand Palm goes inside the hip fix it",
+          "source": "voice",
+          "at": "2026-12-18T15:24:52.676Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Shifted right working hand laterally clear outside hip/glute (wrRX=-0.311m vs waistXMin=-0.233m) and anchored left bracing palm above front knee so neither hand ever intersects the hip.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:34:26.488Z"
+        }
+      ]
+    },
+    "0406": {
+      "sourceId": "0406",
+      "name": "dumbbell shrug",
+      "bodyPart": "back",
+      "archetype": "shrug",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-19T05:34:30.392Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the elbows are not supposed to be moved its the shoulder and the back part of a muscle should be moving",
+          "source": "voice",
+          "at": "2026-12-18T13:28:03.296Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Replaced elbow-bending shrug with direct shoulder/scapula elevation + upper-back pinch and locked straight-arm reach.",
+          "source": "assistant",
+          "at": "2026-12-18T13:33:00.000Z"
+        },
+        {
+          "status": "flagged",
+          "note": "the shoulder cuts when the hand goes up",
+          "source": "voice",
+          "at": "2026-12-18T15:25:03.910Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Smoothed shoulder elevation across chest (+1.4cm) and shoulder (+2.6cm) so traps shrug cleanly with straight locked arms (elb=160 deg) and zero shoulder-socket mesh cutting.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:34:30.392Z"
+        }
+      ]
+    },
+    "0327": {
+      "sourceId": "0327",
+      "name": "dumbbell incline row",
+      "bodyPart": "back",
+      "archetype": "bent_row_db",
+      "status": "fixed_pending_recheck",
+      "issueNote": "broh you just twisted out the torso, this is inhuman man.",
+      "fixNote": "Removed conflicting solveLegIK twist from chest-down incline bench row (and spider curl); aligned hips naturally (-0.40 hip, 0.34 knee, +/-0.24 spread) so torso, pelvis, and knees stay untwisted atop the incline pad.",
+      "source": "assistant",
+      "updatedAt": "2026-12-19T05:57:38.127Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "what the hell is this man gender retain find out",
+          "source": "voice",
+          "at": "2026-12-18T15:25:23.573Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Fixed dumbbell incline row orientation: torso now lies chest-down flush atop the 0.58-rad inclined bench backrest facing -Z with feet planted straddling front and dumbbells hanging clear below.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "flagged",
+          "note": "broh you just twisted out the torso, this is inhuman man.",
+          "source": "manual",
+          "at": "2026-12-19T05:35:30.610Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Removed conflicting solveLegIK twist from chest-down incline bench row (and spider curl); aligned hips naturally (-0.40 hip, 0.34 knee, +/-0.24 spread) so torso, pelvis, and knees stay untwisted atop the incline pad.",
+          "source": "assistant",
+          "at": "2026-12-19T05:57:38.127Z"
+        }
+      ]
+    },
+    "0027": {
+      "sourceId": "0027",
+      "name": "barbell bent over row",
+      "bodyPart": "back",
+      "archetype": "bent_row_bar",
+      "status": "approved",
+      "issueNote": "",
+      "fixNote": "",
+      "source": "voice",
+      "updatedAt": "2026-12-19T05:35:39.384Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the barcode inside the west",
+          "source": "voice",
+          "at": "2026-12-18T15:25:37.161Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Adjusted barbell bent-over row path (+0.04..0.06m clear in front of waist/thighs) so the barbell rows cleanly to lower ribs without passing inside the waist.",
+          "source": "assistant",
+          "at": "2026-12-18T15:29:03.626Z"
+        },
+        {
+          "status": "approved",
+          "note": "approved",
+          "source": "manual",
+          "at": "2026-12-19T05:35:39.384Z"
+        }
+      ]
+    },
+    "0310": {
+      "sourceId": "0310",
+      "name": "dumbbell front raise",
+      "bodyPart": "shoulders",
+      "archetype": "front_raise",
+      "status": "fixed_pending_recheck",
+      "issueNote": "the dumbells goes inside theighs",
+      "fixNote": "Adjusted front raise start angle to th=0.44 rad (hx=+/-0.19m, hz=shW.z+0.22m -> db z=+0.219m vs thigh maxZ=0.134m) so dumbbells rest cleanly in front of thighs with zero quad clipping.",
+      "source": "assistant",
+      "updatedAt": "2026-12-19T05:57:38.127Z",
+      "history": [
+        {
+          "status": "flagged",
+          "note": "the dumbells goes inside theighs",
+          "source": "manual",
+          "at": "2026-12-19T05:36:04.913Z"
+        },
+        {
+          "status": "fixed_pending_recheck",
+          "note": "Adjusted front raise start angle to th=0.44 rad (hx=+/-0.19m, hz=shW.z+0.22m -> db z=+0.219m vs thigh maxZ=0.134m) so dumbbells rest cleanly in front of thighs with zero quad clipping.",
+          "source": "assistant",
+          "at": "2026-12-19T05:57:38.127Z"
+        }
+      ]
+    }
+  }
+}

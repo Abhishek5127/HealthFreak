@@ -7,6 +7,7 @@ exports.VoiceAgentProcess = void 0;
 const child_process_1 = require("child_process");
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
+const secrets_js_1 = require("../config/secrets.js");
 class VoiceAgentProcess {
     static workerChild = null;
     static consoleChild = null;
@@ -56,6 +57,8 @@ class VoiceAgentProcess {
                 cwd: agentDir,
                 env: {
                     ...process.env,
+                    COACH_HMAC_SECRET: process.env.COACH_HMAC_SECRET || (0, secrets_js_1.getCoachHmacSecret)(),
+                    BACKEND_URL: (process.env.BACKEND_URL || `http://127.0.0.1:${process.env.PORT || '3001'}`).replace('://localhost:', '://127.0.0.1:'),
                     PYTHONUNBUFFERED: '1',
                 },
                 shell: process.platform === 'win32',

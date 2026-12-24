@@ -20,24 +20,26 @@ class PlanGenerationService {
         let pgTimezone = profile?.timezone || 'Asia/Kolkata';
         const healthProfile = healthProfileOverride ?? (await sessionService_js_1.OnboardingSessionService.getHealthProfile(userId));
         const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        let foundInPg = false;
         if (!profile && pool) {
             try {
-                const res = await pool.query(`SELECT age, timezone FROM public.profiles WHERE id = $1 LIMIT 1`, [userId]);
+                const res = await pool.query(`SELECT id, age, timezone FROM public.profiles WHERE id = $1 LIMIT 1`, [userId]);
                 if (res.rows[0]) {
+                    foundInPg = true;
                     pgAge = res.rows[0].age !== null && res.rows[0].age !== undefined ? Number(res.rows[0].age) : null;
                     pgTimezone = res.rows[0].timezone || 'Asia/Kolkata';
                 }
             }
             catch { }
         }
-        if (!profile && !healthProfile) {
+        if (!profile && !healthProfile && !foundInPg) {
             throw new Error(`User not found: ${userId}`);
         }
         const conditions = healthMemoryStore_js_1.healthMemoryStore.healthConditions.get(userId) || [];
         const activeFacts = healthMemoryStore_js_1.healthMemoryStore.getActiveProfileFacts(userId);
         const thirtyDayData = thirtyDayAnalysisService_js_1.ThirtyDayAnalysisService.getThirtyDayNutritionHistory(userId, pgTimezone);
-        // Retrieve previous plans for version increment
-        const existingPlans = healthMemoryStore_js_1.healthMemoryStore.healthPlans.get(userId) || [];
+        // Retrieve previous plans (Postgres + memory) for version increment
+        const existingPlans = await this.getUserPlans(userId);
         const currentVersion = existingPlans.length > 0 ? Math.max(...existingPlans.map((p) => p.versionNumber)) : 0;
         const nextVersion = currentVersion + 1;
         const planId = `plan_${userId}_v${nextVersion}`;
@@ -249,12 +251,94 @@ class PlanGenerationService {
             },
             generatedAt: new Date().toISOString(),
         };
-        // Save draft
-        healthMemoryStore_js_1.healthMemoryStore.healthPlans.set(userId, [...existingPlans, draftPlan]);
+        // Save draft in memory & Postgres (so drafts and active plans survive server restarts / app rebuilds)
+        const dedupedExisting = existingPlans.filter((p) => p.id !== draftPlan.id);
+        healthMemoryStore_js_1.healthMemoryStore.healthPlans.set(userId, [...dedupedExisting, draftPlan]);
         const reasonsList = healthMemoryStore_js_1.healthMemoryStore.planPersonalizationReasons.get(userId) || [];
         healthMemoryStore_js_1.healthMemoryStore.planPersonalizationReasons.set(userId, [...reasonsList, ...reasons]);
         const reviewsList = healthMemoryStore_js_1.healthMemoryStore.planSafetyReviews.get(userId) || [];
         healthMemoryStore_js_1.healthMemoryStore.planSafetyReviews.set(userId, [...reviewsList, safetyReview]);
+        if (pool) {
+            try {
+                await pool.query(`INSERT INTO profiles (id, height_cm, created_at, updated_at)
+           VALUES ($1, NULL, NOW(), NOW())
+           ON CONFLICT (id) DO NOTHING;`, [userId]);
+                await pool.query(`INSERT INTO health_plans (
+             id, user_id, version_number, status, title, overview, daily_calories, water_intake_ml,
+             safety_constraints, clinical_review_status, adaptation_level, adaptation_reason_summary,
+             historical_grounding_records, generated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13::jsonb, $14)
+           ON CONFLICT (id) DO UPDATE SET
+             status = EXCLUDED.status,
+             title = EXCLUDED.title,
+             overview = EXCLUDED.overview,
+             daily_calories = EXCLUDED.daily_calories,
+             water_intake_ml = EXCLUDED.water_intake_ml,
+             safety_constraints = EXCLUDED.safety_constraints,
+             clinical_review_status = EXCLUDED.clinical_review_status,
+             adaptation_reason_summary = EXCLUDED.adaptation_reason_summary,
+             historical_grounding_records = EXCLUDED.historical_grounding_records;`, [
+                    draftPlan.id,
+                    userId,
+                    draftPlan.versionNumber,
+                    draftPlan.status,
+                    draftPlan.title,
+                    draftPlan.overview,
+                    draftPlan.dailyCalories,
+                    draftPlan.waterIntakeMl,
+                    JSON.stringify(draftPlan.safetyConstraints),
+                    draftPlan.clinicalReviewStatus,
+                    draftPlan.adaptationLevel,
+                    draftPlan.adaptationReasonSummary,
+                    JSON.stringify(draftPlan.historicalGroundingRecords),
+                    draftPlan.generatedAt,
+                ]);
+                await pool.query(`INSERT INTO plan_versions (
+             id, user_id, version_number, status, title, overview, daily_calories, water_intake_ml,
+             safety_constraints, clinical_review_status, adaptation_level, adaptation_reason_summary,
+             historical_grounding_records, generated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13::jsonb, $14)
+           ON CONFLICT (id) DO UPDATE SET
+             status = EXCLUDED.status,
+             title = EXCLUDED.title,
+             overview = EXCLUDED.overview,
+             daily_calories = EXCLUDED.daily_calories,
+             water_intake_ml = EXCLUDED.water_intake_ml;`, [
+                    draftPlan.id,
+                    userId,
+                    draftPlan.versionNumber,
+                    draftPlan.status,
+                    draftPlan.title,
+                    draftPlan.overview,
+                    draftPlan.dailyCalories,
+                    draftPlan.waterIntakeMl,
+                    JSON.stringify(draftPlan.safetyConstraints),
+                    draftPlan.clinicalReviewStatus,
+                    draftPlan.adaptationLevel,
+                    draftPlan.adaptationReasonSummary,
+                    JSON.stringify(draftPlan.historicalGroundingRecords),
+                    draftPlan.generatedAt,
+                ]);
+                await pool.query(`DELETE FROM plan_items WHERE plan_id = $1;`, [draftPlan.id]);
+                for (const item of planItems) {
+                    await pool.query(`INSERT INTO plan_items (id, plan_id, name, category, timing, details, contraindications, grounding_reason)
+             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
+             ON CONFLICT (id) DO NOTHING;`, [
+                        item.id,
+                        draftPlan.id,
+                        item.name,
+                        item.category,
+                        item.timing,
+                        item.details,
+                        JSON.stringify(item.contraindications || []),
+                        item.groundingReason || null,
+                    ]);
+                }
+            }
+            catch (pgErr) {
+                console.warn('[PlanGenerationService] Postgres plan persist warning:', pgErr?.message);
+            }
+        }
         return {
             success: true,
             draftPlan,
@@ -264,21 +348,75 @@ class PlanGenerationService {
             exerciseClearanceRequired: clearancePending,
         };
     }
+    static async getUserPlans(userId) {
+        const memPlans = healthMemoryStore_js_1.healthMemoryStore.healthPlans.get(userId) || [];
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        if (!pool)
+            return memPlans;
+        try {
+            const planRes = await pool.query(`SELECT * FROM health_plans WHERE user_id = $1 ORDER BY version_number DESC;`, [userId]);
+            if (planRes.rows.length === 0)
+                return memPlans;
+            const planIds = planRes.rows.map((r) => r.id);
+            const itemsRes = await pool.query(`SELECT * FROM plan_items WHERE plan_id = ANY($1::text[]) ORDER BY id ASC;`, [planIds]);
+            const itemsByPlan = new Map();
+            for (const it of itemsRes.rows) {
+                const arr = itemsByPlan.get(it.plan_id) || [];
+                arr.push({
+                    id: it.id,
+                    planId: it.plan_id,
+                    name: it.name,
+                    category: it.category,
+                    timing: it.timing,
+                    details: it.details,
+                    contraindications: Array.isArray(it.contraindications) ? it.contraindications : [],
+                    groundingReason: it.grounding_reason || undefined,
+                });
+                itemsByPlan.set(it.plan_id, arr);
+            }
+            const dbPlans = planRes.rows.map((r) => ({
+                id: r.id,
+                userId: r.user_id,
+                versionNumber: Number(r.version_number),
+                status: r.status,
+                title: r.title,
+                overview: r.overview,
+                dailyCalories: Number(r.daily_calories),
+                waterIntakeMl: Number(r.water_intake_ml),
+                items: itemsByPlan.get(r.id) || [],
+                safetyConstraints: Array.isArray(r.safety_constraints) ? r.safety_constraints : [],
+                clinicalReviewStatus: r.clinical_review_status,
+                adaptationLevel: Math.min(3, Math.max(1, Number(r.adaptation_level || 2))),
+                adaptationReasonSummary: r.adaptation_reason_summary || '',
+                historicalGroundingRecords: r.historical_grounding_records || {},
+                generatedAt: r.generated_at ? new Date(r.generated_at).toISOString() : new Date().toISOString(),
+                approvedAt: r.approved_at ? new Date(r.approved_at).toISOString() : undefined,
+                activatedAt: r.activated_at ? new Date(r.activated_at).toISOString() : undefined,
+            }));
+            healthMemoryStore_js_1.healthMemoryStore.healthPlans.set(userId, dbPlans);
+            return dbPlans;
+        }
+        catch (err) {
+            console.warn('[PlanGenerationService] Postgres plan read warning:', err?.message);
+            return memPlans;
+        }
+    }
     /**
      * Promotes a reviewed draft plan to active status, archiving previous versions.
      */
-    static approveAndActivatePlan(userId, planId) {
-        const plans = healthMemoryStore_js_1.healthMemoryStore.healthPlans.get(userId) || [];
+    static async approveAndActivatePlan(userId, planId) {
+        const plans = await this.getUserPlans(userId);
         const target = plans.find((p) => p.id === planId);
         if (!target)
             return null;
+        const nowIso = new Date().toISOString();
         const updatedPlans = plans.map((p) => {
             if (p.id === planId) {
                 return {
                     ...p,
                     status: 'active',
-                    approvedAt: new Date().toISOString(),
-                    activatedAt: new Date().toISOString(),
+                    approvedAt: nowIso,
+                    activatedAt: nowIso,
                 };
             }
             else if (p.status === 'active') {
@@ -290,6 +428,18 @@ class PlanGenerationService {
             return p;
         });
         healthMemoryStore_js_1.healthMemoryStore.healthPlans.set(userId, updatedPlans);
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        if (pool) {
+            try {
+                await pool.query(`UPDATE health_plans SET status = 'archived' WHERE user_id = $1 AND status = 'active' AND id != $2;`, [userId, planId]);
+                await pool.query(`UPDATE health_plans SET status = 'active', approved_at = NOW(), activated_at = NOW() WHERE id = $1 AND user_id = $2;`, [planId, userId]);
+                await pool.query(`UPDATE plan_versions SET status = 'archived' WHERE user_id = $1 AND status = 'active' AND id != $2;`, [userId, planId]);
+                await pool.query(`UPDATE plan_versions SET status = 'active', approved_at = NOW(), activated_at = NOW() WHERE id = $1 AND user_id = $2;`, [planId, userId]);
+            }
+            catch (err) {
+                console.warn('[PlanGenerationService] Postgres plan approve warning:', err?.message);
+            }
+        }
         return updatedPlans.find((p) => p.id === planId) || null;
     }
 }

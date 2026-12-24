@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CoachContextService = void 0;
+exports.onCoachContextCacheInvalidated = onCoachContextCacheInvalidated;
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const followupGenerator_js_1 = require("../coach/memory/followupGenerator.js");
 const healthSnapshotService_js_1 = require("./healthSnapshotService.js");
@@ -8,7 +9,37 @@ const achievements_js_1 = require("../coach/achievements.js");
 const index_js_1 = require("../config/index.js");
 const syntheticUsers_js_1 = require("../fixtures/syntheticUsers.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
+const ORDINARY_CACHE_TTL_MS = 45_000;
+const cacheInvalidationListeners = new Set();
+function onCoachContextCacheInvalidated(cb) {
+    cacheInvalidationListeners.add(cb);
+    return () => cacheInvalidationListeners.delete(cb);
+}
 class CoachContextService {
+    // Strictly isolated per userId; holds ONLY ordinary slow-changing context.
+    // Safety-critical health constraints (allergies, intolerances, injuries, medical_conditions,
+    // exercise_clearance_required, and active user_issues) are ALWAYS loaded fresh on every turn.
+    static ordinaryCache = new Map();
+    static listenerRegistered = (() => {
+        (0, sessionService_js_1.onOnboardingProfileMutated)((uid) => {
+            CoachContextService.invalidateUserCache(uid);
+        });
+        return true;
+    })();
+    static invalidateUserCache(userId) {
+        if (userId) {
+            this.ordinaryCache.delete(userId);
+            for (const cb of cacheInvalidationListeners) {
+                try {
+                    cb(userId);
+                }
+                catch { }
+            }
+        }
+    }
+    static clearAllCachesForTests() {
+        this.ordinaryCache.clear();
+    }
     /**
      * Builds the compact context pack for the voice coach (under ~1,000 tokens).
      */
@@ -17,13 +48,95 @@ class CoachContextService {
         const isSyntheticAlex = process.env.NODE_ENV !== 'production' &&
             (process.env.SYNTHETIC_DATA_MODE === 'true' || index_js_1.config.privacy.syntheticDataMode) &&
             userId === syntheticUsers_js_1.SYNTHETIC_USER_ALEX_ID;
-        // 1. Profile Essentials
+        if (isSyntheticAlex) {
+            return this.buildSyntheticAlexPack();
+        }
+        const cachedOrdinary = pool ? this.ordinaryCache.get(userId) : undefined;
+        const isCacheFresh = Boolean(cachedOrdinary && Date.now() - cachedOrdinary.cachedAt < ORDINARY_CACHE_TTL_MS);
+        if (pool && isCacheFresh && cachedOrdinary) {
+            // Cache hit for ordinary context: STILL fetch safety-critical health profile, open issues,
+            // and today's live metrics fresh in 1 parallel RTT.
+            const [freshTodaySnapshots, freshIssuesRes, freshHealthProfile] = await Promise.all([
+                healthSnapshotService_js_1.HealthSnapshotService.getRecentSnapshots(userId, 1).catch(() => []),
+                pool
+                    .query(`SELECT id, title, category, severity, last_mentioned_at
+             FROM user_issues
+             WHERE user_id = $1 AND status IN ('open', 'improving')
+             ORDER BY follow_up_due_at ASC NULLS LAST, last_mentioned_at DESC
+             LIMIT 3;`, [userId])
+                    .catch(() => ({ rows: [] })),
+                sessionService_js_1.OnboardingSessionService.getHealthProfile(userId).catch(() => null),
+            ]);
+            const todayRow = freshTodaySnapshots[0] || cachedOrdinary.today_baseline || {
+                steps: 0,
+                step_goal: cachedOrdinary.profile.step_goal || 10000,
+                calories_in: 0,
+                calorie_target: 2000,
+                protein_g: 0,
+                water_ml: 0,
+            };
+            const openIssues = freshIssuesRes.rows.map((r, idx) => ({
+                id: r.id,
+                title: r.title,
+                category: r.category,
+                severity: r.severity,
+                last_mentioned: r.last_mentioned_at ? new Date(r.last_mentioned_at).toLocaleDateString() : 'recently',
+                follow_up_question: followupGenerator_js_1.FollowUpGenerator.generateQuestion(r, cachedOrdinary.profile.language || 'hinglish', idx),
+            }));
+            const liveIssueTitles = openIssues.map((i) => i.title.toLowerCase());
+            const lastCall = cachedOrdinary.last_call_raw
+                ? (() => {
+                    const validCommitments = cachedOrdinary.last_call_raw.raw_commitments.filter((note) => {
+                        const noteLower = note.toLowerCase();
+                        const mentionsPurged = !liveIssueTitles.some((t) => noteLower.includes(t)) &&
+                            (noteLower.includes('pain') || noteLower.includes('knee') || noteLower.includes('dard') || noteLower.includes('shoulder'));
+                        return !mentionsPurged;
+                    });
+                    return cachedOrdinary.last_call_raw.topics_covered.length > 0 || validCommitments.length > 0
+                        ? {
+                            topics_covered: [...cachedOrdinary.last_call_raw.topics_covered],
+                            commitments: validCommitments.slice(0, 2),
+                            date: cachedOrdinary.last_call_raw.date,
+                        }
+                        : null;
+                })()
+                : null;
+            return {
+                profile: { ...cachedOrdinary.profile },
+                metrics: {
+                    today: {
+                        steps: todayRow.steps,
+                        step_goal: todayRow.step_goal,
+                        calories_in: Math.round(todayRow.calories_in),
+                        calorie_target: Math.round(todayRow.calorie_target),
+                        protein_g: Math.round(todayRow.protein_g),
+                        water_ml: todayRow.water_ml,
+                        workouts_done: todayRow.workouts_done || 0,
+                        active_minutes: todayRow.active_minutes || 0,
+                        mood: todayRow.mood || null,
+                        weight_kg: todayRow.weight_kg || null,
+                    },
+                    yesterday: cachedOrdinary.yesterday ? { ...cachedOrdinary.yesterday } : null,
+                    seven_day_summary: { ...cachedOrdinary.seven_day_summary },
+                },
+                achievements: cachedOrdinary.achievements
+                    ? {
+                        wins: [...cachedOrdinary.achievements.wins],
+                        gaps: [...cachedOrdinary.achievements.gaps],
+                    }
+                    : undefined,
+                active_plan: cachedOrdinary.active_plan ? { ...cachedOrdinary.active_plan } : null,
+                open_issues: openIssues,
+                last_call: lastCall,
+                next_call: cachedOrdinary.next_call ? { ...cachedOrdinary.next_call } : null,
+                health_profile: freshHealthProfile,
+            };
+        }
+        // Cache miss or no Postgres pool: execute all independent DB reads in ONE Promise.all
         let profileData = {
-            first_name: isSyntheticAlex ? 'Alex' : 'Friend',
+            first_name: 'Friend',
             language: 'hinglish',
-            goal: isSyntheticAlex
-                ? 'Weight management and consistent daily energy'
-                : 'General fitness and strength',
+            goal: 'General fitness and strength',
             tz: 'Asia/Kolkata',
             preferred_call_time: '10:00',
             gender: null,
@@ -36,55 +149,98 @@ class CoachContextService {
             step_goal: 10000,
             water_goal_ml: 2500,
         };
-        if (pool) {
-            try {
-                const profRes = await pool.query(`SELECT name, preferred_language, timezone, preferred_call_time, goal,
-                  height_cm, weight_kg, target_weight_kg, biological_sex, age,
-                  diet_type, activity_level, workout_location, workout_equipment, step_goal, water_goal_ml
-           FROM profiles WHERE id = $1 LIMIT 1;`, [userId]);
-                if (profRes.rows[0]) {
-                    const row = profRes.rows[0];
-                    profileData = {
-                        first_name: row.name ? row.name.split(' ')[0] : (isSyntheticAlex ? 'Alex' : 'Friend'),
-                        language: (row.preferred_language || 'hinglish'),
-                        goal: row.goal || (isSyntheticAlex ? 'Weight management and consistent daily energy' : 'General fitness and strength'),
-                        tz: row.timezone || 'Asia/Kolkata',
-                        preferred_call_time: row.preferred_call_time || '10:00',
-                        gender: row.biological_sex || null,
-                        age: row.age ? parseInt(row.age, 10) : null,
-                        height_cm: row.height_cm ? parseFloat(row.height_cm) : null,
-                        weight_kg: row.weight_kg ? parseFloat(row.weight_kg) : null,
-                        target_weight_kg: row.target_weight_kg ? parseFloat(row.target_weight_kg) : null,
-                        diet_type: row.diet_type || null,
-                        activity_level: row.activity_level || null,
-                        workout_location: row.workout_location || null,
-                        workout_equipment: Array.isArray(row.workout_equipment) ? row.workout_equipment : [],
-                        step_goal: row.step_goal ? parseInt(row.step_goal, 10) : 10000,
-                        water_goal_ml: row.water_goal_ml ? parseInt(row.water_goal_ml, 10) : 2500,
-                    };
-                }
-            }
-            catch (err) {
-                console.warn('[CoachContextService] Profile query warning:', err.message);
-            }
+        const [profRes, snapshots, planRes, issuesRes, callNotesRes, nextCallRes, healthProfile,] = await Promise.all([
+            pool
+                ? pool
+                    .query(`SELECT name, preferred_language, timezone, preferred_call_time, goal,
+                      height_cm, weight_kg, target_weight_kg, biological_sex, age,
+                      diet_type, activity_level, workout_location, workout_equipment, step_goal, water_goal_ml
+               FROM profiles WHERE id = $1 LIMIT 1;`, [userId])
+                    .catch((err) => {
+                    console.warn('[CoachContextService] Profile query warning:', err.message);
+                    return { rows: [] };
+                })
+                : Promise.resolve({ rows: [] }),
+            healthSnapshotService_js_1.HealthSnapshotService.getRecentSnapshots(userId, 7).catch(() => []),
+            pool
+                ? pool
+                    .query(`SELECT title, plan_json FROM exercise_plans
+               WHERE user_id = $1 AND status = 'active'
+               LIMIT 1;`, [userId])
+                    .catch((err) => {
+                    console.warn('[CoachContextService] Plan query warning:', err.message);
+                    return { rows: [] };
+                })
+                : Promise.resolve({ rows: [] }),
+            pool
+                ? pool
+                    .query(`SELECT id, title, category, severity, last_mentioned_at
+               FROM user_issues
+               WHERE user_id = $1 AND status IN ('open', 'improving')
+               ORDER BY follow_up_due_at ASC NULLS LAST, last_mentioned_at DESC
+               LIMIT 3;`, [userId])
+                    .catch((err) => {
+                    console.warn('[CoachContextService] Issues query warning:', err.message);
+                    return { rows: [] };
+                })
+                : Promise.resolve({ rows: [] }),
+            pool
+                ? pool
+                    .query(`WITH last_call AS (
+                 SELECT id, ended_at FROM calls
+                 WHERE user_id = $1 AND status IN ('completed', 'ended')
+                 ORDER BY started_at DESC LIMIT 1
+               )
+               SELECT lc.id AS call_id, lc.ended_at, cn.note, cn.checkpoint_type, cn.data
+               FROM last_call lc
+               LEFT JOIN call_notes cn ON cn.call_id = lc.id
+               ORDER BY cn.created_at ASC;`, [userId])
+                    .catch((err) => {
+                    console.warn('[CoachContextService] Call query warning:', err.message);
+                    return { rows: [] };
+                })
+                : Promise.resolve({ rows: [] }),
+            pool
+                ? pool
+                    .query(`SELECT scheduled_for, channel, reason FROM scheduled_calls
+               WHERE user_id = $1 AND status = 'pending' AND scheduled_for > NOW()
+               ORDER BY scheduled_for ASC LIMIT 1;`, [userId])
+                    .catch((err) => {
+                    console.warn('[CoachContextService] Next call query warning:', err.message);
+                    return { rows: [] };
+                })
+                : Promise.resolve({ rows: [] }),
+            sessionService_js_1.OnboardingSessionService.getHealthProfile(userId).catch(() => null),
+        ]);
+        if (profRes.rows[0]) {
+            const row = profRes.rows[0];
+            profileData = {
+                first_name: row.name ? row.name.split(' ')[0] : 'Friend',
+                language: (row.preferred_language || 'hinglish'),
+                goal: row.goal || 'General fitness and strength',
+                tz: row.timezone || 'Asia/Kolkata',
+                preferred_call_time: row.preferred_call_time || '10:00',
+                gender: row.biological_sex || null,
+                age: row.age ? parseInt(row.age, 10) : null,
+                height_cm: row.height_cm ? parseFloat(row.height_cm) : null,
+                weight_kg: row.weight_kg ? parseFloat(row.weight_kg) : null,
+                target_weight_kg: row.target_weight_kg ? parseFloat(row.target_weight_kg) : null,
+                diet_type: row.diet_type || null,
+                activity_level: row.activity_level || null,
+                workout_location: row.workout_location || null,
+                workout_equipment: Array.isArray(row.workout_equipment) ? row.workout_equipment : [],
+                step_goal: row.step_goal ? parseInt(row.step_goal, 10) : 10000,
+                water_goal_ml: row.water_goal_ml ? parseInt(row.water_goal_ml, 10) : 2500,
+            };
         }
-        // 2. Daily Health Snapshots (7 Days)
-        const snapshots = await healthSnapshotService_js_1.HealthSnapshotService.getRecentSnapshots(userId, 7);
-        const today = snapshots[0] || (isSyntheticAlex ? {
-            steps: 8240,
-            step_goal: 10000,
-            calories_in: 1950,
-            calorie_target: 2100,
-            protein_g: 112,
-            water_ml: 2600,
-        } : {
+        const today = snapshots[0] || {
             steps: 0,
             step_goal: 10000,
             calories_in: 0,
             calorie_target: 2000,
             protein_g: 0,
             water_ml: 0,
-        });
+        };
         const yesterday = snapshots[1]
             ? {
                 steps: snapshots[1].steps,
@@ -92,14 +248,7 @@ class CoachContextService {
                 calories_in: Math.round(snapshots[1].calories_in),
                 protein_g: Math.round(snapshots[1].protein_g),
             }
-            : isSyntheticAlex
-                ? {
-                    steps: 9500,
-                    step_goal: 10000,
-                    calories_in: 2050,
-                    protein_g: 120,
-                }
-                : null;
+            : null;
         let totalSteps = 0;
         let hitCount = 0;
         let totalCals = 0;
@@ -136,7 +285,6 @@ class CoachContextService {
                 adherence_rate_pct: count > 0 ? Math.min(100, Math.round((hitCount / count) * 100)) : 0,
             },
         };
-        // Evaluate deterministic achievements & gaps
         const achievements = achievements_js_1.AchievementsEngine.evaluate({
             snapshots,
             stepGoal: profileData.step_goal,
@@ -145,151 +293,89 @@ class CoachContextService {
             currentWeightKg: profileData.weight_kg,
             targetWeightKg: profileData.target_weight_kg,
         });
-        // 3. Active Plan (No hardcoded fallback for real users)
         let activePlan = null;
-        if (isSyntheticAlex) {
+        if (planRes.rows[0]) {
+            const row = planRes.rows[0];
             activePlan = {
-                title: '4-Week Metabolic Reboot',
-                today_workout: 'Lower body mobility and 25-min brisk interval walking',
-                seven_day_completion_count: 5,
+                title: row.title || 'Personalized Fitness Plan',
+                today_workout: row.plan_json?.today_workout || 'Active recovery & gentle mobility',
+                seven_day_completion_count: row.plan_json?.seven_day_completion_count || 0,
             };
         }
-        else if (pool) {
-            try {
-                const planRes = await pool.query(`SELECT title, plan_json FROM exercise_plans
-           WHERE user_id = $1 AND status = 'active'
-           LIMIT 1;`, [userId]);
-                if (planRes.rows[0]) {
-                    const row = planRes.rows[0];
-                    activePlan = {
-                        title: row.title || 'Personalized Fitness Plan',
-                        today_workout: row.plan_json?.today_workout || 'Active recovery & gentle mobility',
-                        seven_day_completion_count: row.plan_json?.seven_day_completion_count || 0,
-                    };
-                }
-            }
-            catch (err) {
-                console.warn('[CoachContextService] Plan query warning:', err.message);
-            }
-        }
-        // 4. Up to 3 Open Issues (No hardcoded knee fallback for real users)
-        let openIssues = [];
-        if (isSyntheticAlex) {
-            openIssues = [
-                {
-                    id: 'issue_knee_01',
-                    title: 'Right knee soreness after plyometrics',
-                    category: 'pain',
-                    severity: 'mild-to-moderate',
-                    last_mentioned: '2 days ago',
-                    follow_up_question: 'Aapke right knee ka pain ab kaisa hai?',
-                },
-            ];
-        }
-        else if (pool) {
-            try {
-                const issuesRes = await pool.query(`SELECT i.id, i.title, i.category, i.severity, i.last_mentioned_at
-           FROM user_issues i
-           WHERE i.user_id = $1 AND i.status IN ('open', 'improving')
-           ORDER BY i.follow_up_due_at ASC NULLS LAST, i.last_mentioned_at DESC
-           LIMIT 3;`, [userId]);
-                if (issuesRes.rows.length > 0) {
-                    openIssues = issuesRes.rows.map((r, idx) => ({
-                        id: r.id,
-                        title: r.title,
-                        category: r.category,
-                        severity: r.severity,
-                        last_mentioned: r.last_mentioned_at ? new Date(r.last_mentioned_at).toLocaleDateString() : 'recently',
-                        follow_up_question: followupGenerator_js_1.FollowUpGenerator.generateQuestion(r, profileData.language || 'hinglish', idx),
-                    }));
-                }
-            }
-            catch (err) {
-                console.warn('[CoachContextService] Issues query warning:', err.message);
-            }
-        }
-        // 5. Last Call Structured Data (Topics covered & commitments filtered against live open issues)
+        const openIssues = (issuesRes.rows || []).map((r, idx) => ({
+            id: r.id,
+            title: r.title,
+            category: r.category,
+            severity: r.severity,
+            last_mentioned: r.last_mentioned_at ? new Date(r.last_mentioned_at).toLocaleDateString() : 'recently',
+            follow_up_question: followupGenerator_js_1.FollowUpGenerator.generateQuestion(r, profileData.language || 'hinglish', idx),
+        }));
         let lastCall = null;
-        if (isSyntheticAlex) {
-            lastCall = {
-                topics_covered: ['hydration', 'daily_movement'],
-                commitments: ['Drink minimum 2.5L water daily'],
-                date: '2 days ago',
-            };
-        }
-        else if (pool) {
-            try {
-                const callRes = await pool.query(`SELECT id, ended_at FROM calls
-           WHERE user_id = $1 AND status IN ('completed', 'ended')
-           ORDER BY started_at DESC LIMIT 1;`, [userId]);
-                if (callRes.rows[0]) {
-                    const notesRes = await pool.query(`SELECT note, checkpoint_type, data FROM call_notes
-             WHERE call_id = $1 ORDER BY created_at ASC;`, [callRes.rows[0].id]);
-                    // Extract structured topics only, never free text
-                    const topics = new Set();
-                    const liveIssueTitles = openIssues.map((i) => i.title.toLowerCase());
-                    const validCommitments = [];
-                    for (const row of notesRes.rows) {
-                        if (row.checkpoint_type === 'topic_discussed' && row.data?.topic) {
-                            topics.add(String(row.data.topic));
-                        }
-                        if (row.checkpoint_type === 'commitment_made' && row.note) {
-                            // Ensure commitment does not reference a purged issue
-                            const noteLower = row.note.toLowerCase();
-                            const mentionsPurged = !liveIssueTitles.some((t) => noteLower.includes(t)) &&
-                                (noteLower.includes('pain') || noteLower.includes('knee') || noteLower.includes('dard') || noteLower.includes('shoulder'));
-                            if (!mentionsPurged) {
-                                validCommitments.push(row.note);
-                            }
-                        }
-                    }
-                    if (topics.size > 0 || validCommitments.length > 0) {
-                        lastCall = {
-                            topics_covered: Array.from(topics),
-                            commitments: validCommitments.slice(0, 2),
-                            date: callRes.rows[0].ended_at ? new Date(callRes.rows[0].ended_at).toLocaleDateString() : undefined,
-                        };
+        let lastCallRaw = null;
+        if (callNotesRes.rows.length > 0) {
+            const topics = new Set();
+            const liveIssueTitles = openIssues.map((i) => i.title.toLowerCase());
+            const rawCommitments = [];
+            const validCommitments = [];
+            const endedAtRaw = callNotesRes.rows[0].ended_at;
+            for (const row of callNotesRes.rows) {
+                if (row.checkpoint_type === 'topic_discussed' && row.data?.topic) {
+                    topics.add(String(row.data.topic));
+                }
+                if (row.checkpoint_type === 'commitment_made' && row.note) {
+                    rawCommitments.push(row.note);
+                    const noteLower = row.note.toLowerCase();
+                    const mentionsPurged = !liveIssueTitles.some((t) => noteLower.includes(t)) &&
+                        (noteLower.includes('pain') || noteLower.includes('knee') || noteLower.includes('dard') || noteLower.includes('shoulder'));
+                    if (!mentionsPurged) {
+                        validCommitments.push(row.note);
                     }
                 }
             }
-            catch (err) {
-                console.warn('[CoachContextService] Call query warning:', err.message);
+            const dateStr = endedAtRaw ? new Date(endedAtRaw).toLocaleDateString() : undefined;
+            if (topics.size > 0 || rawCommitments.length > 0) {
+                lastCallRaw = {
+                    topics_covered: Array.from(topics),
+                    commitments: validCommitments.slice(0, 2),
+                    raw_commitments: rawCommitments,
+                    date: dateStr,
+                };
+            }
+            if (topics.size > 0 || validCommitments.length > 0) {
+                lastCall = {
+                    topics_covered: Array.from(topics),
+                    commitments: validCommitments.slice(0, 2),
+                    date: dateStr,
+                };
             }
         }
-        // 6. Next Scheduled Call (Null if none scheduled)
         let nextCall = null;
-        if (isSyntheticAlex) {
+        if (nextCallRes.rows[0]) {
+            const r = nextCallRes.rows[0];
             nextCall = {
-                scheduled_for: 'Tomorrow 10:00 AM',
-                channel: 'app',
-                reason: 'Mid-week recovery check-in',
+                scheduled_for: new Date(r.scheduled_for).toLocaleString([], {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                }),
+                channel: r.channel || 'app',
+                reason: r.reason || undefined,
             };
         }
-        else if (pool) {
-            try {
-                const nextRes = await pool.query(`SELECT scheduled_for, channel, reason FROM scheduled_calls
-           WHERE user_id = $1 AND status = 'pending' AND scheduled_for > NOW()
-           ORDER BY scheduled_for ASC LIMIT 1;`, [userId]);
-                if (nextRes.rows[0]) {
-                    const r = nextRes.rows[0];
-                    nextCall = {
-                        scheduled_for: new Date(r.scheduled_for).toLocaleString([], {
-                            dateStyle: 'medium',
-                            timeStyle: 'short',
-                        }),
-                        channel: r.channel || 'app',
-                        reason: r.reason || undefined,
-                    };
-                }
-            }
-            catch (err) {
-                console.warn('[CoachContextService] Next call query warning:', err.message);
-            }
+        if (pool) {
+            this.ordinaryCache.set(userId, {
+                profile: { ...profileData },
+                yesterday: yesterday ? { ...yesterday } : null,
+                seven_day_summary: { ...metrics.seven_day_summary },
+                today_baseline: today,
+                achievements: achievements
+                    ? { wins: [...achievements.wins], gaps: [...achievements.gaps] }
+                    : undefined,
+                active_plan: activePlan ? { ...activePlan } : null,
+                last_call_raw: lastCallRaw,
+                next_call: nextCall ? { ...nextCall } : null,
+                cachedAt: Date.now(),
+            });
         }
-        // 6. Committed Health Profile (never reads onboarding draft)
-        const healthProfile = isSyntheticAlex
-            ? null
-            : await sessionService_js_1.OnboardingSessionService.getHealthProfile(userId);
         return {
             profile: profileData,
             metrics,
@@ -299,6 +385,87 @@ class CoachContextService {
             last_call: lastCall,
             next_call: nextCall,
             health_profile: healthProfile,
+        };
+    }
+    static buildSyntheticAlexPack() {
+        const profileData = {
+            first_name: 'Alex',
+            language: 'hinglish',
+            goal: 'Weight management and consistent daily energy',
+            tz: 'Asia/Kolkata',
+            preferred_call_time: '10:00',
+            gender: null,
+            age: null,
+            height_cm: null,
+            weight_kg: null,
+            target_weight_kg: null,
+            diet_type: null,
+            activity_level: null,
+            step_goal: 10000,
+            water_goal_ml: 2500,
+        };
+        const today = {
+            local_date: new Date().toISOString().slice(0, 10),
+            steps: 8240,
+            step_goal: 10000,
+            calories_in: 1950,
+            calorie_target: 2100,
+            protein_g: 112,
+            water_ml: 2600,
+        };
+        const yesterday = {
+            steps: 9500,
+            step_goal: 10000,
+            calories_in: 2050,
+            protein_g: 120,
+        };
+        return {
+            profile: profileData,
+            metrics: {
+                today: { ...today, workouts_done: 0, active_minutes: 0, mood: null, weight_kg: null },
+                yesterday,
+                seven_day_summary: {
+                    avg_steps: 8240,
+                    steps_goal_hit_count: 0,
+                    avg_calories: 1950,
+                    avg_protein_g: 112,
+                    adherence_rate_pct: 0,
+                },
+            },
+            achievements: achievements_js_1.AchievementsEngine.evaluate({
+                snapshots: [today],
+                stepGoal: profileData.step_goal,
+                waterGoalMl: profileData.water_goal_ml,
+                primaryGoal: profileData.goal,
+                currentWeightKg: profileData.weight_kg,
+                targetWeightKg: profileData.target_weight_kg,
+            }),
+            active_plan: {
+                title: '4-Week Metabolic Reboot',
+                today_workout: 'Lower body mobility and 25-min brisk interval walking',
+                seven_day_completion_count: 5,
+            },
+            open_issues: [
+                {
+                    id: 'issue_knee_01',
+                    title: 'Right knee soreness after plyometrics',
+                    category: 'pain',
+                    severity: 'mild-to-moderate',
+                    last_mentioned: '2 days ago',
+                    follow_up_question: 'Aapke right knee ka pain ab kaisa hai?',
+                },
+            ],
+            last_call: {
+                topics_covered: ['hydration', 'daily_movement'],
+                commitments: ['Drink minimum 2.5L water daily'],
+                date: '2 days ago',
+            },
+            next_call: {
+                scheduled_for: 'Tomorrow 10:00 AM',
+                channel: 'app',
+                reason: 'Mid-week recovery check-in',
+            },
+            health_profile: null,
         };
     }
     /**

@@ -5,6 +5,7 @@ exports.registerPostCommitPlanHook = registerPostCommitPlanHook;
 exports.clearInMemoryOnboardingState = clearInMemoryOnboardingState;
 exports.isExerciseClearancePending = isExerciseClearancePending;
 exports.pickNextQuestionId = pickNextQuestionId;
+exports.onOnboardingProfileMutated = onOnboardingProfileMutated;
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const questions_config_js_1 = require("./questions.config.js");
 const validator_js_1 = require("./validator.js");
@@ -13,6 +14,8 @@ const DEFAULT_LOCK_TTL_SECONDS = parseInt(process.env.ONBOARDING_LOCK_TTL_SECOND
 const memSessions = new Map();
 const memHealthProfiles = new Map();
 const memLocks = new Map();
+const normalCallModeCache = new Map();
+const NORMAL_CALL_MODE_TTL_MS = 120_000;
 let postCommitPlanHook = null;
 function registerPostCommitPlanHook(hook) {
     postCommitPlanHook = hook;
@@ -20,6 +23,7 @@ function registerPostCommitPlanHook(hook) {
 function clearInMemoryOnboardingState() {
     memSessions.clear();
     memHealthProfiles.clear();
+    normalCallModeCache.clear();
 }
 function isExerciseClearancePending(profile) {
     if (!profile)
@@ -96,6 +100,12 @@ function buildHealthProfilePayload(userId, answers, exerciseClearanceRequired) {
         else if (q.id === 'q18') {
             payload.caffeine_cups_per_day = val?.caffeine_cups_per_day ?? 0;
             payload.sugar_intake = val?.sugar_intake ?? 'none';
+            if (val?.caffeine_period || val?.caffeine_cups_per_week !== undefined) {
+                payload.extra_answers.caffeine_schedule = {
+                    caffeine_period: val?.caffeine_period || 'week',
+                    caffeine_cups_per_week: val?.caffeine_cups_per_week,
+                };
+            }
         }
         else if (q.id === 'q23') {
             payload.equipment = val?.equipment ?? [];
@@ -114,6 +124,20 @@ function buildHealthProfilePayload(userId, answers, exerciseClearanceRequired) {
         }
     }
     return payload;
+}
+const profileMutationListeners = new Set();
+function onOnboardingProfileMutated(cb) {
+    profileMutationListeners.add(cb);
+    return () => profileMutationListeners.delete(cb);
+}
+function notifyProfileMutated(userId) {
+    normalCallModeCache.delete(userId);
+    for (const cb of profileMutationListeners) {
+        try {
+            cb(userId);
+        }
+        catch { }
+    }
 }
 class OnboardingSessionService {
     static async getSignupProfile(userId) {
@@ -189,9 +213,22 @@ class OnboardingSessionService {
      * Authoritative server-side call mode resolution. Clients cannot force a mode.
      */
     static async resolveCallMode(userId, fallbackSignupProfile) {
-        const healthProfile = await this.getHealthProfile(userId);
-        const signupProfile = (await this.getSignupProfile(userId)) || fallbackSignupProfile || null;
+        const cachedNormal = normalCallModeCache.get(userId);
+        if (cachedNormal && Date.now() - cachedNormal.cachedAt < NORMAL_CALL_MODE_TTL_MS) {
+            return {
+                mode: 'normal',
+                signupProfile: cachedNormal.signupProfile || fallbackSignupProfile || null,
+                healthProfile: cachedNormal.healthProfile,
+                session: null,
+            };
+        }
+        const [healthProfile, fetchedSignup] = await Promise.all([
+            this.getHealthProfile(userId),
+            this.getSignupProfile(userId),
+        ]);
+        const signupProfile = fetchedSignup || fallbackSignupProfile || null;
         if (healthProfile) {
+            normalCallModeCache.set(userId, { healthProfile, signupProfile, cachedAt: Date.now() });
             return {
                 mode: 'normal',
                 signupProfile,
@@ -328,6 +365,15 @@ class OnboardingSessionService {
         const qState = answers[qCfg.id];
         const attempts = qState?.attempts || 0;
         const promptIndex = Math.min(attempts, qCfg.simplificationPrompts.length - 1);
+        const partials = {};
+        for (const q of questions_config_js_1.ONBOARDING_QUESTIONS) {
+            const entry = answers[q.id];
+            if (entry && entry.status !== 'answered' && entry.partial_value && Object.keys(entry.partial_value).length > 0) {
+                partials[q.id] = entry.partial_value;
+            }
+        }
+        const meta = answers._meta;
+        const preferredLanguage = typeof meta?.preferred_language === 'string' ? meta.preferred_language : undefined;
         return {
             status: session?.status || 'not_started',
             answered,
@@ -348,6 +394,8 @@ class OnboardingSessionService {
             answeredCount: answered.length,
             totalQuestions: questions_config_js_1.ONBOARDING_QUESTIONS.length,
             completed: false,
+            partials,
+            ...(preferredLanguage ? { preferredLanguage } : {}),
         };
     }
     static async getPublicState(userId) {
@@ -356,7 +404,80 @@ class OnboardingSessionService {
             return this.toPublicState(null, hp);
         }
         const sess = await this.getSession(userId);
-        return this.toPublicState(sess, null);
+        const pub = this.toPublicState(sess, null);
+        if (!pub.preferredLanguage) {
+            const pool = supabaseClient_js_1.SupabaseDb.getPool();
+            if (pool) {
+                try {
+                    const r = await pool.query(`SELECT preferred_language FROM public.profiles WHERE id = $1 LIMIT 1`, [userId]);
+                    const pl = r.rows[0]?.preferred_language;
+                    if (typeof pl === 'string' && pl)
+                        pub.preferredLanguage = pl;
+                }
+                catch {
+                    // Non-fatal fallback
+                }
+            }
+        }
+        return pub;
+    }
+    static async saveDraftMeta(params) {
+        const { userId, callId, partialQuestionId, partialValue, preferredLanguage, lockTtlSeconds = DEFAULT_LOCK_TTL_SECONDS, } = params;
+        return withUserMutex(userId, async () => {
+            const sess = await this.getSession(userId);
+            if (!sess || sess.status === 'completed')
+                return { ok: true };
+            if (sess.active_call_id && sess.active_call_id !== callId) {
+                return { ok: false, staleCall: true };
+            }
+            const answers = { ...(sess.answers || {}) };
+            const nowIso = new Date().toISOString();
+            if (partialQuestionId && questions_config_js_1.QUESTION_BY_ID[partialQuestionId] && partialValue && typeof partialValue === 'object') {
+                const prev = answers[partialQuestionId] || {};
+                if (prev.status !== 'answered') {
+                    answers[partialQuestionId] = {
+                        status: prev.status || 'pending',
+                        value: prev.value ?? null,
+                        partial_value: { ...(prev.partial_value || {}), ...partialValue },
+                        raw_utterance: prev.raw_utterance || '',
+                        attempts: prev.attempts || 0,
+                        last_call_id: callId,
+                        updated_at: nowIso,
+                    };
+                }
+            }
+            let normalizedPref;
+            if (typeof preferredLanguage === 'string' && preferredLanguage.trim()) {
+                const low = preferredLanguage.trim().toLowerCase();
+                normalizedPref = low.startsWith('en') ? 'en' : low === 'hi' || low === 'hi-in' ? 'hi' : 'hinglish';
+                answers._meta = { ...(answers._meta || {}), preferred_language: normalizedPref, updated_at: nowIso };
+            }
+            const pool = supabaseClient_js_1.SupabaseDb.getPool();
+            if (!pool) {
+                sess.answers = answers;
+                sess.row_version += 1;
+                memSessions.set(userId, sess);
+                return { ok: true };
+            }
+            await this.persistDraftUpdate({
+                userId,
+                callId,
+                expectedVersion: sess.row_version,
+                answers,
+                currentQuestionId: sess.current_question_id,
+                contextSummary: sess.context_summary,
+                lockTtlSeconds,
+            });
+            if (normalizedPref) {
+                try {
+                    await pool.query(`UPDATE public.profiles SET preferred_language = $2, updated_at = NOW() WHERE id = $1`, [userId, normalizedPref]);
+                }
+                catch {
+                    // Non-fatal if column constraint differs
+                }
+            }
+            return { ok: true };
+        });
     }
     static async appendTurn(userId, callId, turns) {
         return withUserMutex(userId, async () => {
@@ -398,8 +519,12 @@ class OnboardingSessionService {
     static async submitAnswer(params) {
         const { userId, callId, questionId, extraction, turnId, fallbackSignupProfile, lockTtlSeconds = DEFAULT_LOCK_TTL_SECONDS, } = params;
         return withUserMutex(userId, async () => {
-            // If already committed previously, remain completely idempotent
-            const existingHp = await this.getHealthProfile(userId);
+            // Parallelize independent read queries (health profile, session draft, signup profile) into 1 RTT
+            const [existingHp, loadedSess, fetchedSignup] = await Promise.all([
+                this.getHealthProfile(userId),
+                this.getSession(userId),
+                this.getSignupProfile(userId),
+            ]);
             if (existingHp) {
                 return {
                     ok: true,
@@ -412,7 +537,7 @@ class OnboardingSessionService {
                     state: this.toPublicState(null, existingHp),
                 };
             }
-            let sess = await this.getSession(userId);
+            let sess = loadedSess;
             if (!sess) {
                 sess = await this.startOrResumeSession(userId, callId, lockTtlSeconds);
             }
@@ -457,7 +582,7 @@ class OnboardingSessionService {
                     state: this.toPublicState(sess),
                 };
             }
-            const signupProfile = (await this.getSignupProfile(userId)) ||
+            const signupProfile = fetchedSignup ||
                 fallbackSignupProfile || {
                 age: null,
                 height_cm: null,
@@ -523,6 +648,7 @@ class OnboardingSessionService {
                     currentQuestionId: nextQ,
                     contextSummary: summary,
                     turnId,
+                    existingProcessedTurnIds: sess.processed_turn_ids,
                     lockTtlSeconds,
                 });
                 const st = this.toPublicState(saved);
@@ -561,6 +687,7 @@ class OnboardingSessionService {
                     currentQuestionId: nextQ,
                     contextSummary: summary,
                     turnId,
+                    existingProcessedTurnIds: sess.processed_turn_ids,
                     lockTtlSeconds,
                 });
                 const st = this.toPublicState(saved);
@@ -590,7 +717,10 @@ class OnboardingSessionService {
     static async confirmAnswer(params) {
         const { userId, callId, questionId, confirmed, turnId, fallbackSignupProfile, lockTtlSeconds = DEFAULT_LOCK_TTL_SECONDS, } = params;
         return withUserMutex(userId, async () => {
-            const existingHp = await this.getHealthProfile(userId);
+            const [existingHp, sess] = await Promise.all([
+                this.getHealthProfile(userId),
+                this.getSession(userId),
+            ]);
             if (existingHp) {
                 return {
                     ok: true,
@@ -603,7 +733,6 @@ class OnboardingSessionService {
                     state: this.toPublicState(null, existingHp),
                 };
             }
-            const sess = await this.getSession(userId);
             if (!sess) {
                 return {
                     ok: false,
@@ -662,6 +791,7 @@ class OnboardingSessionService {
                     currentQuestionId: nextQ,
                     contextSummary: buildContextSummary(answers),
                     turnId,
+                    existingProcessedTurnIds: sess.processed_turn_ids,
                     lockTtlSeconds,
                 });
                 const st = this.toPublicState(saved);
@@ -692,6 +822,7 @@ class OnboardingSessionService {
                     currentQuestionId: nextQ,
                     contextSummary: buildContextSummary(answers),
                     turnId,
+                    existingProcessedTurnIds: sess.processed_turn_ids,
                     lockTtlSeconds,
                 });
                 const st = this.toPublicState(saved);
@@ -836,6 +967,7 @@ class OnboardingSessionService {
             };
         }
         // Trigger post-commit plan generation exactly once (idempotently guarded by plans_generated_at)
+        notifyProfileMutated(userId);
         await this.triggerPostCommitPlansOnce(userId, committed);
         return {
             ok: true,
@@ -888,6 +1020,7 @@ class OnboardingSessionService {
                 return { ok: false, healthProfile: null, clearancePending: false };
             hp.clearance_confirmed_at = new Date().toISOString();
             memHealthProfiles.set(userId, hp);
+            notifyProfileMutated(userId);
             if (postCommitPlanHook) {
                 await postCommitPlanHook(userId, hp).catch(() => { });
             }
@@ -901,6 +1034,7 @@ class OnboardingSessionService {
         if (res.rows.length === 0) {
             return { ok: false, healthProfile: null, clearancePending: false };
         }
+        notifyProfileMutated(userId);
         const updated = {
             ...res.rows[0],
             caffeine_cups_per_day: Number(res.rows[0].caffeine_cups_per_day),
@@ -916,7 +1050,7 @@ class OnboardingSessionService {
         };
     }
     static async persistDraftUpdate(params) {
-        const { userId, callId, expectedVersion, answers, currentQuestionId, contextSummary, turnId, lockTtlSeconds, } = params;
+        const { userId, callId, expectedVersion, answers, currentQuestionId, contextSummary, turnId, existingProcessedTurnIds, lockTtlSeconds, } = params;
         const pool = supabaseClient_js_1.SupabaseDb.getPool();
         const lockExpiresAt = new Date(Date.now() + lockTtlSeconds * 1000).toISOString();
         if (!pool) {
@@ -939,10 +1073,12 @@ class OnboardingSessionService {
             memSessions.set(userId, updated);
             return updated;
         }
-        const curSess = await this.getSession(userId);
+        const baseTurnIds = existingProcessedTurnIds ??
+            (await this.getSession(userId))?.processed_turn_ids ??
+            [];
         const nextTurnIds = turnId
-            ? [...(curSess?.processed_turn_ids || []), turnId].slice(-50)
-            : curSess?.processed_turn_ids || [];
+            ? [...baseTurnIds, turnId].slice(-50)
+            : baseTurnIds;
         const upd = await pool.query(`UPDATE public.onboarding_sessions
        SET status = 'in_progress',
            answers = $1::jsonb,

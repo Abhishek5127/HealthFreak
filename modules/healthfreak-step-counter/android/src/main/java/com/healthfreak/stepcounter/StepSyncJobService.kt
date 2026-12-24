@@ -18,12 +18,12 @@ class StepSyncJobService : JobService() {
       return false
     }
 
-    // Revive foreground service if it was terminated
-    try {
-      if (!StepTrackingService.isRunning) {
-        StepTrackingService.start(context)
-      }
-    } catch (e: Exception) {}
+    StepWatchdogReceiver.scheduleNext(context)
+
+    // Revive foreground service if permitted by OS / battery exemption
+    if (!StepTrackingService.isRunning) {
+      StepTrackingService.startFromBackground(context)
+    }
 
     // Flush, sync hardware steps, and refresh idle hours in Doze/background
     StepTrackingService.syncHardwareSensor(context) { _steps ->

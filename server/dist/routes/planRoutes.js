@@ -63,7 +63,7 @@ exports.planRouter.get('/active', async (req, res) => {
     try {
         const userId = req.userId;
         const hp = await sessionService_js_1.OnboardingSessionService.getHealthProfile(userId);
-        const plans = healthMemoryStore_js_1.healthMemoryStore.healthPlans.get(userId) || [];
+        const plans = await planGenerationService_js_1.PlanGenerationService.getUserPlans(userId);
         const active = plans.find((p) => p.status === 'active') || plans[0];
         res.json({
             success: true,
@@ -79,10 +79,10 @@ exports.planRouter.get('/active', async (req, res) => {
  * GET /api/plans/history
  * All versions with justifications and safety review status
  */
-exports.planRouter.get('/history', (req, res) => {
+exports.planRouter.get('/history', async (req, res) => {
     try {
         const userId = req.userId;
-        const plans = healthMemoryStore_js_1.healthMemoryStore.healthPlans.get(userId) || [];
+        const plans = await planGenerationService_js_1.PlanGenerationService.getUserPlans(userId);
         const reasons = healthMemoryStore_js_1.healthMemoryStore.planPersonalizationReasons.get(userId) || [];
         const safetyReviews = healthMemoryStore_js_1.healthMemoryStore.planSafetyReviews.get(userId) || [];
         res.json({
@@ -124,11 +124,11 @@ exports.planRouter.post('/generate-draft', async (req, res) => {
  * POST /api/plans/:id/approve
  * Promotes draft plan to active status
  */
-exports.planRouter.post('/:id/approve', (req, res) => {
+exports.planRouter.post('/:id/approve', async (req, res) => {
     try {
         const planId = req.params.id;
         const userId = req.userId;
-        const activated = planGenerationService_js_1.PlanGenerationService.approveAndActivatePlan(userId, planId);
+        const activated = await planGenerationService_js_1.PlanGenerationService.approveAndActivatePlan(userId, planId);
         if (!activated) {
             res.status(404).json({ success: false, error: 'Plan not found or could not be activated.' });
             return;

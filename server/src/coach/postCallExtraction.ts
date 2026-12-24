@@ -2,6 +2,7 @@ import { SupabaseDb } from '../db/supabaseClient.js';
 import { db } from '../db/index.js';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { HealthMemoryEngine } from '../services/healthMemoryEngine.js';
+import { CoachContextService } from '../services/coachContextService.js';
 import { ProfileFactEntity } from '../types/healthMemory.js';
 import { TranscriptRetentionJob } from './memory/retentionJob.js';
 
@@ -321,6 +322,29 @@ export async function processCallExtraction(
     }
     healthMemoryStore.profileFacts.set(userId, existingFacts);
 
+    // Sync extracted dietary preferences / key profile facts into PostgreSQL profiles & health_profiles
+    const dietFact = facts.find((f) => f.key === 'diet_type');
+    if (dietFact) {
+      try {
+        const pool = SupabaseDb.getPool();
+        if (pool) {
+          await pool.query(
+            `INSERT INTO profiles (id, diet_type, created_at, updated_at)
+             VALUES ($1, $2, NOW(), NOW())
+             ON CONFLICT (id) DO UPDATE SET diet_type = EXCLUDED.diet_type, updated_at = NOW();`,
+            [userId, dietFact.value]
+          );
+          await pool.query(
+            `UPDATE health_profiles SET diet_type = $2, updated_at = NOW() WHERE user_id = $1;`,
+            [userId, dietFact.value]
+          ).catch(() => {});
+          CoachContextService.invalidateUserCache(userId);
+        }
+      } catch (err: any) {
+        console.warn(`[postCallExtraction] Postgres diet_type sync warning:`, err?.message || err);
+      }
+    }
+
     // 5. Extract issue updates and symptoms mentioned
     const issueUpdates: IssueUpdate[] = [];
     const isResolution = /(theek ho gaya|theek hai|thik ho gaya|thik hai|theek ho gayi|thik ho gayi|ठीक हो गया|ठीक है|ठीक हो गई|ab dard nahi|dard nahi|no more pain|pain is gone|pain gone|completely solved|solved|all good|fully recovered|healed|no pain)/i;
@@ -369,10 +393,22 @@ export async function processCallExtraction(
       severity: i.severity,
     }));
 
-    // 6. Idempotent save to call_notes (upsert / replace for this call)
+    // 6. Idempotent save to call_notes (ensure parent profiles/calls rows exist to satisfy FK)
     try {
       const pool = SupabaseDb.getPool();
       if (pool) {
+        await pool.query(
+          `INSERT INTO profiles (id, height_cm, created_at, updated_at)
+           VALUES ($1, NULL, NOW(), NOW())
+           ON CONFLICT (id) DO NOTHING;`,
+          [userId]
+        );
+        await pool.query(
+          `INSERT INTO calls (id, user_id, channel, purpose, status, started_at, updated_at)
+           VALUES ($1, $2, 'app', 'checkin', 'completed', NOW(), NOW())
+           ON CONFLICT (id) DO NOTHING;`,
+          [callId, userId]
+        );
         await pool.query(
           `DELETE FROM call_notes WHERE call_id = $1 AND checkpoint_type = 'extraction'`,
           [callId]

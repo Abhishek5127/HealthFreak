@@ -1,4 +1,6 @@
-import { Platform, AppState, AppStateStatus } from 'react-native';
+import { Platform, AppState, AppStateStatus, PermissionsAndroid } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
 import { Pedometer, Accelerometer } from 'expo-sensors';
 import * as NativeStepCounter from '../../../../modules/healthfreak-step-counter/src';
 import {
@@ -45,6 +47,9 @@ export class PedometerService {
   private lastHardwareTimestamp: number = 0;
   private persistTimer: any = null;
   private isInitialized: boolean = false;
+  private initPromise: Promise<PedometerState> | null = null;
+  private startPromise: Promise<boolean> | null = null;
+  private batteryPromptAttemptedThisSession: boolean = false;
   private maxStepsSeenToday: number = 0;
   private isNativeTrackingActive: boolean = false;
   private idleMinutesToday: number = 0;
@@ -76,31 +81,42 @@ export class PedometerService {
     if (this.isInitialized) {
       return this.getState();
     }
-    this.isInitialized = true;
-    await this.fetchRemoteCoachConfig().catch(() => {});
-    this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
-
-    if (Platform.OS === 'web') {
-      this.isAvailable = false;
-      this.trackingEngine = 'idle';
-      this.notifyListeners(await this.getCurrentTodaySummary());
-      return this.getState();
+    if (this.initPromise) {
+      return this.initPromise;
     }
+    this.initPromise = (async () => {
+      try {
+        await this.fetchRemoteCoachConfig().catch(() => {});
+        this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
 
-    await this.startTracking();
-    const todaySummary = await this.getCurrentTodaySummary();
-    if (todaySummary.steps > 0 || todaySummary.idleMinutesToday > 0) {
-      syncService
-        .recordSteps(
-          todaySummary.steps,
-          todaySummary.stepGoal,
-          todaySummary.date,
-          todaySummary.idleMinutesToday,
-          todaySummary.longestIdleMinutes
-        )
-        .catch(() => {});
-    }
-    return this.getState();
+        if (Platform.OS === 'web') {
+          this.isAvailable = false;
+          this.trackingEngine = 'idle';
+          this.isInitialized = true;
+          this.notifyListeners(await this.getCurrentTodaySummary());
+          return this.getState();
+        }
+
+        await this.startTracking();
+        this.isInitialized = true;
+        const todaySummary = await this.getCurrentTodaySummary();
+        if (todaySummary.steps > 0 || todaySummary.idleMinutesToday > 0) {
+          syncService
+            .recordSteps(
+              todaySummary.steps,
+              todaySummary.stepGoal,
+              todaySummary.date,
+              todaySummary.idleMinutesToday,
+              todaySummary.longestIdleMinutes
+            )
+            .catch(() => {});
+        }
+        return this.getState();
+      } finally {
+        this.initPromise = null;
+      }
+    })();
+    return this.initPromise;
   }
 
   public async refreshBatteryOptimizationStatus(): Promise<boolean> {
@@ -109,8 +125,40 @@ export class PedometerService {
       return true;
     }
     const ignored = await NativeStepCounter.isBatteryOptimizationIgnored();
+    const changed = ignored !== this.batteryOptimizationIgnored;
     this.batteryOptimizationIgnored = ignored;
+    if (changed) {
+      const summary = await this.getCurrentTodaySummary();
+      this.notifyListeners(summary);
+    }
     return ignored;
+  }
+
+  public async ensureAndroidBackgroundPermissions(): Promise<void> {
+    if (Platform.OS !== 'android') return;
+
+    // 1. Ensure POST_NOTIFICATIONS is granted on Android 13+ so OEMs do not suppress the 24/7 FGS notification
+    try {
+      if (typeof Platform.Version === 'number' && Platform.Version >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+        const hasPost = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+        if (!hasPost) {
+          await Notifications.requestPermissionsAsync().catch(() => {});
+        }
+      }
+    } catch {}
+
+    // 2. Prompt once gently for battery-optimization exemption so ColorOS/MIUI/OneUI/Doze cannot kill step service
+    try {
+      const ignored = await this.refreshBatteryOptimizationStatus();
+      if (!ignored && !this.batteryPromptAttemptedThisSession) {
+        this.batteryPromptAttemptedThisSession = true;
+        const alreadyPrompted = await AsyncStorage.getItem('@healthfreak:battery_prompted_v1').catch(() => null);
+        if (!alreadyPrompted) {
+          await AsyncStorage.setItem('@healthfreak:battery_prompted_v1', '1').catch(() => {});
+          await this.requestBatteryOptimizationExemption();
+        }
+      }
+    } catch {}
   }
 
   public async requestBatteryOptimizationExemption(): Promise<boolean> {
@@ -266,6 +314,10 @@ export class PedometerService {
     try {
       const response = await Pedometer.requestPermissionsAsync();
       this.permissionState = this.mapPermissionStatus(response.status);
+      if (this.permissionState === 'granted') {
+        await this.ensureAndroidBackgroundPermissions();
+        await this.startTracking();
+      }
       return this.permissionState;
     } catch (err) {
       console.warn('[PedometerService] Request permission failed:', err);
@@ -287,21 +339,32 @@ export class PedometerService {
    */
   public async startTracking(): Promise<boolean> {
     if (Platform.OS === 'web') return false;
-
-    const perm = await this.getPermissionStatus();
-    if (perm !== 'granted') {
-      const requested = await this.requestPermissions();
-      if (requested !== 'granted') {
-        // Fallback to accelerometer only if explicitly enabled (Rule #9)
-        if (this.stepFallbackAccelEnabled) {
-          this.startAccelerometerTracking();
-        }
-        return false;
-      }
+    if (this.startPromise) {
+      return this.startPromise;
     }
+    this.startPromise = (async () => {
+      try {
+        const perm = await this.getPermissionStatus();
+        if (perm !== 'granted') {
+          const requested = await Pedometer.requestPermissionsAsync()
+            .then((r) => this.mapPermissionStatus(r.status))
+            .catch(() => 'denied' as PedometerPermissionState);
+          this.permissionState = requested;
+          if (requested !== 'granted') {
+            // Fallback to accelerometer only if explicitly enabled (Rule #9)
+            if (this.stepFallbackAccelEnabled) {
+              this.startAccelerometerTracking();
+            }
+            return false;
+          }
+        }
 
-    this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
-    this.isTrackingActive = true;
+        if (Platform.OS === 'android') {
+          await this.ensureAndroidBackgroundPermissions();
+        }
+
+        this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
+        this.isTrackingActive = true;
 
     // iOS: Query authoritative hardware steps since start of today
     if (Platform.OS === 'ios') {
@@ -385,6 +448,11 @@ export class PedometerService {
     this.notifyListeners(currentSummary);
 
     return true;
+      } finally {
+        this.startPromise = null;
+      }
+    })();
+    return this.startPromise;
   }
 
   /**
@@ -933,7 +1001,7 @@ export class PedometerService {
   private startForegroundSync(): void {
     if (this.foregroundSyncTimer) clearInterval(this.foregroundSyncTimer);
     this.foregroundSyncTimer = setInterval(async () => {
-      if (AppState.currentState === 'active' && this.isTrackingActive && Platform.OS === 'android') {
+      if (AppState.currentState !== 'background' && this.isTrackingActive && Platform.OS === 'android') {
         try {
           const today = getLocalDateString();
           if (this.currentSession && this.currentSession.date !== today) {
@@ -941,6 +1009,11 @@ export class PedometerService {
           }
           const liveSteps = await NativeStepCounter.getTodaySteps();
           await this.refreshNativeIdleAndBackgroundState();
+          // Self-heal foreground service if OEM stopped it while app was running or minimized
+          if (!this.backgroundServiceActive && this.permissionState === 'granted') {
+            await NativeStepCounter.startBackgroundService();
+            await this.refreshNativeIdleAndBackgroundState();
+          }
           if (liveSteps > 0 && this.currentSession && liveSteps > this.maxStepsSeenToday) {
             this.maxStepsSeenToday = liveSteps;
             this.currentSession.accumulatedSteps = liveSteps;
@@ -954,7 +1027,7 @@ export class PedometerService {
           }
         } catch {}
       }
-    }, 15000);
+    }, 10000);
   }
 
   private stopForegroundSync(): void {
@@ -968,7 +1041,18 @@ export class PedometerService {
     this.appStateSubscription = AppState.addEventListener(
       'change',
       async (nextAppState: AppStateStatus) => {
-        if (nextAppState === 'active' && this.isTrackingActive) {
+        if (nextAppState === 'active') {
+          // Self-heal permission & tracking even if tracking wasn't active when app initially booted
+          if (!this.isTrackingActive && Platform.OS !== 'web') {
+            const perm = await this.getPermissionStatus();
+            if (perm === 'granted') {
+              await this.startTracking();
+            }
+          }
+          if (!this.isTrackingActive) {
+            return;
+          }
+
           this.startForegroundSync();
 
           // App came back to foreground: check date and sync steps
@@ -979,7 +1063,7 @@ export class PedometerService {
             await this.syncIosStepsToday();
           }
 
-          // Authoritative hardware catch-up: credit all steps taken while app was closed!
+          // Authoritative hardware catch-up: credit all steps taken while app was closed/backgrounded!
           if (Platform.OS === 'android') {
             try {
               const closedSteps = await NativeStepCounter.getTodaySteps();
@@ -993,7 +1077,7 @@ export class PedometerService {
                 this.currentSession.sessionSteps = 0;
                 await StepPersistenceService.saveCurrentSession(this.currentSession);
               }
-              // Ensure persistent background service and JobScheduler are active
+              // Ensure persistent background service & watchdog are alive whenever app resumes
               await NativeStepCounter.startBackgroundService();
               await this.refreshNativeIdleAndBackgroundState();
             } catch (err) {

@@ -19,6 +19,13 @@ export interface ScheduledAICall {
   summary?: string;
 }
 
+export interface OnboardingProgress {
+  answeredCount: number;
+  totalQuestions: number;
+  remainingCount: number;
+  completed: boolean;
+}
+
 export interface LiveKitTokenData {
   token: string;
   roomName: string;
@@ -27,6 +34,8 @@ export interface LiveKitTokenData {
   callId: string;
   provider: string;
   maxDurationSeconds: number;
+  callMode?: 'normal' | 'onboarding_new' | 'onboarding_resume' | 'signup_incomplete';
+  onboardingProgress?: OnboardingProgress;
 }
 
 export class AICallService {
@@ -324,6 +333,7 @@ export class AICallService {
     call?: ScheduledAICall;
     livekit?: LiveKitTokenData;
     greeting?: string;
+    onboardingProgress?: OnboardingProgress;
     error?: string;
   }> {
     const localCalls = await AICallService.getLocalCalls();
@@ -361,6 +371,7 @@ export class AICallService {
             call: data.call || call,
             livekit: data.livekit,
             greeting: data.greeting,
+            onboardingProgress: data.onboardingProgress || data.livekit?.onboardingProgress,
           };
         }
       } catch {}

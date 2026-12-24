@@ -56,7 +56,7 @@ class HealthfreakStepCounterModule : Module() {
     AsyncFunction("isSensorAvailable") {
       val context = appContext.reactContext ?: return@AsyncFunction false
       val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-      val sensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+      val sensor = StepTrackingService.getCanonicalStepSensor(sensorManager)
       return@AsyncFunction sensor != null
     }
 
@@ -77,13 +77,15 @@ class HealthfreakStepCounterModule : Module() {
       val context = appContext.reactContext ?: return@AsyncFunction false
       StepStorage.setBackgroundTrackingEnabled(context, true)
       StepJobScheduler.schedulePeriodicSync(context)
-      StepTrackingService.start(context)
-      return@AsyncFunction true
+      StepWatchdogReceiver.scheduleNext(context)
+      val started = StepTrackingService.start(context)
+      return@AsyncFunction started || StepTrackingService.isRunning
     }
 
     AsyncFunction("stopBackgroundService") {
       val context = appContext.reactContext ?: return@AsyncFunction false
       StepStorage.setBackgroundTrackingEnabled(context, false)
+      StepWatchdogReceiver.cancel(context)
       StepTrackingService.stop(context)
       return@AsyncFunction true
     }

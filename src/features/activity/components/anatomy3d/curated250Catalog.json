@@ -94,7 +94,7 @@
   },
   {
     "sourceId": "0699",
-    "name": "shoulder tap push-up",
+    "name": "shoulder push-up",
     "bodyPart": "chest",
     "targetMuscle": "pectorals",
     "secondaryMuscles": [
@@ -728,47 +728,6 @@
     "secondaryMuscles": [
       "biceps",
       "forearms"
-    ],
-    "equipment": "body weight",
-    "supportEquipment": [
-      "pull-up bar"
-    ],
-    "requiresEquipment": true,
-    "location": "both",
-    "mechanic": "compound",
-    "movementPattern": "pull",
-    "position": "hanging",
-    "isUnilateral": false
-  },
-  {
-    "sourceId": "0651",
-    "name": "pull up (neutral grip)",
-    "bodyPart": "back",
-    "targetMuscle": "lats",
-    "secondaryMuscles": [
-      "biceps",
-      "forearms"
-    ],
-    "equipment": "body weight",
-    "supportEquipment": [
-      "pull-up bar"
-    ],
-    "requiresEquipment": true,
-    "location": "both",
-    "mechanic": "compound",
-    "movementPattern": "pull",
-    "position": "hanging",
-    "isUnilateral": false
-  },
-  {
-    "sourceId": "0688",
-    "name": "scapular pull-up",
-    "bodyPart": "back",
-    "targetMuscle": "traps",
-    "secondaryMuscles": [
-      "biceps",
-      "rhomboids",
-      "rear deltoids"
     ],
     "equipment": "body weight",
     "supportEquipment": [

@@ -67,7 +67,7 @@ exports.ONBOARDING_QUESTIONS = [
         intent: 'Any diagnosed medical conditions such as diabetes, BP, thyroid, PCOS, asthma, pregnancy, or others? Explicit "none" gives [].',
         schema: { type: 'array', items: 'string' },
         validators: ['explicitNoneOrStringArray'],
-        confirm: 'always',
+        confirm: 'never',
         simplificationPrompts: [
             'Do you have any ongoing medical conditions like diabetes, high BP, thyroid, PCOS, asthma, or anything else?',
             'Have you been diagnosed with sugar, blood pressure, thyroid, breathing issues, or none of these?',
@@ -86,7 +86,7 @@ exports.ONBOARDING_QUESTIONS = [
             items: { body_part: 'string', note: 'string' },
         },
         validators: ['explicitNoneOrInjuryList'],
-        confirm: 'always',
+        confirm: 'never',
         simplificationPrompts: [
             'Do you have any joint pain or injury right now—like in your knee, back, neck, shoulder, or anywhere else?',
             'Does any body part hurt when you walk, bend, or lift—for example knee pain, lower back ache, or shoulder stiffness?',
@@ -110,7 +110,7 @@ exports.ONBOARDING_QUESTIONS = [
             required: ['doctor_restricted', 'symptoms', 'note'],
         },
         validators: ['bothPartsRequired'],
-        confirm: 'always',
+        confirm: 'never',
         simplificationPrompts: [
             'Two quick safety checks: has a doctor asked you to avoid exercise, and do you ever get chest pain, dizziness, or unusual breathlessness?',
             'First, any doctor restriction on exercise? Second, any chest pain, dizziness, or unusual breathlessness?',
@@ -134,7 +134,7 @@ exports.ONBOARDING_QUESTIONS = [
             required: ['has'],
         },
         validators: ['surgeryDetailsRequiredIfYes'],
-        confirm: 'always',
+        confirm: 'never',
         simplificationPrompts: [
             'Have you had any surgery or major illness recently? If yes, what was it and when?',
             'Any operations, hospitalisations, or major illnesses in the last year or two?',
@@ -157,7 +157,7 @@ exports.ONBOARDING_QUESTIONS = [
             required: ['allergies', 'intolerances'],
         },
         validators: ['bothAllergiesAndIntolerancesKnown', 'lactoseIsIntolerance'],
-        confirm: 'always',
+        confirm: 'never',
         simplificationPrompts: [
             'Do you have any food allergies, or any food intolerances like milk/lactose or gluten?',
             'Does any food trigger an allergic reaction or stomach trouble like milk, nuts, eggs, wheat, or anything else?',
@@ -236,7 +236,7 @@ exports.ONBOARDING_QUESTIONS = [
             required: ['caffeine_cups_per_day', 'sugar_intake'],
         },
         validators: ['caffeineRangeAndSugarEnum'],
-        confirm: 'conditional',
+        confirm: 'never',
         simplificationPrompts: [
             'How many cups of tea or coffee do you usually have in a day, and would you describe your sweets/sugar intake as none, low, moderate, or high?',
             'Tell me two numbers/levels: daily chai/coffee cups (for example 2), and sweets/sugary drinks (none, low, moderate, or high).',
@@ -260,7 +260,7 @@ exports.ONBOARDING_QUESTIONS = [
             required: ['no_limit'],
         },
         validators: ['budgetAmountWithPeriodOrNoLimit'],
-        confirm: 'conditional',
+        confirm: 'never',
         simplificationPrompts: [
             'What monthly, weekly, or daily budget feels comfortable for your meals and groceries, or is there no strict limit?',
             'About how much in rupees works comfortably—say ₹2,000 a week, ₹8,000 a month, or no strict budget?',
@@ -367,7 +367,7 @@ exports.ONBOARDING_QUESTIONS = [
             required: ['bed_time', 'wake_time', 'quality'],
         },
         validators: ['sleepTimesAndQuality'],
-        confirm: 'conditional',
+        confirm: 'never',
         simplificationPrompts: [
             'What time do you usually go to sleep, wake up, and would you rate your sleep quality as good, average, or poor?',
             'Tell me your bedtime, wake time (e.g., 11:30 PM to 7 AM), and if your sleep feels good, average, or poor.',

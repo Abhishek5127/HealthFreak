@@ -193,11 +193,11 @@ object StepStorage {
         // Genuine reboot occurred after today's midnight; rawSteps reflects steps walked since boot today
         baselineRaw = 0L
         morningSteps = rawSteps
-      } else if (isConsecutiveYesterday && !counterReset && lastRaw > 0L && lastReadingTimeMs >= (todayStartMs - 3 * 3_600_000L)) {
-        // Consecutive day rollover with active late-evening tracking: credit genuine midnight-to-morning steps
+      } else if (isConsecutiveYesterday && !counterReset && lastRaw > 0L && lastReadingTimeMs >= (todayStartMs - 6 * 3_600_000L)) {
+        // Consecutive day rollover with active evening/overnight tracking: credit genuine midnight-to-morning steps
         val candidate = rawSteps - lastRaw
-        val dtSec = ((nowMs - lastReadingTimeMs).coerceAtLeast(1000L)) / 1000L
-        if (candidate in 0L..MAX_SINGLE_BURST_STEPS && candidate <= dtSec * MAX_PLAUSIBLE_STEPS_PER_SEC + 100L) {
+        val dtSinceMidnightSec = ((nowMs - todayStartMs).coerceAtLeast(1000L)) / 1000L
+        if (candidate in 0L..MAX_SINGLE_BURST_STEPS && candidate <= dtSinceMidnightSec * MAX_PLAUSIBLE_STEPS_PER_SEC + 200L) {
           baselineRaw = lastRaw
           morningSteps = candidate
         } else {
@@ -309,8 +309,18 @@ object StepStorage {
     val editor = sharedEditor ?: prefs.edit()
 
     if (storedDate != null && storedDate != todayStr) {
+      // Archive yesterday's step total safely before resetting today's date, and re-anchor baselineRaw = lastRaw
+      // so tomorrow's first step reading computes delta accurately instead of inheriting yesterday's baseline!
+      val prevSteps = prefs.getLong(KEY_TODAY_STEPS, 0L)
+      if (prevSteps > 0L) {
+        editor.putLong(PREFIX_HISTORY + storedDate, prevSteps)
+      }
+      val lastRaw = prefs.getLong(KEY_LAST_RAW_READING, -1L)
       editor
         .putString(KEY_TODAY_DATE, todayStr)
+        .putLong(KEY_TODAY_BASELINE_RAW, lastRaw)
+        .putLong(KEY_REBOOT_OFFSET, 0L)
+        .putLong(KEY_LAST_READING_TIME_MS, nowMs)
         .putLong(KEY_TODAY_STEPS, 0L)
         .putLong(KEY_TODAY_IDLE_MINUTES, 0L)
         .putLong(KEY_LONGEST_IDLE_MINUTES, 0L)
