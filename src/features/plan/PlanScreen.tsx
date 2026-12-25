@@ -17,7 +17,6 @@ import {
   Heart,
   ShieldAlert,
   Lock,
-  ShoppingBasket,
   ChevronDown,
   ChevronUp,
   Play,
@@ -95,7 +94,6 @@ export const PlanScreen: React.FC = () => {
   const [showBuilder, setShowBuilder] = useState<boolean>(false);
   const [selectedMode, setSelectedMode] = useState<MasterPlanGenerationMode>('MEAL_AND_WORKOUT');
   const [customNotes, setCustomNotes] = useState<string>('');
-  const [showGroceryList, setShowGroceryList] = useState<boolean>(false);
   const [selectedWorkoutDayIdx, setSelectedWorkoutDayIdx] = useState<number>(0);
 
   useEffect(() => {
@@ -219,8 +217,6 @@ export const PlanScreen: React.FC = () => {
     }
   };
 
-  const meals = activeMasterPlan?.meal_plan?.meals || [];
-  const groceryList = activeMasterPlan?.meal_plan?.grocery_list || [];
   const weeklyWorkouts = !clearancePending ? activeMasterPlan?.workout_plan?.weekly_schedule || [] : [];
   const activeWorkoutDay = weeklyWorkouts[selectedWorkoutDayIdx] || weeklyWorkouts[0];
 
@@ -427,42 +423,6 @@ export const PlanScreen: React.FC = () => {
         </Pressable>
       </View>
 
-      {/* Personalized Strategy & Server-Verified Macro Targets */}
-      {activeMasterPlan && (
-        <View style={styles.masterStrategyCard}>
-          <View style={styles.strategyHeaderRow}>
-            <Text style={styles.strategyEyebrow}>
-              {activeMasterPlan.personalization.primary_goal.replace(/_/g, ' ').toUpperCase()} ·{' '}
-              {activeMasterPlan.personalization.location_context}
-            </Text>
-            <Text style={styles.strategyBadge}>
-              {activeMasterPlan.personalization.dietary_preference}
-            </Text>
-          </View>
-          <Text style={styles.strategySummary}>
-            {activeMasterPlan.personalization.reasoning_summary}
-          </Text>
-          <View style={styles.targetsGrid}>
-            <View style={styles.targetBox}>
-              <Text style={styles.targetVal}>{activeMasterPlan.nutrition_targets.daily_calories}</Text>
-              <Text style={styles.targetLbl}>kcal</Text>
-            </View>
-            <View style={styles.targetBox}>
-              <Text style={styles.targetVal}>{activeMasterPlan.nutrition_targets.protein_g}g</Text>
-              <Text style={styles.targetLbl}>Protein</Text>
-            </View>
-            <View style={styles.targetBox}>
-              <Text style={styles.targetVal}>{activeMasterPlan.nutrition_targets.carbs_g}g</Text>
-              <Text style={styles.targetLbl}>Carbs</Text>
-            </View>
-            <View style={styles.targetBox}>
-              <Text style={styles.targetVal}>{activeMasterPlan.nutrition_targets.fat_g}g</Text>
-              <Text style={styles.targetLbl}>Fat</Text>
-            </View>
-          </View>
-        </View>
-      )}
-
       {/* Safety Clearance Banner */}
       {clearancePending && (
         <View style={styles.clearanceBanner}>
@@ -484,18 +444,6 @@ export const PlanScreen: React.FC = () => {
           </Pressable>
         </View>
       )}
-
-      {/* Safety Notes */}
-      {activeMasterPlan?.safety_notes?.length ? (
-        <View style={styles.safetyNotesBox}>
-          <Text style={styles.safetyNotesTitle}>Safety Guardrails Applied</Text>
-          {activeMasterPlan.safety_notes.slice(0, 3).map((note, idx) => (
-            <Text key={idx} style={styles.safetyNoteItem}>
-              • {note}
-            </Text>
-          ))}
-        </View>
-      ) : null}
 
       {/* Routine Category Filter Pills */}
       <ScrollView
@@ -543,66 +491,6 @@ export const PlanScreen: React.FC = () => {
           </Text>
         </Pressable>
       </ScrollView>
-
-      {/* Personalized Verified Meals Section */}
-      {meals.length > 0 && (filterCategory === 'all' || filterCategory === 'nutrition') && (
-        <View style={styles.sectionBlock}>
-          <SectionHeader
-            title={activeMasterPlan?.meal_plan?.plan_title || 'Personalized Meal Plan'}
-            actionText={groceryList.length > 0 ? (showGroceryList ? 'Hide Groceries' : 'Grocery List') : undefined}
-            onActionPress={() => setShowGroceryList((prev) => !prev)}
-          />
-
-          {showGroceryList && groceryList.length > 0 && (
-            <View style={styles.groceryCard}>
-              <View style={styles.groceryHeader}>
-                <ShoppingBasket size={15} color="#A6DFB4" />
-                <Text style={styles.groceryTitle}>Daily Grocery Checklist</Text>
-              </View>
-              {groceryList.map((g, idx) => (
-                <Text key={idx} style={styles.groceryRow}>
-                  • {g.ingredient} — {g.total_quantity}
-                </Text>
-              ))}
-            </View>
-          )}
-
-          {meals.map((meal, idx) => (
-            <View key={meal.meal_id || `${meal.meal_type}_${idx}`} style={styles.mealCard}>
-              <View style={styles.mealTopRow}>
-                <Text style={styles.mealSlotTag}>
-                  {(meal.meal_type || 'meal').toUpperCase()} · {meal.suggested_time}
-                </Text>
-                <Text style={styles.mealVerifiedTag}>IFCT/USDA · {meal.prep_time_minutes}m</Text>
-              </View>
-              <Text style={styles.mealTitle}>{meal.name}</Text>
-              {meal.why_this_meal ? (
-                <Text style={styles.mealWhy}>{meal.why_this_meal}</Text>
-              ) : null}
-
-              <View style={styles.mealMacroRow}>
-                <Text style={styles.mealMacroStrong}>{meal.nutrition.calories} kcal</Text>
-                <Text style={styles.mealMacroText}>P {meal.nutrition.protein_g}g</Text>
-                <Text style={styles.mealMacroText}>C {meal.nutrition.carbs_g}g</Text>
-                <Text style={styles.mealMacroText}>F {meal.nutrition.fat_g}g</Text>
-                <Text style={styles.mealMacroText}>Fiber {meal.nutrition.fiber_g}g</Text>
-              </View>
-
-              {meal.ingredients?.length > 0 && (
-                <Text style={styles.mealIngredients}>
-                  {meal.ingredients.map((ing) => `${ing.name} (${ing.quantity}${ing.unit})`).join(' · ')}
-                </Text>
-              )}
-
-              {meal.substitutions?.length > 0 && (
-                <Text style={styles.mealSwap}>
-                  Swap option: {meal.substitutions[0]}
-                </Text>
-              )}
-            </View>
-          ))}
-        </View>
-      )}
 
       {/* Personalized Weekly 3D Workout Plan Section */}
       {weeklyWorkouts.length > 0 && (filterCategory === 'all' || filterCategory === 'movement') && (
