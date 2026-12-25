@@ -268,7 +268,7 @@ export const ProgressScreen: React.FC = () => {
           <Text style={styles.gridLabel}>Circadian Sleep</Text>
           <Text style={styles.gridStatus}>
             {sleepSession.isSleeping
-              ? `• Soya: ${new Date(sleepSession.bedtimeIso || '').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+              ? `• Bedtime: ${new Date(sleepSession.bedtimeIso || '').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
               : sleepSession.durationMinutes >= 30
               ? `• ${sleepSession.recoveryScore}% recovery`
               : sleepSession.durationMinutes > 0

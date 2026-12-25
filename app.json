@@ -21,7 +21,6 @@
     },
     "android": {
       "package": "com.healthfreak.app",
-      "edgeToEdgeEnabled": true,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#000000",

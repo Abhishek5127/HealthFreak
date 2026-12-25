@@ -16,7 +16,8 @@ export type ModalType =
   | 'livekit_call'
   | 'activity_detail'
   | 'calendar_schedule'
-  | 'fitness_journey';
+  | 'fitness_journey'
+  | 'sleep_stats';
 
 export type WellnessGoal =
   | 'weight_gain'

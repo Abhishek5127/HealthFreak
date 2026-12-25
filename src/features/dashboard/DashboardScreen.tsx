@@ -17,10 +17,8 @@ import {
   Zap,
   ChevronRight,
   Droplet,
-  Sliders,
   Heart,
   Check,
-  Sun,
   Activity,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
@@ -35,7 +33,6 @@ import { Spacing } from '../../theme/spacing';
 import { ScreenContainer } from '../../components/common/ScreenContainer';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { ProgressMetricCard } from '../../components/cards/ProgressMetricCard';
-import { CheckInCharacterView } from '../../components/illustrations/CheckInCharacters';
 import { StepCounterCard } from '../activity/components/StepCounterCard';
 import { usePedometer } from '../activity/hooks/usePedometer';
 import { WaterBottleWidget } from './components/WaterBottleWidget';
@@ -43,17 +40,9 @@ import { SleepWidget } from './components/SleepWidget';
 import { WaterTargetModal } from './components/WaterTargetModal';
 import { NutritionDetailModal } from './components/NutritionDetailModal';
 import { DailyProgressHeroCard } from './components/DailyProgressHeroCard';
+import { EnergyReadinessCard } from './components/EnergyReadinessCard';
 import { AppAvatar } from '../../components/common/AppAvatar';
 import { GlassButton } from '../../components/common/GlassButton';
-import { CheckInMood } from '../../types';
-
-const MOOD_AVATAR_THEMES: Record<CheckInMood, { bg: string; border: string }> = {
-  energized: { bg: 'rgba(86, 32, 98, 0.45)', border: 'rgba(245, 197, 66, 0.35)' },
-  lowEnergy: { bg: 'rgba(36, 52, 44, 0.55)', border: 'rgba(234, 162, 58, 0.35)' },
-  balanced: { bg: 'rgba(28, 48, 74, 0.55)', border: 'rgba(242, 204, 142, 0.35)' },
-  calm: { bg: 'rgba(42, 78, 70, 0.55)', border: 'rgba(218, 175, 84, 0.35)' },
-  tense: { bg: 'rgba(68, 28, 44, 0.55)', border: 'rgba(255, 138, 76, 0.35)' },
-};
 
 export const DashboardScreen: React.FC = () => {
   const {
@@ -76,8 +65,6 @@ export const DashboardScreen: React.FC = () => {
     addSimulatedSteps,
     sleepSession,
     autoSleepPrompt,
-    startSleep,
-    wakeUp,
     confirmAutoSleep,
     dismissAutoSleep,
   } = useApp();
@@ -135,73 +122,53 @@ export const DashboardScreen: React.FC = () => {
   const assessment = userProfile.surveyAssessment;
   const currentGoal = userProfile.selectedGoal || 'weight_gain';
 
-  // Goal-specific styling and details
+  // Goal-specific copy & targets merged into DailyProgressHeroCard
   let goalTitle = 'Weight Gain & Muscle Phase';
   let goalSub = 'Target configured in onboarding';
   let goalBadge = 'Lean Mass Surplus';
-  let goalColor = Colors.forestGreenLight;
-  let goalIcon = <Dumbbell size={20} color={Colors.forestGreenLight} />;
   let goalMacroExplainer = '2.0g protein/kg of body weight to fuel muscle protein synthesis while keeping surplus lean.';
-  let isSurplus = false;
-  let isDeficit = false;
   let baseWaterTargetL = assessment?.calculatedPlan?.waterLiters || 3.2;
 
   if (currentGoal === 'weight_gain') {
-    isSurplus = true;
     goalTitle = assessment?.calculatedPlan?.headline || 'Weight Gain & Muscle Phase';
     goalSub = (assessment?.currentWeightKg && assessment?.targetWeightKg)
       ? `Current: ${assessment.currentWeightKg} kg → Goal: ${assessment.targetWeightKg} kg (+${(assessment.targetWeightKg - assessment.currentWeightKg).toFixed(1)} kg)`
       : 'Target configured in onboarding';
     goalBadge = 'Surplus (+450 kcal)';
-    goalColor = Colors.forestGreenLight;
-    goalIcon = <Dumbbell size={20} color={Colors.forestGreenLight} />;
     goalMacroExplainer = `Target: ${todaysNutrition.proteinTarget}g protein (2.0g/kg) to fuel muscle repair with clean complex carbs.`;
   } else if (currentGoal === 'weight_loss') {
-    isDeficit = true;
     goalTitle = assessment?.calculatedPlan?.headline || 'Fat Loss & Caloric Deficit Phase';
     goalSub = (assessment?.currentWeightKg && assessment?.targetWeightKg)
       ? `Current: ${assessment.currentWeightKg} kg → Goal: ${assessment.targetWeightKg} kg (-${(assessment.currentWeightKg - assessment.targetWeightKg).toFixed(1)} kg)`
       : 'Target configured in onboarding';
     goalBadge = 'Deficit (-500 kcal)';
-    goalColor = Colors.coralCTA;
-    goalIcon = <Flame size={20} color={Colors.coralCTA} />;
     goalMacroExplainer = `Target: ${todaysNutrition.proteinTarget}g protein shields lean muscle during deficit while burning body fat.`;
   } else if (currentGoal === 'acne_control') {
     goalTitle = 'Clear Skin & Anti-Acne Protocol';
     goalSub = 'Low-GI Sebum Regulation • 3.5L Daily Hydration • Zinc & Omega-3';
     goalBadge = 'Dermal Clarity';
-    goalColor = '#45D09E';
-    goalIcon = <Sparkles size={20} color="#45D09E" />;
     goalMacroExplainer = 'Low glycemic load meals to prevent insulin/IGF-1 surges that trigger excess sebum & acne.';
     baseWaterTargetL = 3.5;
   } else if (currentGoal === 'skincare_glow') {
     goalTitle = 'Radiant Glow & Skin Barrier Restoration';
     goalSub = 'Collagen Amino Acids • Lipid Barrier Plumping • 3.5L Hydration';
     goalBadge = 'Cellular Glow';
-    goalColor = '#F38BA8';
-    goalIcon = <Heart size={20} color="#F38BA8" />;
     goalMacroExplainer = 'Collagen-supporting amino acids, Vitamin C, and healthy lipids for barrier elasticity.';
     baseWaterTargetL = 3.5;
   } else if (currentGoal === 'hair_health') {
     goalTitle = 'Follicle Strength & Anti-Hair Fall';
     goalSub = 'Keratin Amino Acids • Scalp Blood Flow • Biotin & Ferritin';
     goalBadge = 'Follicle Health';
-    goalColor = Colors.lightSage;
-    goalIcon = <Droplet size={20} color={Colors.lightSage} />;
     goalMacroExplainer = 'Sulfur amino acids (cysteine, lysine) to support keratin synthesis and stop shedding.';
   } else if (currentGoal === 'pcos_pcod') {
     goalTitle = 'Hormonal Balance & PCOS Harmony';
     goalSub = 'Cycle Synchronization • Insulin Steady • Adrenal Cortisol Calm';
     goalBadge = 'Endocrine Balance';
-    goalColor = '#D48BAA';
-    goalIcon = <Activity size={20} color="#D48BAA" />;
     goalMacroExplainer = 'Low-carb, high-healthy-fat distribution to steady blood sugar and regulate cycles.';
   } else {
     goalTitle = userProfile.goalLabel || 'Metabolic Fitness & Energy';
     goalSub = 'Balanced macros for steady blood sugar and all-day vitality';
     goalBadge = 'Vitality';
-    goalColor = Colors.softYellow;
-    goalIcon = <Sun size={20} color={Colors.softYellow} />;
     goalMacroExplainer = 'Mitochondrial fuel balance to beat the afternoon slump and steady metabolic rate.';
   }
 
@@ -351,109 +318,28 @@ export const DashboardScreen: React.FC = () => {
         </View>
       </View>
 
-      {/* 2. DAILY PROGRESS HERO CARD */}
+      {/* 2. MERGED DAILY PROGRESS & GOAL HERO CARD */}
       <DailyProgressHeroCard
         progressPercent={dailyProgressPercent}
         caloriesBurned={dailyCaloriesBurned}
         exerciseMinutes={dailyExerciseMinutes}
+        goalTitle={goalTitle}
+        goalSub={goalSub}
+        goalBadge={goalBadge}
+        proteinTarget={todaysNutrition.proteinTarget}
+        carbsTarget={todaysNutrition.carbsTarget}
+        fatTarget={todaysNutrition.fatTarget}
+        waterTargetL={waterTargetL}
         onPress={() => setActiveTab('progress')}
+        onEditGoal={() => setActiveModal('onboarding')}
       />
 
-      {/* 3. PERSONALIZED GOAL PROTOCOL SPOTLIGHT BANNER */}
-      <View style={[styles.protocolBannerCard, { borderColor: goalColor + '40' }]}>
-        <View style={styles.protocolBannerTop}>
-          <View style={[styles.protocolGoalIconCircle, { backgroundColor: goalColor + '20' }]}>
-            {goalIcon}
-          </View>
-          <View style={styles.protocolGoalTextCol}>
-            <View style={styles.protocolBadgeRow}>
-              <View style={[styles.protocolPill, { backgroundColor: goalColor + '20', borderColor: goalColor + '40' }]}>
-                <Text style={[styles.protocolPillText, { color: goalColor }]}>{goalBadge}</Text>
-              </View>
-              {isSurplus && (
-                <View style={styles.surplusTag}>
-                  <Text style={styles.surplusTagText}>Anabolic Surplus</Text>
-                </View>
-              )}
-              {isDeficit && (
-                <View style={styles.deficitTag}>
-                  <Text style={styles.deficitTagText}>Fat Deficit</Text>
-                </View>
-              )}
-            </View>
-            <Text style={styles.protocolHeadlineText} numberOfLines={1}>{goalTitle}</Text>
-            <Text style={styles.protocolSubText} numberOfLines={2}>{goalSub}</Text>
-          </View>
-
-          <GlassButton
-            title="Edit Goal"
-            titleColor={Colors.lightSage}
-            icon={<Sliders size={12} color={Colors.lightSage} />}
-            size="xs"
-            height={28}
-            borderRadius={10}
-            style={{ flexShrink: 0, alignSelf: 'flex-start', marginLeft: 6 }}
-            onPress={() => setActiveModal('onboarding')}
-          />
-        </View>
-
-        <View style={styles.protocolBannerBottom}>
-          <View style={styles.protocolTargetPillGroup}>
-            <View style={styles.targetMetricChip}>
-              <Text style={styles.targetMetricChipLabel}>PROTEIN</Text>
-              <Text style={[styles.targetMetricChipVal, { color: Colors.coralCTA }]}>{todaysNutrition.proteinTarget}g</Text>
-            </View>
-            <View style={styles.targetMetricChip}>
-              <Text style={styles.targetMetricChipLabel}>CARBS</Text>
-              <Text style={[styles.targetMetricChipVal, { color: Colors.softYellow }]}>{todaysNutrition.carbsTarget}g</Text>
-            </View>
-            <View style={styles.targetMetricChip}>
-              <Text style={styles.targetMetricChipLabel}>FATS</Text>
-              <Text style={[styles.targetMetricChipVal, { color: Colors.lightSage }]}>{todaysNutrition.fatTarget}g</Text>
-            </View>
-            <View style={styles.targetMetricChip}>
-              <Text style={styles.targetMetricChipLabel}>WATER</Text>
-              <Text style={[styles.targetMetricChipVal, { color: '#4FA3E2' }]}>{waterTargetL}L</Text>
-            </View>
-          </View>
-        </View>
-      </View>
-
       {/* 3. Daily Energy & Readiness Check-In */}
-      <Pressable
-        style={styles.dailyCheckInCard}
+      <EnergyReadinessCard
+        mood={userProfile.currentMood}
+        lastCheckInTime={userProfile.lastCheckInTime}
         onPress={() => setActiveModal('checkin')}
-      >
-        <View style={styles.checkInLeft}>
-          <View
-            style={[
-              styles.checkInMiniAvatar,
-              {
-                backgroundColor: (MOOD_AVATAR_THEMES[userProfile.currentMood] || MOOD_AVATAR_THEMES.energized).bg,
-                borderColor: (MOOD_AVATAR_THEMES[userProfile.currentMood] || MOOD_AVATAR_THEMES.energized).border,
-              },
-            ]}
-          >
-            <CheckInCharacterView mood={userProfile.currentMood} size={38} animate={false} />
-          </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
-              <Sparkles size={12} color={Colors.softYellow} style={{ marginRight: 5 }} />
-              <Text style={styles.checkInPromptLabel}>ENERGY & READINESS</Text>
-            </View>
-            <Text style={styles.checkInQuestion} numberOfLines={1}>
-              Feeling {userProfile.currentMood === 'lowEnergy' ? 'Low Energy' : userProfile.currentMood.charAt(0).toUpperCase() + userProfile.currentMood.slice(1)} Today
-            </Text>
-            <Text style={styles.checkInStatus} numberOfLines={1}>
-              {userProfile.lastCheckInTime ? `Calibrated ${userProfile.lastCheckInTime}` : 'Tap to sync workout intensity to your mood'}
-            </Text>
-          </View>
-        </View>
-        <View style={styles.checkInActionPill}>
-          <Text style={styles.checkInActionText}>Recalibrate</Text>
-          <ChevronRight size={13} color={Colors.coralCTA} />
-        </View>
-      </Pressable>
+      />
 
       {/* 6. DAILY NUTRITION & MACROS (COMPACT GLANCEABLE CARD) */}
       <View style={styles.compactNutritionHeaderRow}>
@@ -694,15 +580,13 @@ export const DashboardScreen: React.FC = () => {
         onResetWater={resetWaterLogged}
       />
 
-      {/* 8b. SLEEP TRACKING & RECOVERY WIDGET */}
+      {/* 8b. SLEEP TRACKING WIDGET */}
       <SleepWidget
         session={sleepSession}
         autoPrompt={autoSleepPrompt}
-        onStartSleep={startSleep}
-        onWakeUp={wakeUp}
         onConfirmAutoSleep={confirmAutoSleep}
         onDismissAutoSleep={dismissAutoSleep}
-        onNavigateToHistory={() => setActiveTab('progress')}
+        onLearnMore={() => setActiveModal('sleep_stats')}
       />
 
       {/* 8b. DAILY ACTIVITY SUMMARY */}
@@ -1160,74 +1044,6 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansBold,
     fontSize: Typography.fontSizes.xs - 1,
     color: Colors.lightSage,
-  },
-  dailyCheckInCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#1E2320',
-    borderRadius: Spacing.borderRadius.lg,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#262F28',
-    overflow: 'hidden',
-  },
-  checkInLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginRight: 6,
-    minWidth: 0,
-  },
-  checkInMiniAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  checkInQuestion: {
-    color: Colors.textPrimary,
-    fontSize: Typography.fontSizes.sm,
-    fontFamily: Typography.fontFamilies.sansSemiBold,
-  },
-  checkInStatus: {
-    color: Colors.textSecondary,
-    fontSize: Typography.fontSizes.xs - 1,
-    fontFamily: Typography.fontFamilies.sansRegular,
-    marginTop: 2,
-  },
-  checkInStatusHighlight: {
-    color: Colors.coralCTA,
-    fontFamily: Typography.fontFamilies.sansBold,
-  },
-  checkInPromptLabel: {
-    fontFamily: Typography.fontFamilies.sansBold,
-    fontSize: 9,
-    color: Colors.softYellow,
-    letterSpacing: 0.5,
-  },
-  checkInActionPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#263128',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 12,
-    gap: 3,
-    flexShrink: 0,
-  },
-  checkInActionText: {
-    fontFamily: Typography.fontFamilies.sansBold,
-    fontSize: Typography.fontSizes.xs - 1,
-    color: Colors.coralCTA,
   },
   categoriesRow: {
     flexDirection: 'row',

@@ -53,7 +53,13 @@ import { NotificationService } from '../services/notificationService';
 import { PollingScheduler } from '../services/pollingScheduler';
 import { pedometerService, PedometerState } from '../features/activity/services/pedometerService';
 import { streakService } from '../services/streakService';
-import { sleepService, SleepSession, SleepHistoryItem, AutoSleepPrompt } from '../services/sleepService';
+import {
+  sleepService,
+  SleepSession,
+  SleepHistoryItem,
+  AutoSleepPrompt,
+  SleepScheduleTarget,
+} from '../services/sleepService';
 import {
   syncWidgetStateToHomeScreen,
   getWaterWidgetState,
@@ -267,10 +273,12 @@ interface AppContextType {
   sleepSession: SleepSession;
   sleepHistory: SleepHistoryItem[];
   autoSleepPrompt: AutoSleepPrompt | null;
+  sleepSchedule: SleepScheduleTarget;
   startSleep: () => Promise<void>;
   wakeUp: () => Promise<void>;
   confirmAutoSleep: () => Promise<void>;
   dismissAutoSleep: () => void;
+  updateSleepSchedule: (schedule: SleepScheduleTarget) => Promise<void>;
 
   // Insights Weekly Steps
   weeklySteps: number[];
@@ -345,6 +353,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [latestWorkoutActivity, setLatestWorkoutActivity] = useState<WorkoutActivityData | null>(null);
   const [pedometerState, setPedometerState] = useState<PedometerState>(() => pedometerService.getState());
   const [sleepSession, setSleepSession] = useState<SleepSession>(() => sleepService.getSession());
+  const [sleepSchedule, setSleepScheduleState] = useState<SleepScheduleTarget>(() => sleepService.getScheduleTarget());
   const [sleepHistory, setSleepHistory] = useState<SleepHistoryItem[]>(() => sleepService.getHistory());
   const [autoSleepPrompt, setAutoSleepPrompt] = useState<AutoSleepPrompt | null>(() => sleepService.getAutoSleepPrompt());
   const [weeklySteps, setWeeklySteps] = useState<number[]>([0, 0, 0, 0, 0, 0, 0]);
@@ -2729,6 +2738,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAutoSleepPrompt(null);
   };
 
+  const updateSleepSchedule = async (schedule: SleepScheduleTarget) => {
+    triggerHaptic('selection');
+    const saved = await sleepService.setScheduleTarget(schedule);
+    setSleepScheduleState(saved);
+  };
+
   // Scheduled AI Calls Handlers
   const openScheduleCallModal = () => {
     setActiveModal('schedule_call');
@@ -3135,6 +3150,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSleepSession(sleepState.currentSession);
       setSleepHistory(sleepState.history);
       setAutoSleepPrompt(sleepState.autoSleepPrompt);
+      if (sleepState.scheduleTarget) {
+        setSleepScheduleState(sleepState.scheduleTarget);
+      }
     });
 
     // 3. Initialize pedometer & load weekly steps history
@@ -3254,10 +3272,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sleepSession,
         sleepHistory,
         autoSleepPrompt,
+        sleepSchedule,
         startSleep,
         wakeUp,
         confirmAutoSleep,
         dismissAutoSleep,
+        updateSleepSchedule,
         weeklySteps,
         globalLoading,
         showLoading,
