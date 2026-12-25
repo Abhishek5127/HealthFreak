@@ -119,20 +119,20 @@ export class SupabaseDb {
            tag TEXT NOT NULL,
            color TEXT NOT NULL,
            image_url TEXT NOT NULL,
-           version TEXT NOT NULL DEFAULT '1',
+           version TEXT NOT NULL DEFAULT '2',
            sort_order INTEGER NOT NULL DEFAULT 0,
            is_active BOOLEAN NOT NULL DEFAULT TRUE,
            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
          );
-         ALTER TABLE public.avatars ADD COLUMN IF NOT EXISTS version TEXT NOT NULL DEFAULT '1';
-         INSERT INTO public.avatars (id, name, tag, color, image_url, sort_order, is_active) VALUES
-           ('avatar_1', 'Vanguard', 'Strength', '#FF6243', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_1.webp', 1, TRUE),
-           ('avatar_2', 'Aria', 'Running', '#52C480', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_2.webp', 2, TRUE),
-           ('avatar_3', 'Kairo', 'Endurance', '#FF715F', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_3.webp', 3, TRUE),
-           ('avatar_4', 'Milo', 'Mindfulness', '#68BF7B', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_4.webp', 4, TRUE),
-           ('avatar_5', 'Nova', 'Agility', '#F5C542', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_5.webp', 5, TRUE),
-           ('avatar_6', 'Titan', 'Discipline', '#D99B52', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_6.webp', 6, TRUE)
+         ALTER TABLE public.avatars ADD COLUMN IF NOT EXISTS version TEXT NOT NULL DEFAULT '2';
+         INSERT INTO public.avatars (id, name, tag, color, image_url, version, sort_order, is_active) VALUES
+           ('avatar_1', 'Vanguard', 'Strength', '#FF6243', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_1.webp', '2', 1, TRUE),
+           ('avatar_2', 'Aria', 'Running', '#52C480', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_2.webp', '2', 2, TRUE),
+           ('avatar_3', 'Kairo', 'Endurance', '#FF715F', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_3.webp', '2', 3, TRUE),
+           ('avatar_4', 'Milo', 'Mindfulness', '#68BF7B', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_4.webp', '2', 4, TRUE),
+           ('avatar_5', 'Nova', 'Agility', '#F5C542', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_5.webp', '2', 5, TRUE),
+           ('avatar_6', 'Titan', 'Discipline', '#D99B52', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_6.webp', '2', 6, TRUE)
          ON CONFLICT (id) DO NOTHING;
          UPDATE public.avatars SET is_active = FALSE WHERE id NOT IN ('avatar_1','avatar_2','avatar_3','avatar_4','avatar_5','avatar_6');
          GRANT SELECT ON public.avatars TO anon, authenticated;`
@@ -200,7 +200,9 @@ export class SupabaseDb {
            ('primary_goal.mindfulWellness', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/mindful-wellness-with-healthfreak.png', '1', TRUE),
            ('primary_goal.gutPainToGlow', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/from-gut-pain-to-healthy-glow.png', '1', TRUE),
            ('primary_goal.cozyMentalWellness', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/cozy-mental-wellness-counseling-scene.png', '1', TRUE),
-           ('primary_goal.fitnessTransformation', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/healthfreak-fitness-transformation.png', '1', TRUE)
+           ('primary_goal.fitnessTransformation', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/healthfreak-fitness-transformation.png', '1', TRUE),
+           ('sleep.cardHero', 'sleep', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/sleep/sleep_card_hero.png', '1', TRUE),
+           ('sleep.statsHero', 'sleep', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/sleep/sleep_stats_hero.png', '1', TRUE)
          ON CONFLICT (asset_key) DO NOTHING;
          GRANT SELECT ON public.app_media_assets TO anon, authenticated;`
       );

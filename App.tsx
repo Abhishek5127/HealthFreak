@@ -56,6 +56,7 @@ import { LiveKitVoiceCallScreen } from './src/features/coach/LiveKitVoiceCallScr
 import { MinimizedCallBanner } from './src/features/coach/MinimizedCallBanner';
 import { LoadingOverlay } from './src/components/common/LoadingScreen';
 import { AutoSleepPromptModal } from './src/features/dashboard/components/AutoSleepPromptModal';
+import { SleepStatsScreen } from './src/features/dashboard/components/SleepStatsScreen';
 
 const MainAppContent: React.FC = () => {
   const {
@@ -290,6 +291,18 @@ const MainAppContent: React.FC = () => {
       {activeModal === 'calendar_schedule' && (
         <View style={styles.modalOverlay}>
           <CalendarScheduleScreen onClose={() => setActiveModal(null)} />
+        </View>
+      )}
+
+      {activeModal === 'sleep_stats' && (
+        <View style={styles.modalOverlay}>
+          <SleepStatsScreen
+            onClose={() => setActiveModal(null)}
+            onNavigateToHistory={() => {
+              setActiveModal(null);
+              setActiveTab('progress');
+            }}
+          />
         </View>
       )}
 

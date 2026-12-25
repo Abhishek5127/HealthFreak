@@ -45,16 +45,30 @@ export interface AutoSleepPrompt {
   estimatedRecoveryScore: number;
 }
 
+export interface SleepScheduleTarget {
+  bedtimeHour: number; // 0..23
+  bedtimeMinute: number; // 0..59
+  targetDurationMinutes: number; // e.g. 480 (8h)
+}
+
 export interface SleepState {
   currentSession: SleepSession;
   history: SleepHistoryItem[];
   autoSleepPrompt: AutoSleepPrompt | null;
+  scheduleTarget?: SleepScheduleTarget;
 }
 
 const STORAGE_SESSION_KEY = 'HEALTHFREAK_SLEEP_SESSION_V2';
 const STORAGE_HISTORY_KEY = 'HEALTHFREAK_SLEEP_HISTORY_V2';
 const STORAGE_LAST_ACTIVE_KEY = 'HEALTHFREAK_LAST_ACTIVE_TIMESTAMP';
 const STORAGE_PROMPT_DISMISSED_KEY = 'HEALTHFREAK_PROMPT_DISMISSED_DATE';
+const STORAGE_SCHEDULE_KEY = 'HEALTHFREAK_SLEEP_SCHEDULE_V1';
+
+const DEFAULT_SCHEDULE_TARGET: SleepScheduleTarget = {
+  bedtimeHour: 23,
+  bedtimeMinute: 0,
+  targetDurationMinutes: 480,
+};
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MAX_REALISTIC_SLEEP_MINUTES = 14 * 60; // 14 hours hard cap
@@ -86,6 +100,7 @@ export class SleepService {
     },
     history: [],
     autoSleepPrompt: null,
+    scheduleTarget: { ...DEFAULT_SCHEDULE_TARGET },
   };
 
   private listeners: Set<(state: SleepState) => void> = new Set();
@@ -111,7 +126,30 @@ export class SleepService {
       currentSession: { ...this.state.currentSession },
       history: this.getWeeklySleepData(),
       autoSleepPrompt: this.state.autoSleepPrompt ? { ...this.state.autoSleepPrompt } : null,
+      scheduleTarget: this.getScheduleTarget(),
     };
+  }
+
+  public getScheduleTarget(): SleepScheduleTarget {
+    return { ...(this.state.scheduleTarget || DEFAULT_SCHEDULE_TARGET) };
+  }
+
+  public async setScheduleTarget(next: SleepScheduleTarget): Promise<SleepScheduleTarget> {
+    const clean: SleepScheduleTarget = {
+      bedtimeHour: Math.max(0, Math.min(23, Math.round(next.bedtimeHour))),
+      bedtimeMinute: Math.max(0, Math.min(59, Math.round(next.bedtimeMinute))),
+      targetDurationMinutes: Math.max(240, Math.min(720, Math.round(next.targetDurationMinutes))),
+    };
+    this.state.scheduleTarget = clean;
+    try {
+      const json = JSON.stringify(clean);
+      await Promise.all([
+        expoSecureStoreAdapter.setItem(STORAGE_SCHEDULE_KEY, json),
+        AsyncStorage.setItem(STORAGE_SCHEDULE_KEY, json),
+      ]);
+    } catch {}
+    this.notify();
+    return clean;
   }
 
   public getSession(): SleepSession {
@@ -153,6 +191,29 @@ export class SleepService {
     this.isInitialized = true;
 
     try {
+      // 0. Load customizable bedtime/wake schedule target
+      let rawSchedule = await AsyncStorage.getItem(STORAGE_SCHEDULE_KEY);
+      if (!rawSchedule) {
+        rawSchedule = await expoSecureStoreAdapter.getItem(STORAGE_SCHEDULE_KEY);
+      }
+      if (rawSchedule) {
+        const parsedSched = JSON.parse(rawSchedule);
+        if (
+          parsedSched &&
+          typeof parsedSched.bedtimeHour === 'number' &&
+          typeof parsedSched.bedtimeMinute === 'number'
+        ) {
+          this.state.scheduleTarget = {
+            bedtimeHour: Math.max(0, Math.min(23, Math.round(parsedSched.bedtimeHour))),
+            bedtimeMinute: Math.max(0, Math.min(59, Math.round(parsedSched.bedtimeMinute))),
+            targetDurationMinutes: Math.max(
+              240,
+              Math.min(720, Math.round(parsedSched.targetDurationMinutes || 480))
+            ),
+          };
+        }
+      }
+
       // 1. Load session (Checks AsyncStorage first to sync any widget actions taken outside the app)
       let rawSession = await AsyncStorage.getItem(STORAGE_SESSION_KEY);
       if (!rawSession) {

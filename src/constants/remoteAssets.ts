@@ -21,6 +21,10 @@ export const RemoteAssets = {
     fitnessTransformation: `${SUPABASE_STORAGE_BASE}/primary-goals/healthfreak-fitness-transformation.png`,
   },
   foodScan: `${SUPABASE_STORAGE_BASE}/food-scan/foodscan.png`,
+  sleep: {
+    cardHero: `${SUPABASE_STORAGE_BASE}/sleep/sleep_card_hero.png`,
+    statsHero: `${SUPABASE_STORAGE_BASE}/sleep/sleep_stats_hero.png`,
+  },
   loginUi: {
     fitnessDoodle: `${SUPABASE_STORAGE_BASE}/login-ui/healthfreak-fitness-doodle-wallpaper.png`,
     nutritionCollage: `${SUPABASE_STORAGE_BASE}/login-ui/healthfreak-nutrition-doodle-collage.png`,

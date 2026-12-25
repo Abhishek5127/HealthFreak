@@ -56,8 +56,22 @@ export const MoodThumbnailImage: React.FC<{
 export const MoodCharacterImage: React.FC<{
   mood: CheckInMood;
   size?: number;
+  width?: number;
+  height?: number;
   animate?: boolean;
-}> = ({ mood, size = 160, animate = true }) => {
+  contentFit?: 'contain' | 'cover';
+  borderRadius?: number;
+}> = ({
+  mood,
+  size = 160,
+  width,
+  height,
+  animate = true,
+  contentFit = 'contain',
+  borderRadius = 0,
+}) => {
+  const w = width ?? size;
+  const h = height ?? size;
   const translateY = useSharedValue(0);
   const scale = useSharedValue(1);
 
@@ -97,11 +111,16 @@ export const MoodCharacterImage: React.FC<{
 
   if (!animate) {
     return (
-      <View style={[styles.container, { width: size, height: size }]}>
+      <View
+        style={[
+          styles.container,
+          { width: w, height: h, borderRadius, overflow: borderRadius > 0 ? 'hidden' : 'visible' },
+        ]}
+      >
         <Image
           source={{ uri: resolvedUri }}
-          style={{ width: size, height: size }}
-          contentFit="contain"
+          style={{ width: w, height: h }}
+          contentFit={contentFit}
           cachePolicy="memory-disk"
           transition={200}
         />
@@ -110,11 +129,17 @@ export const MoodCharacterImage: React.FC<{
   }
 
   return (
-    <Animated.View style={[styles.container, { width: size, height: size }, animatedStyle]}>
+    <Animated.View
+      style={[
+        styles.container,
+        { width: w, height: h, borderRadius, overflow: borderRadius > 0 ? 'hidden' : 'visible' },
+        animatedStyle,
+      ]}
+    >
       <Image
         source={{ uri: resolvedUri }}
-        style={{ width: size, height: size }}
-        contentFit="contain"
+        style={{ width: w, height: h }}
+        contentFit={contentFit}
         cachePolicy="memory-disk"
         transition={250}
       />
