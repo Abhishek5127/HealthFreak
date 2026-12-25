@@ -52,6 +52,8 @@ export class PedometerService {
   private batteryPromptAttemptedThisSession: boolean = false;
   private maxStepsSeenToday: number = 0;
   private isNativeTrackingActive: boolean = false;
+  private manualSimulatedDate: string | null = null;
+  private manualSimulatedSteps: number = 0;
   private idleMinutesToday: number = 0;
   private currentIdleMinutes: number = 0;
   private longestIdleMinutes: number = 0;
@@ -107,7 +109,10 @@ export class PedometerService {
               todaySummary.stepGoal,
               todaySummary.date,
               todaySummary.idleMinutesToday,
-              todaySummary.longestIdleMinutes
+              todaySummary.longestIdleMinutes,
+              this.isNativeTrackingActive && todaySummary.steps > 0
+                ? { forceAuthoritative: true, activeMinutes: todaySummary.activeMinutes }
+                : undefined
             )
             .catch(() => {});
         }
@@ -193,6 +198,19 @@ export class PedometerService {
    * Returns current synchronous snapshot of PedometerState.
    */
   public getState(): PedometerState {
+    const today = getLocalDateString();
+    if (this.currentSession && this.currentSession.date !== today) {
+      this.maxStepsSeenToday = 0;
+      this.idleMinutesToday = 0;
+      this.currentIdleMinutes = 0;
+      this.longestIdleMinutes = 0;
+      this.currentSession = {
+        date: today,
+        accumulatedSteps: 0,
+        sessionSteps: 0,
+        lastUpdated: new Date().toISOString(),
+      };
+    }
     const rawTotal = this.currentSession
       ? (this.currentSession.accumulatedSteps || 0) + (this.currentSession.sessionSteps || 0)
       : 0;
@@ -378,23 +396,14 @@ export class PedometerService {
         const available = await NativeStepCounter.isSensorAvailable();
         if (available) {
           const nativeSteps = await NativeStepCounter.getTodaySteps();
+          this.isNativeTrackingActive = true;
+          this.trackingEngine = 'hardware';
           if (this.currentSession) {
-            this.maxStepsSeenToday = Math.max(
-              this.maxStepsSeenToday,
-              this.currentSession.accumulatedSteps || 0,
-              nativeSteps
-            );
-            this.currentSession.accumulatedSteps = this.maxStepsSeenToday;
-            this.currentSession.sessionSteps = 0;
-            await StepPersistenceService.saveCurrentSession(this.currentSession);
-            const goal = await StepPersistenceService.getStepGoal();
-            syncService.recordSteps(this.maxStepsSeenToday, goal, this.currentSession.date).catch(() => {});
+            await this.reconcileAuthoritativeNativeSteps(this.currentSession, nativeSteps, true);
           }
           await NativeStepCounter.startBackgroundService();
           await this.refreshNativeIdleAndBackgroundState();
           nativeActive = true;
-          this.isNativeTrackingActive = true;
-          this.trackingEngine = 'hardware';
         }
       } catch (err) {
         console.warn('[PedometerService] Native step catch-up error:', err);
@@ -413,19 +422,7 @@ export class PedometerService {
             this.longestIdleMinutes = Math.max(this.longestIdleMinutes, Math.round(event.longestIdleMinutes));
           }
           if (this.currentSession && typeof event.steps === 'number') {
-            const parsed = Math.max(0, Math.round(event.steps));
-            this.maxStepsSeenToday = Math.max(
-              this.maxStepsSeenToday,
-              this.currentSession.accumulatedSteps || 0,
-              parsed
-            );
-            this.currentSession.accumulatedSteps = this.maxStepsSeenToday;
-            this.currentSession.sessionSteps = 0;
-            this.currentSession.lastUpdated = new Date().toISOString();
-
-            const summary = await this.getCurrentTodaySummary();
-            this.notifyListeners(summary);
-            this.persistDebounced(this.currentSession, summary);
+            await this.reconcileAuthoritativeNativeSteps(this.currentSession, event.steps, false);
           }
         });
       }
@@ -494,6 +491,10 @@ export class PedometerService {
   public async getCurrentTodaySummary(): Promise<PedometerState> {
     const today = getLocalDateString();
     if (!this.currentSession || this.currentSession.date !== today) {
+      this.maxStepsSeenToday = 0;
+      this.idleMinutesToday = 0;
+      this.currentIdleMinutes = 0;
+      this.longestIdleMinutes = 0;
       this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
     }
 
@@ -658,6 +659,35 @@ export class PedometerService {
       (this.currentSession.accumulatedSteps || 0) + (this.currentSession.sessionSteps || 0)
     );
 
+    // If Android native hardware sensor is actively tracking > 0 steps on this device,
+    // hardware is the source of truth: refuse inflated cloud values and push authoritative count back.
+    if (Platform.OS === 'android' && this.isNativeTrackingActive && currentTotal > 0) {
+      if (safeCloud > currentTotal) {
+        const goal = await StepPersistenceService.getStepGoal();
+        const summary = await this.getCurrentTodaySummary();
+        await StepPersistenceService.saveDailySummary(
+          { ...summary, source: 'device', forceAuthoritative: true },
+          true
+        );
+        syncService
+          .recordSteps(
+            currentTotal,
+            goal,
+            today,
+            this.idleMinutesToday,
+            this.longestIdleMinutes,
+            { forceAuthoritative: true, activeMinutes: summary.activeMinutes }
+          )
+          .catch(() => {});
+        syncService.flush().catch(() => {});
+      }
+      if (cloudStepGoal && cloudStepGoal >= 1000) {
+        const summary = await this.getCurrentTodaySummary();
+        this.notifyListeners(summary);
+      }
+      return this.getState();
+    }
+
     if (safeCloud > currentTotal) {
       this.maxStepsSeenToday = safeCloud;
       this.currentSession.accumulatedSteps = safeCloud;
@@ -684,10 +714,16 @@ export class PedometerService {
     if (!this.currentSession || this.currentSession.date !== today) {
       this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
     }
+    if (this.manualSimulatedDate !== today) {
+      this.manualSimulatedDate = today;
+      this.manualSimulatedSteps = 0;
+    }
+    this.manualSimulatedSteps = Math.max(0, this.manualSimulatedSteps + count);
     this.currentSession.accumulatedSteps = Math.max(
       0,
       (this.currentSession.accumulatedSteps || 0) + count
     );
+    this.maxStepsSeenToday = Math.max(0, this.currentSession.accumulatedSteps + (this.currentSession.sessionSteps || 0));
     this.currentSession.lastUpdated = new Date().toISOString();
     await StepPersistenceService.saveCurrentSession(this.currentSession);
 
@@ -706,6 +742,8 @@ export class PedometerService {
       this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
     }
     this.maxStepsSeenToday = 0;
+    this.manualSimulatedSteps = 0;
+    this.manualSimulatedDate = today;
     this.currentSession.accumulatedSteps = 0;
     this.currentSession.sessionSteps = 0;
     this.currentSession.lastUpdated = new Date().toISOString();
@@ -961,6 +999,118 @@ export class PedometerService {
     return history;
   }
 
+  private async healRolloverCarryOverIfDetected(
+    session: PedometerTrackingSession,
+    nativeSteps: number
+  ): Promise<void> {
+    try {
+      const todayStepsStored = session.accumulatedSteps || 0;
+      if (todayStepsStored <= 500 || nativeSteps >= 50) return;
+
+      const d = new Date();
+      d.setDate(d.getDate() - 1);
+      const yesterdayStr = getLocalDateString(d);
+      const yesterdaySummary = await StepPersistenceService.getDailySummary(yesterdayStr);
+
+      if (yesterdaySummary && yesterdaySummary.steps === todayStepsStored) {
+        const cleanNative = Math.max(0, Math.round(nativeSteps));
+        this.maxStepsSeenToday = cleanNative;
+        session.accumulatedSteps = cleanNative;
+        session.sessionSteps = 0;
+        session.lastUpdated = new Date().toISOString();
+        await StepPersistenceService.saveCurrentSession(session);
+        const goal = await StepPersistenceService.getStepGoal();
+        await StepPersistenceService.saveDailySummary(
+          {
+            date: session.date,
+            steps: cleanNative,
+            stepGoal: goal,
+            distanceMeters: calculateDistanceMeters(cleanNative, this.userHeightCm, this.userSex),
+            caloriesBurned: calculateActiveCalories(cleanNative, this.userWeightKg) || 0,
+            activeMinutes: calculateActiveMinutes(cleanNative),
+            source: 'device',
+            forceAuthoritative: true,
+            updatedAt: new Date().toISOString(),
+          },
+          true
+        );
+      }
+    } catch {}
+  }
+
+  private getManualSimulatedStepsToday(): number {
+    const today = getLocalDateString();
+    if (this.manualSimulatedDate !== today) {
+      this.manualSimulatedDate = today;
+      this.manualSimulatedSteps = 0;
+    }
+    return this.manualSimulatedSteps;
+  }
+
+  /**
+   * Reconciles Android native StepStorage hardware step count against JS/cached state.
+   * When native hardware steps > 0, hardware is authoritative and heals any inflated stale values (e.g. 4176 -> 1285).
+   */
+  private async reconcileAuthoritativeNativeSteps(
+    session: PedometerTrackingSession,
+    nativeStepsRaw: number,
+    immediatePersist: boolean
+  ): Promise<void> {
+    const cleanNative = Math.max(0, Math.round(nativeStepsRaw || 0));
+    await this.healRolloverCarryOverIfDetected(session, cleanNative);
+
+    if (cleanNative <= 0) {
+      return;
+    }
+
+    const authoritativeSteps = cleanNative + this.getManualSimulatedStepsToday();
+    const prevSessionTotal = (session.accumulatedSteps || 0) + (session.sessionSteps || 0);
+    const existingSummary = await StepPersistenceService.getDailySummary(session.date);
+    const wasInflated =
+      this.maxStepsSeenToday > authoritativeSteps ||
+      prevSessionTotal > authoritativeSteps ||
+      (existingSummary ? existingSummary.steps > authoritativeSteps : false);
+
+    const changed =
+      this.maxStepsSeenToday !== authoritativeSteps ||
+      (session.accumulatedSteps || 0) !== authoritativeSteps ||
+      (session.sessionSteps || 0) !== 0 ||
+      wasInflated;
+
+    this.maxStepsSeenToday = authoritativeSteps;
+    session.accumulatedSteps = authoritativeSteps;
+    session.sessionSteps = 0;
+    session.lastUpdated = new Date().toISOString();
+
+    const summary = await this.getCurrentTodaySummary();
+    if (changed) {
+      this.notifyListeners(summary);
+    }
+
+    if (wasInflated || immediatePersist) {
+      await StepPersistenceService.saveCurrentSession(session);
+      const persistSummary: StepSummary = wasInflated
+        ? { ...summary, source: 'device', forceAuthoritative: true }
+        : summary;
+      await StepPersistenceService.saveDailySummary(persistSummary, wasInflated);
+      syncService
+        .recordSteps(
+          authoritativeSteps,
+          summary.stepGoal,
+          session.date,
+          this.idleMinutesToday,
+          this.longestIdleMinutes,
+          wasInflated ? { forceAuthoritative: true, activeMinutes: summary.activeMinutes } : undefined
+        )
+        .catch(() => {});
+      if (wasInflated) {
+        syncService.flush().catch(() => {});
+      }
+    } else if (changed) {
+      this.persistDebounced(session, summary);
+    }
+  }
+
   private async handleMidnightRollover(): Promise<void> {
     const prevDate = this.currentSession?.date;
     const prevSteps = this.maxStepsSeenToday;
@@ -974,6 +1124,9 @@ export class PedometerService {
     }
 
     this.maxStepsSeenToday = 0;
+    this.idleMinutesToday = 0;
+    this.currentIdleMinutes = 0;
+    this.longestIdleMinutes = 0;
     this.currentSession = await StepPersistenceService.getOrCreateTodaySession();
     // Only restart hardware listener if not on Android native service
     if (!this.isNativeTrackingActive && Platform.OS !== 'android') {
@@ -1014,13 +1167,8 @@ export class PedometerService {
             await NativeStepCounter.startBackgroundService();
             await this.refreshNativeIdleAndBackgroundState();
           }
-          if (liveSteps > 0 && this.currentSession && liveSteps > this.maxStepsSeenToday) {
-            this.maxStepsSeenToday = liveSteps;
-            this.currentSession.accumulatedSteps = liveSteps;
-            this.currentSession.sessionSteps = 0;
-            const summary = await this.getCurrentTodaySummary();
-            this.notifyListeners(summary);
-            this.persistDebounced(this.currentSession, summary);
+          if (this.currentSession && liveSteps > 0) {
+            await this.reconcileAuthoritativeNativeSteps(this.currentSession, liveSteps, false);
           } else {
             const summary = await this.getCurrentTodaySummary();
             this.notifyListeners(summary);
@@ -1067,15 +1215,8 @@ export class PedometerService {
           if (Platform.OS === 'android') {
             try {
               const closedSteps = await NativeStepCounter.getTodaySteps();
-              if (closedSteps > 0 && this.currentSession) {
-                this.maxStepsSeenToday = Math.max(
-                  this.maxStepsSeenToday,
-                  this.currentSession.accumulatedSteps || 0,
-                  closedSteps
-                );
-                this.currentSession.accumulatedSteps = this.maxStepsSeenToday;
-                this.currentSession.sessionSteps = 0;
-                await StepPersistenceService.saveCurrentSession(this.currentSession);
+              if (this.currentSession) {
+                await this.reconcileAuthoritativeNativeSteps(this.currentSession, closedSteps, true);
               }
               // Ensure persistent background service & watchdog are alive whenever app resumes
               await NativeStepCounter.startBackgroundService();

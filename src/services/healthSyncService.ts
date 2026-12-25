@@ -72,23 +72,33 @@ export class HealthSyncService {
             StepPersistenceService.getDailySummary(todayStr),
           ]);
           const sessionSteps = (session?.accumulatedSteps || 0) + (session?.sessionSteps || 0);
-          steps = Math.max(sessionSteps, dailySummary?.steps || 0);
+          steps =
+            Platform.OS === 'android' && sessionSteps > 0
+              ? sessionSteps
+              : Math.max(sessionSteps, dailySummary?.steps || 0);
           stepGoal = goal || dailySummary?.stepGoal || 10000;
         } catch {}
 
         try {
+          const immWater = syncService.getImmediateState().water_ml;
+          const rawWater = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED');
+          const storageWater = rawWater ? parseInt(rawWater, 10) || 0 : 0;
           const widgetWater = await getWaterWidgetState();
-          if (typeof widgetWater.waterLoggedMl === 'number' && widgetWater.waterLoggedMl > 0) {
+          if (syncService.getImmediateState().water_reset) {
+            waterMl = 0;
+          } else if (typeof immWater === 'number') {
+            waterMl = immWater;
+          } else if (storageWater > 0) {
+            waterMl = storageWater;
+          } else if (typeof widgetWater.waterLoggedMl === 'number' && widgetWater.waterLoggedMl > 0) {
             waterMl = widgetWater.waterLoggedMl;
-          } else {
-            const rawWater = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED');
-            if (rawWater) waterMl = parseInt(rawWater, 10) || 0;
           }
         } catch {}
 
         const imm = syncService.getImmediateState();
-        if (typeof imm.steps === 'number') steps = Math.max(steps, imm.steps);
-        if (typeof imm.water_ml === 'number') waterMl = Math.max(waterMl, imm.water_ml);
+        if (typeof imm.steps === 'number') {
+          steps = Platform.OS === 'android' && imm.steps > 0 ? imm.steps : Math.max(steps, imm.steps);
+        }
       }
 
       const payload: DailyHealthSyncData = {

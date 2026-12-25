@@ -13,6 +13,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { Image as ExpoImage } from 'expo-image';
 import { RemoteAssets } from '../../constants/remoteAssets';
+import { getResolvedMediaUri } from '../../services/mediaCacheService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ChevronLeft,
@@ -133,7 +134,7 @@ export const OnboardingFlow: React.FC = () => {
         badge: 'Surplus & Mass',
         icon: <Dumbbell size={16} color={Colors.forestGreenLight} />,
         color: Colors.forestGreenLight,
-        image: { uri: RemoteAssets.primaryGoals.skinnyToStrong },
+        image: { uri: getResolvedMediaUri('primary_goal.skinnyToStrong', RemoteAssets.primaryGoals.skinnyToStrong) },
       },
       {
         id: 'weight_loss',
@@ -142,7 +143,7 @@ export const OnboardingFlow: React.FC = () => {
         badge: 'Deficit & Burn',
         icon: <Flame size={16} color={Colors.coralCTA} />,
         color: Colors.coralCTA,
-        image: { uri: RemoteAssets.primaryGoals.healthyTransformation },
+        image: { uri: getResolvedMediaUri('primary_goal.healthyTransformation', RemoteAssets.primaryGoals.healthyTransformation) },
       },
       {
         id: 'acne_control',
@@ -151,7 +152,7 @@ export const OnboardingFlow: React.FC = () => {
         badge: 'Dermal Clarity',
         icon: <Sparkles size={16} color="#45D09E" />,
         color: '#45D09E',
-        image: { uri: RemoteAssets.primaryGoals.cutePastelSkincare },
+        image: { uri: getResolvedMediaUri('primary_goal.cutePastelSkincare', RemoteAssets.primaryGoals.cutePastelSkincare) },
       },
       {
         id: 'skincare_glow',
@@ -160,7 +161,7 @@ export const OnboardingFlow: React.FC = () => {
         badge: 'Skin Longevity',
         icon: <Heart size={16} color="#F38BA8" />,
         color: '#F38BA8',
-        image: { uri: RemoteAssets.primaryGoals.beforeAfterWellness },
+        image: { uri: getResolvedMediaUri('primary_goal.beforeAfterWellness', RemoteAssets.primaryGoals.beforeAfterWellness) },
       },
       {
         id: 'hair_health',
@@ -169,7 +170,7 @@ export const OnboardingFlow: React.FC = () => {
         badge: 'Follicle Health',
         icon: <Droplet size={16} color={Colors.lightSage} />,
         color: Colors.lightSage,
-        image: { uri: RemoteAssets.primaryGoals.hairLossWorries },
+        image: { uri: getResolvedMediaUri('primary_goal.hairLossWorries', RemoteAssets.primaryGoals.hairLossWorries) },
       },
       {
         id: 'pcos_pcod',
@@ -178,7 +179,7 @@ export const OnboardingFlow: React.FC = () => {
         badge: 'Hormone Sync',
         icon: <Activity size={16} color="#D48BAA" />,
         color: '#D48BAA',
-        image: { uri: RemoteAssets.primaryGoals.hormoneBalance },
+        image: { uri: getResolvedMediaUri('primary_goal.hormoneBalance', RemoteAssets.primaryGoals.hormoneBalance) },
       },
       {
         id: 'metabolic_fitness',
@@ -187,7 +188,7 @@ export const OnboardingFlow: React.FC = () => {
         badge: 'Vitality',
         icon: <Sun size={16} color={Colors.softYellow} />,
         color: Colors.softYellow,
-        image: { uri: RemoteAssets.primaryGoals.cheerfulChibiStretch },
+        image: { uri: getResolvedMediaUri('primary_goal.cheerfulChibiStretch', RemoteAssets.primaryGoals.cheerfulChibiStretch) },
       },
       {
         id: 'energy_vitality',
@@ -196,7 +197,7 @@ export const OnboardingFlow: React.FC = () => {
         badge: 'Rest & Focus',
         icon: <Zap size={16} color="#818CF8" />,
         color: '#818CF8',
-        image: { uri: RemoteAssets.primaryGoals.mindfulWellness },
+        image: { uri: getResolvedMediaUri('primary_goal.mindfulWellness', RemoteAssets.primaryGoals.mindfulWellness) },
       },
       {
         id: 'weight_management',
@@ -205,7 +206,7 @@ export const OnboardingFlow: React.FC = () => {
         badge: 'Gut & Glow',
         icon: <Utensils size={16} color="#38BDF8" />,
         color: '#38BDF8',
-        image: { uri: RemoteAssets.primaryGoals.gutPainToGlow },
+        image: { uri: getResolvedMediaUri('primary_goal.gutPainToGlow', RemoteAssets.primaryGoals.gutPainToGlow) },
       },
     ];
 
@@ -380,7 +381,7 @@ export const OnboardingFlow: React.FC = () => {
         <StatusBar style="light" />
         <View style={styles.centerLoadingContainer}>
           <ExpoImage
-            source={{ uri: RemoteAssets.logo.mascotGif }}
+            source={{ uri: getResolvedMediaUri('logo.mascotGif', RemoteAssets.logo.mascotGif) }}
             style={styles.loadingLogoGif}
             contentFit="contain"
             autoplay

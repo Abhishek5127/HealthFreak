@@ -17,7 +17,6 @@ import {
   ChevronRight,
   Zap,
 } from 'lucide-react-native';
-import * as Haptics from 'expo-haptics';
 import { Typography } from '../../theme/typography';
 import { GlassButton } from '../../components/common/GlassButton';
 import { AICallService, ScheduledAICall } from '../../services/aiCallService';
@@ -83,10 +82,6 @@ export const ScheduleCallModal: React.FC<ScheduleCallModalProps> = ({
   };
 
   const handleSchedulePress = async () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {}
-
     setIsLoading(true);
     const scheduledTime = getTargetTimestamp();
 
@@ -109,9 +104,6 @@ export const ScheduleCallModal: React.FC<ScheduleCallModalProps> = ({
   };
 
   const handleInstantTestCall = async () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    } catch {}
     setIsLoading(true);
     const res = await AICallService.triggerTestCall(userId, 0);
     setIsLoading(false);

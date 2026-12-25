@@ -18,8 +18,7 @@ import { CheckInMood } from '../../types';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
-import { Image } from 'expo-image';
-import { CheckInCharacterView, MOOD_IMAGES } from '../../components/illustrations/CheckInCharacters';
+import { CheckInCharacterView, MoodThumbnailImage } from '../../components/illustrations/CheckInCharacters';
 import { PrimaryButton } from '../../components/common/PrimaryButton';
 
 interface MoodOption {
@@ -174,7 +173,6 @@ export const CheckInFlow: React.FC = () => {
           >
             {MOODS.map((mood) => {
               const isSelected = selectedMood === mood.id;
-              const source = MOOD_IMAGES[mood.id];
 
               return (
                 <Pressable
@@ -201,10 +199,9 @@ export const CheckInFlow: React.FC = () => {
                         : null,
                     ]}
                   >
-                    <Image
-                      source={source}
+                    <MoodThumbnailImage
+                      mood={mood.id}
                       style={styles.moodOptionAvatarImg}
-                      contentFit="contain"
                     />
                   </View>
                   <Text

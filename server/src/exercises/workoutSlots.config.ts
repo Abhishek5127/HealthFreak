@@ -41,6 +41,10 @@ export interface SlotDefinition {
   preferUnilateral?: boolean;
   /** Allow warm-up/stretch/mobility items in this slot */
   allowMobilityOrStretch?: boolean;
+  /** Restrict eligible exercise_type values even during focus_only fallback */
+  allowedExerciseTypes?: string[];
+  /** When true, strict matching requires angleRegex to match the exercise name */
+  requireAngleMatch?: boolean;
   /** Eligible for 4-week progressive overload main-lift pin */
   isMainLift?: boolean;
   /** Associated muscle group key for main-lift pinning & recency tracking */
@@ -982,10 +986,261 @@ export const FOCUS_SLOT_TEMPLATES: Record<string, FocusSlotTemplate> = {
     targetCount: 5,
     allowPoolShortening: true,
     slots: [
-      { slotKey: 'mob_upper', label: 'Upper Body Mobility / Stretch', role: 'warmup', bodyParts: ['chest', 'shoulders', 'back', 'neck'], allowMobilityOrStretch: true, muscleGroup: 'upper_mobility' },
-      { slotKey: 'mob_spine', label: 'Spine & Core Decompression', role: 'angle', bodyParts: ['back', 'waist'], allowMobilityOrStretch: true, muscleGroup: 'spine' },
-      { slotKey: 'mob_hips', label: 'Hip & Posterior Chain Release', role: 'angle', bodyParts: ['upper legs'], allowMobilityOrStretch: true, muscleGroup: 'glutes' },
-      { slotKey: 'mob_lower', label: 'Lower Leg & Ankle Mobility', role: 'finisher', bodyParts: ['lower legs', 'upper legs'], allowMobilityOrStretch: true, muscleGroup: 'calves', optional: true },
+      { slotKey: 'mob_upper', label: 'Upper Body Mobility / Stretch', role: 'warmup', bodyParts: ['chest', 'shoulders', 'back', 'neck'], allowMobilityOrStretch: true, allowedExerciseTypes: ['stretch', 'mobility'], muscleGroup: 'upper_mobility' },
+      { slotKey: 'mob_spine', label: 'Spine & Core Decompression', role: 'angle', bodyParts: ['back', 'waist'], allowMobilityOrStretch: true, allowedExerciseTypes: ['stretch', 'mobility'], muscleGroup: 'spine' },
+      { slotKey: 'mob_hips', label: 'Hip & Posterior Chain Release', role: 'angle', bodyParts: ['upper legs'], allowMobilityOrStretch: true, allowedExerciseTypes: ['stretch', 'mobility'], muscleGroup: 'glutes' },
+      { slotKey: 'mob_lower', label: 'Lower Leg & Ankle Mobility', role: 'finisher', bodyParts: ['lower legs', 'upper legs'], allowMobilityOrStretch: true, allowedExerciseTypes: ['stretch', 'mobility'], muscleGroup: 'calves', optional: true },
+    ],
+  },
+
+  yoga: {
+    key: 'yoga',
+    kind: 'split',
+    displayName: 'Yoga & Mindful Asana Flow',
+    targetCount: 5,
+    allowPoolShortening: true,
+    slots: [
+      {
+        slotKey: 'yoga_warmup',
+        label: 'Spine & Grounding Warm-Up',
+        role: 'warmup',
+        bodyParts: ['back', 'upper legs'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'cat cow|childs pose|downward facing dog|upward facing dog|seated spinal twist|vajrasana',
+        muscleGroup: 'spine',
+      },
+      {
+        slotKey: 'yoga_standing_power',
+        label: 'Standing Warrior / Balance Asana',
+        role: 'main',
+        bodyParts: ['upper legs', 'waist'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'warrior|tree pose|triangle pose|garland yogic|low lunge',
+        muscleGroup: 'quads',
+      },
+      {
+        slotKey: 'yoga_flow_hinge',
+        label: 'Inversion / Side Angle Flow',
+        role: 'angle',
+        bodyParts: ['back', 'waist', 'upper legs'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'downward facing dog|triangle pose|low lunge|world greatest|upward facing dog',
+        muscleGroup: 'hamstrings',
+      },
+      {
+        slotKey: 'yoga_hip_open',
+        label: 'Hip & Pelvic Opener',
+        role: 'angle',
+        bodyParts: ['upper legs', 'back'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'pigeon|garland|butterfly|low lunge|seated forward fold',
+        muscleGroup: 'glutes',
+      },
+      {
+        slotKey: 'yoga_cooldown',
+        label: 'Seated / Restorative Cool-Down',
+        role: 'finisher',
+        bodyParts: ['back', 'upper legs', 'waist'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'childs pose|seated spinal twist|legs up the wall|sukhasana|padmasana|vajrasana|seated forward fold',
+        muscleGroup: 'spine',
+        optional: true,
+      },
+    ],
+  },
+
+  meditation: {
+    key: 'meditation',
+    kind: 'split',
+    displayName: 'Meditation & Pranayama Breathwork',
+    targetCount: 4,
+    allowPoolShortening: true,
+    slots: [
+      {
+        slotKey: 'med_posture',
+        label: 'Grounded Meditation Seat',
+        role: 'warmup',
+        bodyParts: ['back', 'upper legs'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'sukhasana|padmasana|vajrasana|anjali mudra',
+        muscleGroup: 'spine',
+      },
+      {
+        slotKey: 'med_pranayama',
+        label: 'Pranayama & Breath Regulation',
+        role: 'angle',
+        bodyParts: ['waist', 'back'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'anulom vilom|box breathing|anjali mudra|breathing',
+        muscleGroup: 'abs',
+      },
+      {
+        slotKey: 'med_calm',
+        label: 'Mindful Calm & Neck/Spine Release',
+        role: 'angle',
+        bodyParts: ['back', 'neck', 'upper legs'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'childs pose|vajrasana|sukhasana|padmasana|seated spinal twist|neck side stretch|side push neck stretch',
+        muscleGroup: 'spine',
+      },
+      {
+        slotKey: 'med_restorative',
+        label: 'Restorative Winding Down',
+        role: 'finisher',
+        bodyParts: ['upper legs', 'back'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'legs up the wall|childs pose|supine knee to chest|seated spinal twist',
+        muscleGroup: 'hamstrings',
+        optional: true,
+      },
+    ],
+  },
+
+  stretching: {
+    key: 'stretching',
+    kind: 'split',
+    displayName: 'Full-Body Stretching & Flexibility',
+    targetCount: 5,
+    allowPoolShortening: true,
+    slots: [
+      {
+        slotKey: 'str_upper_neck',
+        label: 'Chest, Thoracic & Neck Opening',
+        role: 'warmup',
+        bodyParts: ['chest', 'back', 'neck'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'chest opener|thread the needle|cat cow|neck side|side push neck|upward facing dog',
+        muscleGroup: 'pectorals',
+      },
+      {
+        slotKey: 'str_hamstring',
+        label: 'Hamstring & Posterior Chain Stretch',
+        role: 'angle',
+        bodyParts: ['upper legs', 'back'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'seated forward fold|standing forward fold|downward facing dog|legs up the wall|triangle pose',
+        muscleGroup: 'hamstrings',
+      },
+      {
+        slotKey: 'str_hips',
+        label: 'Hips, Groin & Glute Stretch',
+        role: 'angle',
+        bodyParts: ['upper legs', 'back'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'butterfly|pigeon|supine knee to chest|low lunge|world greatest',
+        muscleGroup: 'adductors',
+      },
+      {
+        slotKey: 'str_quad_lunge',
+        label: 'Quad & Hip Flexor Stretch',
+        role: 'angle',
+        bodyParts: ['upper legs'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'standing quad|low lunge|world greatest',
+        muscleGroup: 'quads',
+      },
+      {
+        slotKey: 'str_spine_calm',
+        label: 'Spine Decompression Cool-Down',
+        role: 'finisher',
+        bodyParts: ['back', 'upper legs'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'childs pose|seated spinal twist|supine knee to chest|thread the needle',
+        muscleGroup: 'spine',
+        optional: true,
+      },
+    ],
+  },
+
+  athletic: {
+    key: 'athletic',
+    kind: 'split',
+    displayName: 'Athletic Training, Agility & Mobility',
+    targetCount: 5,
+    allowPoolShortening: true,
+    slots: [
+      {
+        slotKey: 'ath_prep',
+        label: 'Dynamic Mobility Warm-Up',
+        role: 'warmup',
+        bodyParts: ['upper legs', 'back'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['mobility', 'stretch'],
+        requireAngleMatch: true,
+        angleRegex: 'world greatest stretch|low lunge|downward facing dog|cat cow',
+        muscleGroup: 'glutes',
+      },
+      {
+        slotKey: 'ath_speed',
+        label: 'Speed & Footwork Drill',
+        role: 'main',
+        bodyParts: ['cardio'],
+        allowedExerciseTypes: ['cardio', 'plyometric'],
+        requireAngleMatch: true,
+        angleRegex: 'a-skip|butt kicks|high knees|mountain climber',
+        muscleGroup: 'cardiovascular system',
+      },
+      {
+        slotKey: 'ath_agility',
+        label: 'Lateral Agility Drill',
+        role: 'compound',
+        bodyParts: ['cardio'],
+        allowedExerciseTypes: ['cardio', 'plyometric'],
+        requireAngleMatch: true,
+        angleRegex: 'lateral shuffle|skater hops|scissor jumps|star jump',
+        muscleGroup: 'cardiovascular system',
+      },
+      {
+        slotKey: 'ath_balance',
+        label: 'Single-Leg Stability & Power',
+        role: 'angle',
+        bodyParts: ['upper legs', 'cardio'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['mobility', 'plyometric', 'cardio', 'strength'],
+        requireAngleMatch: true,
+        angleRegex: 'single leg balance|lunge|skater|garland|warrior',
+        muscleGroup: 'hamstrings',
+      },
+      {
+        slotKey: 'ath_cooldown',
+        label: 'Post-Drill Athletic Recovery Stretch',
+        role: 'finisher',
+        bodyParts: ['upper legs', 'back'],
+        allowMobilityOrStretch: true,
+        allowedExerciseTypes: ['stretch', 'mobility'],
+        requireAngleMatch: true,
+        angleRegex: 'standing quad|standing forward fold|downward facing dog|pigeon',
+        muscleGroup: 'quads',
+        optional: true,
+      },
     ],
   },
 };
@@ -1040,6 +1295,12 @@ const KEYWORD_MATCHERS: Array<{ key: string; regex: RegExp; kind: 'body_part' | 
   { key: 'cardio', regex: /\b(cardio|hiit|stamina|endurance|conditioning|fat burn)\b/i, kind: 'body_part' },
   { key: 'neck', regex: /\b(neck|gardan)\b/i, kind: 'body_part' },
 
+  // Wellness, Mindful Meditation, Yoga, Stretching & Athletic modalities before generic splits
+  { key: 'meditation', regex: /\b(meditat\w*|pranayam\w*|breath(?:ing|work)?|mindful\w*|anulom(?:\s+vilom)?|box breathing|sukhasana|padmasana|anjali mudra|calm(?:ing)?\s+(?:session|plan|routine)|relaxation)\b/i, kind: 'split' },
+  { key: 'yoga', regex: /\b(yoga|asana|surya|vinyasa|warrior\s*(?:i|ii|1|2)?|downward(?:\s+facing)?\s+dog|child'?s?\s+pose|pigeon\s+pose|tree\s+pose|triangle\s+pose|cat[- ]?cow|garland\s+squat|malasana|vajrasana|padmasana)\b/i, kind: 'split' },
+  { key: 'stretching', regex: /\b(stretch(?:ing)?|flexib(?:ility|le)|posture\s+stretch|forward\s+fold|butterfly\s+stretch|quad\s+stretch|thread\s+the\s+needle|chest\s+opener|cooldown\s+stretch)\b/i, kind: 'split' },
+  { key: 'athletic', regex: /\b(athletic(?:\s+training)?|agility|plyo\w*|a-?skip|lateral\s+shuffle|butt\s+kicks?|single\s+leg\s+balance|world'?s?\s+greatest\s+stretch|speed\s+drill|footwork)\b/i, kind: 'split' },
+
   // Training splits
   { key: 'push', regex: /\b(push day|push workout|\bpush\b)\b/i, kind: 'split' },
   { key: 'pull', regex: /\b(pull day|pull workout|\bpull\b)\b/i, kind: 'split' },
@@ -1047,7 +1308,7 @@ const KEYWORD_MATCHERS: Array<{ key: string; regex: RegExp; kind: 'body_part' | 
   { key: 'upper_body', regex: /\b(upper[- ]?body|upper day)\b/i, kind: 'split' },
   { key: 'arms', regex: /\b(\barms?\b|arm day)\b/i, kind: 'split' },
   { key: 'full_body', regex: /\b(full[- ]?body|whole[- ]?body|total[- ]?body)\b/i, kind: 'split' },
-  { key: 'mobility', regex: /\b(mobility|stretch(?:ing)?|flexibility|yoga|recovery flow|warm[- ]?up)\b/i, kind: 'split' },
+  { key: 'mobility', regex: /\b(mobility|recovery flow|warm[- ]?up)\b/i, kind: 'split' },
 ];
 
 /**
@@ -1347,18 +1608,22 @@ export function computePrescriptionForSlot(params: {
   const rawIntensity = Math.max(1, Math.min(maxAllowedIntensity, gRule.intensity + mAdj.intensityDelta));
   const targetIntensity = Math.round(rawIntensity) as 1 | 2 | 3 | 4 | 5;
 
-  // Sets calculation (warmup gets fewer sets; main lift respects goal + mood)
-  let sets = gRule.setsBase + mAdj.setsDelta;
-  if (params.role === 'warmup' || params.role === 'finisher') {
-    sets = Math.max(1, Math.min(sets, params.role === 'warmup' ? 2 : 3));
-  } else if (params.role !== 'main' && sets > 3 && goalKey !== 'weight_gain') {
-    sets = Math.min(sets, 4);
+  // Sets calculation (warmup gets fewer sets; dedicated single-set breathwork/meditation stays 1 set)
+  const isMindfulSingleSet =
+    params.defaultSets === 1 && (params.defaultDurationSec || 0) >= 60 && ['stretch', 'mobility'].includes(params.exerciseType);
+  let sets = isMindfulSingleSet ? 1 : gRule.setsBase + mAdj.setsDelta;
+  if (!isMindfulSingleSet) {
+    if (params.role === 'warmup' || params.role === 'finisher') {
+      sets = Math.max(1, Math.min(sets, params.role === 'warmup' ? 2 : 3));
+    } else if (params.role !== 'main' && sets > 3 && goalKey !== 'weight_gain') {
+      sets = Math.min(sets, 4);
+    }
+    if (params.isPregnant || params.clearancePending) {
+      sets = Math.min(sets, 2);
+    }
+    sets = Math.max(2, Math.min(sets, 5));
+    if (params.role === 'warmup') sets = Math.min(sets, 2);
   }
-  if (params.isPregnant || params.clearancePending) {
-    sets = Math.min(sets, 2);
-  }
-  sets = Math.max(2, Math.min(sets, 5));
-  if (params.role === 'warmup') sets = Math.min(sets, 2);
 
   // Rest calculation
   let restSeconds = gRule.restSec + mAdj.restDeltaSec;
@@ -1368,7 +1633,7 @@ export function computePrescriptionForSlot(params: {
   if (params.role === 'main' && goalKey === 'weight_gain') {
     restSeconds += 15;
   }
-  restSeconds = Math.max(20, Math.min(120, Math.round(restSeconds / 5) * 5));
+  restSeconds = Math.max(15, Math.min(120, Math.round(restSeconds / 5) * 5));
 
   // Timed vs rep-based
   const isTimed =
@@ -1381,8 +1646,9 @@ export function computePrescriptionForSlot(params: {
     const baseDur = params.defaultDurationSec || (params.exerciseType === 'cardio' ? 40 : 30);
     let dur = baseDur + mAdj.durationDeltaSec;
     if (goalKey === 'weight_loss' && params.exerciseType === 'cardio') dur += 10;
-    if (params.isPregnant || params.conservativeMode) dur = Math.min(dur, 40);
-    dur = Math.max(20, Math.min(90, Math.round(dur / 5) * 5));
+    if ((params.isPregnant || params.conservativeMode) && !isMindfulSingleSet) dur = Math.min(dur, 40);
+    const maxDur = params.defaultDurationSec && params.defaultDurationSec >= 90 ? 120 : 90;
+    dur = Math.max(20, Math.min(maxDur, Math.round(dur / 5) * 5));
     return {
       sets,
       reps: null,

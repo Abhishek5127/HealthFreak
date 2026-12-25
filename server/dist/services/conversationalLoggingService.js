@@ -220,21 +220,46 @@ async function runStructuredJsonExtraction(systemPrompt, userMessage) {
     }
     return null;
 }
+function hasNegatedConsumption(text) {
+    const t = text.toLowerCase();
+    return (/\b(?:haven'?t|have\s+not|hadn'?t|didn'?t|did\s+not|don'?t|do\s+not|never|not|nahi|nahin|nai)\s+(?:even\s+|yet\s+|still\s+|ever\s+)?(?:ate|eaten|eat|had|have|consumed|drank|khaya|khayi|khaye|piya)\b/i.test(t) ||
+        /\b(?:nothing|anything|kuch)\s+(?:yet|nahi|nahin)\s+(?:ate|eaten|eat|had|khaya|khayi)\b/i.test(t) ||
+        /\b(?:ate|eaten|eat|had|khaya|khayi)\s+(?:nothing|nahi|nahin)\b/i.test(t));
+}
+function hasExplicitConsumedClause(text) {
+    const t = text.toLowerCase();
+    if (hasNegatedConsumption(t))
+        return false;
+    return /\b(i\s+(?:just\s+|already\s+)?(?:ate|eaten|had|finished|consumed|drank|took|grabbed)|just\s+(?:ate|had|finished)|maine\s+.*?(?:khaya|khayi|khaye|piya)|(?:khaya|khayi|khaye|piya)\s+(?:hai|tha|mene|maine|hun|hoon)|log\s+(?:this|my|the)\s+(?:meal|food|breakfast|lunch|dinner|snack)|add\s+(?:this|these|it)\s+to\s+(?:my\s+)?(?:diary|food\s*diary|macros)|update\s+(?:my\s+)?(?:food\s*diary|macros?\s+with)|slept\s+(?:from|at)|woke\s+up\s+at|soya\s+tha|soyi\s+thi)\b/i.test(t);
+}
+function hasPlanOrAdviceIntent(text) {
+    const t = text.toLowerCase().trim();
+    return (/\b(what\s+should|can\s+i\s+eat|should\s+i\s+eat|what\s+to\s+eat|is\s+it\s+good|suggest|recommend|generate|create|prepare|build|send|share|how\s+many\s+calories\s+in|benefits\s+of|meal\s+plan|diet\s+(?:plan|chart)|food\s+plan|workout|kya\s+khau|kya\s+khaun|kya\s+khana|kya\s+lena|kya\s+piyu|batao|bataiye|bhej|bhejo|de\s+do|bana\s+do|banao|options?|ideas?|summary|kaisa\s+rahega|theek\s+hai\s+kya|chahiye)\b/i.test(t) ||
+        t.endsWith('?'));
+}
 function isPureQuestionOrAdviceRequest(text) {
     const t = text.toLowerCase().trim();
-    const hasIntakeVerb = /\b(i\s+(?:ate|eaten|had|have\s+had|finished|consumed|logged|took|grabbed|drank)|just\s+(?:ate|had|finished)|maine\s+.*?(?:khaya|khayi|piya)|(?:khaya|khayi|piya)\s+(?:hai|tha|mene|maine|hun|hoon)|log\s+(?:this|my|a|me)?|add\s+(?:this|to\s+diary|to\s+macros)|update\s+(?:my\s+)?(?:food|meal|macros?|diet|calories|sleep)|slept\s+(?:from|at)|woke\s+up\s+at|soya\s+tha|soyi\s+thi|uthi?\s+tha|utha\s+tha)\b/i.test(t);
-    if (hasIntakeVerb)
+    if (hasNegatedConsumption(t))
+        return true;
+    if (hasPlanOrAdviceIntent(t) && !/\b(i\s+(?:just\s+|already\s+)?(?:ate|eaten|had|finished|consumed|drank)|maine\s+.*?(?:khaya|khayi|piya)|slept\s+(?:from|at)|soya\s+tha)\b/i.test(t)) {
+        return true;
+    }
+    if (hasExplicitConsumedClause(t))
         return false;
-    return /\b(what\s+should|can\s+i\s+eat|should\s+i\s+eat|is\s+it\s+good|suggest|recommend|how\s+many\s+calories\s+in|benefits\s+of|make\s+(?:a\s+)?diet\s+plan|meal\s+plan|workout|kya\s+khau|kya\s+khaun|kya\s+khana|kya\s+lena|kya\s+piyu|batao|bataiye|options?|ideas?|summary|kaisa\s+rahega|theek\s+hai\s+kya|chahiye)\b/i.test(t) || t.endsWith('?');
+    return hasPlanOrAdviceIntent(t);
 }
 function mightMentionFoodOrSleep(message, hasPendingClarification) {
     if (hasPendingClarification && /\b(\d+|one|two|three|four|five|six|ek|do|teen|chaar|paanch|chhe|half|some|bowl|katori|plate|piece|roti|paratha|idli|egg)\b/i.test(message)) {
         return true;
     }
     const lower = message.toLowerCase();
-    if (isPureQuestionOrAdviceRequest(lower))
+    if (hasNegatedConsumption(lower) && !/\b(slept|sleep|woke\s+up|soya|utha|uthi)\b/i.test(lower)) {
         return false;
-    return /\b(ate|eaten|had\s+(?:a|an|some|\d+|rotis?|chapatis?|pizza|burger|breakfast|lunch|dinner|snack|eggs?|dal|rice|poha|idli|dosa|paratha|paneer|chicken|biryani|oats|milk|shake|coffee|chai|banana|apple|sandwich|pasta|noodles|momos|fries|samosa)|khaya|khayi|piya|slept|sleep\s+(?:from|log|update)|went\s+to\s+bed|woke\s+up|soya|utha|uthi|update\s+(?:my\s+)?(?:food|meal|macros?|calories|sleep)|log\s+(?:my\s+)?(?:food|meal|macros?|sleep)|breakfast|lunch|dinner)\b/i.test(lower);
+    }
+    if (isPureQuestionOrAdviceRequest(lower) && !/\b(slept|sleep\s+(?:from|at|log|update)|went\s+to\s+bed|woke\s+up|soya|utha|uthi)\b/i.test(lower)) {
+        return false;
+    }
+    return /\b(ate|eaten|had\s+(?:a|an|some|\d+|rotis?|chapatis?|pizza|burger|breakfast|lunch|dinner|snack|eggs?|dal|rice|poha|idli|dosa|paratha|paneer|chicken|biryani|oats|milk|shake|coffee|chai|banana|apple|sandwich|pasta|noodles|momos|fries|samosa)|khaya|khayi|piya|slept|sleep\s+(?:from|at|log|update)|went\s+to\s+bed|woke\s+up|soya|utha|uthi|update\s+(?:my\s+)?(?:food\s*diary|macros?|calories|sleep)|log\s+(?:my\s+|this\s+)?(?:food|meal|macros?|sleep)|(?:ate|had|finished)\s+(?:my\s+)?(?:breakfast|lunch|dinner))\b/i.test(lower);
 }
 function parseNumericWord(token) {
     if (!token)
@@ -470,6 +495,22 @@ class ConversationalLoggingService {
         const tz = await this.getUserTimezone(params.userId);
         const cleanText = String(params.foodText || '').trim();
         const pending = this.getPendingClarification(params.userId);
+        // Guard: NEVER log generated/suggested/future/negated meals to the Food Diary unless the user actually ate them
+        if (!pending) {
+            if (hasNegatedConsumption(cleanText)) {
+                return {
+                    needsClarification: false,
+                    rejectedReason: 'User indicated they have NOT eaten yet. Do not add anything to the Food Diary.',
+                };
+            }
+            if (hasPlanOrAdviceIntent(cleanText) &&
+                !/\b(i\s+(?:just\s+|already\s+)?(?:ate|eaten|had|finished|consumed|drank)|maine\s+.*?(?:khaya|khayi|piya))\b/i.test(cleanText)) {
+                return {
+                    needsClarification: false,
+                    rejectedReason: 'User is requesting a meal suggestion or diet plan, not reporting food eaten. Do NOT log generated/recommended meals to Food Diary.',
+                };
+            }
+        }
         if (pending) {
             const resolved = this.tryResolvePendingClarification(pending, cleanText);
             if (resolved) {
@@ -781,11 +822,12 @@ Return ONLY valid JSON:
   ]
 }
 Rules:
-- Set "isConsumedFoodReport": true if the user says they ate/drank/had something or asks to log/update food (even without photo scan).
+- Set "isConsumedFoodReport": true ONLY if the user clearly states they ALREADY ATE or DRANK that food/drink or explicitly asks to log already-eaten food.
+- ALWAYS set "isConsumedFoodReport": false if the user is asking for meal recommendations, generating a diet plan, asking what to eat, talking about future/planned meals, OR saying they have NOT eaten yet ("haven't eaten", "didn't eat", "abhi tak nahi khaya").
 - Set "quantitySpecified": false for countable staples like "roti", "chapati", "paratha", "naan", "idli", "dosa", "egg", "bread slice", "momo", "samosa" ONLY if the user did NOT mention a number (e.g. "I ate roti, sabzi with some dahi" -> roti has quantitySpecified: false!).
 - For average discrete items like "I ate a pizza and burger" -> quantitySpecified: true, quantity: 1 each with realistic average weights (pizza ~280g, burger ~180g).
 - For gravies/bowls like sabzi, dal, dahi/curd, rice: quantitySpecified: true (or 1 bowl / 0.5 bowl if "some" -> isSomeOrPartial: true), gramsPerUnit ~120-150g.`, message);
-        if (aiRes && aiRes.isConsumedFoodReport === false && !/\b(log|update|ate|had|eaten|khaya)\b/i.test(message)) {
+        if (aiRes && aiRes.isConsumedFoodReport === false) {
             return null;
         }
         if (aiRes?.isConsumedFoodReport && Array.isArray(aiRes.items) && aiRes.items.length > 0) {

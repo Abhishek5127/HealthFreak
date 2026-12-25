@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
 import { GoogleLogo } from '../illustrations/GoogleLogo';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
@@ -26,11 +25,6 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
 }) => {
   const handlePress = () => {
     if (isLoading || disabled) return;
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {
-      // Haptics optional
-    }
     onPress();
   };
 

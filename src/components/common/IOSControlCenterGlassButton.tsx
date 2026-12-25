@@ -19,7 +19,6 @@ import Animated, {
   withSpring,
   Easing,
 } from 'react-native-reanimated';
-import * as Haptics from 'expo-haptics';
 import { ChevronsUpDown } from 'lucide-react-native';
 
 const GRAIN_TEXTURE = require('../../../assets/images/glass_grain_texture.png');
@@ -86,9 +85,6 @@ export const IOSControlCenterGlassButton: React.FC<IOSControlCenterGlassButtonPr
 
   const handlePressIn = () => {
     if (disabled || loading) return;
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {}
     scale.value = withTiming(0.965, {
       duration: 90,
       easing: Easing.out(Easing.ease),

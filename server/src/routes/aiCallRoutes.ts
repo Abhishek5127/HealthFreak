@@ -6,6 +6,7 @@ import { AICallScheduler } from '../queue/aiCallScheduler.js';
 import { config } from '../config/index.js';
 import { SarvamService } from '../services/sarvamService.js';
 import { CallService } from '../services/callService.js';
+import { PostCallPlanService } from '../coach/postCallPlanService.js';
 import { HealthMemoryEngine } from '../services/healthMemoryEngine.js';
 import { OnboardingSessionService } from '../onboarding/sessionService.js';
 import { buildOnboardingGreeting } from '../onboarding/onboardingCoach.js';
@@ -439,14 +440,20 @@ aiCallRouter.post('/:id/end', async (req: Request, res: Response): Promise<void>
     OpenAIRealtimeBridge.closeSession(callId);
 
     const session = db.getCallSession(callId);
+    const bodyUserId = typeof req.body?.userId === 'string' ? req.body.userId : undefined;
+    const resolvedUserId = session?.userId || bodyUserId || (req as any).userId || '';
     await CallService.endCall({
       callId,
-      userId: session?.userId,
+      userId: resolvedUserId || undefined,
       reason: 'client_ended',
     });
 
+    const postCallPlanJob = await PostCallPlanService.preScanAndTrigger(callId, resolvedUserId || undefined).catch(
+      () => null
+    );
+
     if (!session) {
-      res.json({ success: true, message: 'Call ended cleanly' });
+      res.json({ success: true, message: 'Call ended cleanly', postCallPlanJob });
       return;
     }
 
@@ -466,6 +473,7 @@ aiCallRouter.post('/:id/end', async (req: Request, res: Response): Promise<void>
       success: true,
       message: 'Call ended successfully',
       call: updated,
+      postCallPlanJob,
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

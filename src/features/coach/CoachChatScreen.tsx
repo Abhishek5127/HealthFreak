@@ -14,6 +14,7 @@ import {
   Image,
   Animated,
   Easing,
+  useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -33,9 +34,15 @@ import {
   CheckCircle2,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
-import { ChatMessage, WorkoutActivityData, MealClarificationData } from '../../types';
+import {
+  ChatMessage,
+  WorkoutActivityData,
+  MealRecommendationItem,
+  MealClarificationData,
+} from '../../types';
 import { MealType } from '../../types/meal';
 import { MealClarificationCard } from './components/MealClarificationCard';
+import { MealRecommendationCard } from '../../components/cards/MealRecommendationCard';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
@@ -49,6 +56,8 @@ interface ChatBubbleItemProps {
   msg: ChatMessage;
   onActionLink: (type: string, workout?: WorkoutActivityData) => void;
   onOpenWorkout: (workout: WorkoutActivityData) => void;
+  loggedRecommendedIds: string[];
+  onLogRecommendedMeal: (meal: MealRecommendationItem) => Promise<void>;
   onConfirmMealClarification: (
     messageId: string,
     clarification: MealClarificationData,
@@ -145,7 +154,14 @@ function parseStructuredChart(text: string): {
 }
 
 const ChatBubbleItem = memo<ChatBubbleItemProps>(
-  ({ msg, onActionLink, onOpenWorkout, onConfirmMealClarification }) => {
+  ({
+    msg,
+    onActionLink,
+    onOpenWorkout,
+    loggedRecommendedIds,
+    onLogRecommendedMeal,
+    onConfirmMealClarification,
+  }) => {
     const isUser = msg.sender === 'user';
     const parsedChart = !isUser && !msg.mealChart ? parseStructuredChart(msg.text) : null;
     const [mealChartExpanded, setMealChartExpanded] = useState(false);
@@ -413,6 +429,14 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
             </GlassCard>
           )}
 
+          {msg.mealRecommendation && msg.mealRecommendation.meals?.length > 0 && (
+            <MealRecommendationCard
+              recommendation={msg.mealRecommendation}
+              loggedMealIds={loggedRecommendedIds}
+              onLogMeal={onLogRecommendedMeal}
+            />
+          )}
+
           {msg.mealClarification && (
             <MealClarificationCard
               messageId={msg.id}
@@ -544,14 +568,85 @@ const SEQUENTIAL_INPUT_PROMPTS: readonly string[] = [
 
 const MAX_WAVE_WORDS = 8;
 
+const WavingDotsIndicator: React.FC<{ dotColor?: string; size?: number }> = ({
+  dotColor = '#7AE69E',
+  size = 7,
+}) => {
+  const [dotAnims] = useState<Animated.Value[]>(() => [
+    new Animated.Value(0),
+    new Animated.Value(0),
+    new Animated.Value(0),
+  ]);
+
+  useEffect(() => {
+    const loops = dotAnims.map((anim, idx) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(idx * 140),
+          Animated.timing(anim, {
+            toValue: 1,
+            duration: 300,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.timing(anim, {
+            toValue: 0,
+            duration: 300,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.delay(Math.max(0, (2 - idx) * 140 + 120)),
+        ])
+      )
+    );
+    loops.forEach((l) => l.start());
+    return () => {
+      loops.forEach((l) => l.stop());
+    };
+  }, [dotAnims]);
+
+  return (
+    <View style={styles.wavingDotsRow}>
+      {dotAnims.map((anim, i) => {
+        const translateY = anim.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0, -5],
+        });
+        const opacity = anim.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0.42, 1],
+        });
+        return (
+          <Animated.View
+            key={i}
+            style={{
+              width: size,
+              height: size,
+              borderRadius: size / 2,
+              backgroundColor: dotColor,
+              opacity,
+              transform: [{ translateY }],
+            }}
+          />
+        );
+      })}
+    </View>
+  );
+};
+
 export const CoachChatScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const {
     activeTab,
     chatMessages,
     isCoachTyping,
+    postCallPlanStatus,
+    refreshChatHistoryFromCloud,
     sendChatMessage,
+    logRecommendedMeal,
     confirmMealClarification,
+    recentMeals,
     setActiveTab,
     setActiveModal,
     openScheduleCallModal,
@@ -559,12 +654,29 @@ export const CoachChatScreen: React.FC = () => {
     openWorkoutActivity,
   } = useApp();
 
+  const loggedRecommendedIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const m of recentMeals || []) {
+      if (m.id?.startsWith('meal_')) {
+        const parts = m.id.split('_');
+        if (parts.length >= 3) {
+          ids.push(parts.slice(1, -1).join('_'));
+        }
+      }
+    }
+    return ids;
+  }, [recentMeals]);
+
   const [inputText, setInputText] = useState<string>('');
   const [keyboardHeight, setKeyboardHeight] = useState<number>(0);
+  const [keyboardOverlapLift, setKeyboardOverlapLift] = useState<number>(0);
   const [rootHeight, setRootHeight] = useState<number>(0);
-  const [maxRootHeight, setMaxRootHeight] = useState<number>(0);
   const [promptIndex, setPromptIndex] = useState<number | null>(null);
 
+  const rootViewRef = useRef<React.ComponentRef<typeof View>>(null);
+  const flatListRef = useRef<FlatList<ChatMessage>>(null);
+  const lastKeyboardEventRef = useRef<{ height: number; screenY: number }>({ height: 0, screenY: 0 });
+  const maxRootHeightRef = useRef<number>(0);
   const wasChatOpenRef = useRef<boolean>(false);
   const [wordWaves] = useState<Animated.Value[]>(() =>
     Array.from({ length: MAX_WAVE_WORDS }, () => new Animated.Value(0))
@@ -592,11 +704,13 @@ export const CoachChatScreen: React.FC = () => {
     [wordWaves]
   );
 
-  // Advance strictly sequentially 1 -> 10 -> 1 each time the user opens the Coach chat
+  // Advance strictly sequentially 1 -> 10 -> 1 each time the user opens the Coach chat,
+  // and sync latest persisted post-call plans / status whenever the chat opens.
   useEffect(() => {
     const isChatOpen = activeTab === 'coach';
     if (isChatOpen && !wasChatOpenRef.current) {
       wasChatOpenRef.current = true;
+      refreshChatHistoryFromCloud().catch(() => {});
       let cancelled = false;
 
       (async () => {
@@ -629,7 +743,7 @@ export const CoachChatScreen: React.FC = () => {
     if (!isChatOpen) {
       wasChatOpenRef.current = false;
     }
-  }, [activeTab, runSubtleUpwardWave]);
+  }, [activeTab, refreshChatHistoryFromCloud, runSubtleUpwardWave]);
 
   const activePromptWords = useMemo(() => {
     if (promptIndex === null) return [];
@@ -637,43 +751,106 @@ export const CoachChatScreen: React.FC = () => {
     return prompt.split(' ');
   }, [promptIndex]);
 
+  const recomputeAndroidKeyboardLift = useCallback(
+    (kbH: number, kbScreenY: number, currentWinH?: number) => {
+      if (kbH <= 0) {
+        setKeyboardOverlapLift(0);
+        return;
+      }
+      if (Platform.OS !== 'android') {
+        setKeyboardOverlapLift(kbH);
+        return;
+      }
+
+      const applyMeasure = (containerBottom: number, measuredH: number) => {
+        const baselineMax = Math.max(maxRootHeightRef.current, windowHeight, measuredH);
+        const osShrink = measuredH > 0 && baselineMax > 0 ? Math.max(0, baselineMax - measuredH) : 0;
+        // Android ReactRootView subtracts barInsets.bottom (navigation bar) from endCoordinates.height
+        const fullImeFromScreenBottom = kbH + Math.max(insets.bottom, 0);
+        const overlapFromScreenY = kbScreenY > 0 && containerBottom > 0 ? Math.max(0, containerBottom - kbScreenY) : 0;
+
+        let computed = overlapFromScreenY;
+        if (osShrink >= kbH * 0.5) {
+          // OS adjusted window height for the keyboard; avoid double lifting beyond leftover inset gap
+          computed = Math.max(0, containerBottom > 0 && kbScreenY > 0 ? containerBottom - kbScreenY : 0);
+        } else {
+          // Edge-to-edge or non-shrunk window: ensure lift clears keyboard + bottom nav/gesture inset
+          computed = Math.max(overlapFromScreenY, fullImeFromScreenBottom);
+        }
+        setKeyboardOverlapLift(Math.max(0, Math.round(computed)));
+      };
+
+      const node = rootViewRef.current as (React.ComponentRef<typeof View> & {
+        measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void;
+      }) | null;
+      if (node && typeof node.measureInWindow === 'function') {
+        node.measureInWindow((_x: number, winY: number, _w: number, winH: number) => {
+          applyMeasure(winY + winH, winH || currentWinH || rootHeight);
+        });
+      } else {
+        const fallbackH = currentWinH || rootHeight || windowHeight;
+        applyMeasure(fallbackH, fallbackH);
+      }
+    },
+    [insets.bottom, rootHeight, windowHeight]
+  );
+
   useEffect(() => {
     const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvt, (e) => {
-      setKeyboardHeight(e.endCoordinates?.height || 0);
-    });
-    const hideSub = Keyboard.addListener(hideEvt, () => {
+    const frameEvt = Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidChangeFrame';
+
+    const onShow = (e: any) => {
+      const h = e?.endCoordinates?.height || 0;
+      const sy = e?.endCoordinates?.screenY || 0;
+      lastKeyboardEventRef.current = { height: h, screenY: sy };
+      setKeyboardHeight(h);
+      recomputeAndroidKeyboardLift(h, sy);
+      setTimeout(() => {
+        recomputeAndroidKeyboardLift(h, sy);
+        flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
+      }, 60);
+    };
+
+    const onHide = () => {
+      lastKeyboardEventRef.current = { height: 0, screenY: 0 };
       setKeyboardHeight(0);
+      setKeyboardOverlapLift(0);
+    };
+
+    const showSub = Keyboard.addListener(showEvt, onShow);
+    const frameSub = Keyboard.addListener(frameEvt, (e: any) => {
+      const h = e?.endCoordinates?.height || 0;
+      if (h > 0) {
+        onShow(e);
+      }
     });
+    const hideSub = Keyboard.addListener(hideEvt, onHide);
     return () => {
       showSub.remove();
+      frameSub.remove();
       hideSub.remove();
     };
-  }, []);
+  }, [recomputeAndroidKeyboardLift]);
 
   const handleRootLayout = (e: LayoutChangeEvent) => {
     const h = e.nativeEvent.layout.height;
     if (h <= 0) return;
     setRootHeight(h);
     if (keyboardHeight === 0) {
-      setMaxRootHeight((prev) => (h > prev ? h : prev));
+      if (h > maxRootHeightRef.current) {
+        maxRootHeightRef.current = h;
+      }
+    } else if (lastKeyboardEventRef.current.height > 0) {
+      recomputeAndroidKeyboardLift(lastKeyboardEventRef.current.height, lastKeyboardEventRef.current.screenY, h);
     }
   };
 
-  // On Android edge-to-edge, the OS may not shrink the window when the keyboard opens.
-  // Subtract any OS window shrink so the input lifts cleanly above the keyboard without double-padding.
-  const androidOsShrink =
-    keyboardHeight > 0 && maxRootHeight > 0 && rootHeight > 0
-      ? Math.max(0, maxRootHeight - rootHeight)
-      : 0;
-  const androidExtraLift =
-    Platform.OS === 'android' && keyboardHeight > 0
-      ? Math.max(0, keyboardHeight - androidOsShrink)
-      : 0;
   const toolbarBottomGap =
     keyboardHeight > 0
-      ? androidExtraLift + 8
+      ? Platform.OS === 'ios'
+        ? 8
+        : keyboardOverlapLift + 10
       : Math.max(insets.bottom, 12) + Spacing.layout.tabBarHeight + 8;
 
   const invertedMessages = useMemo(() => {
@@ -705,12 +882,16 @@ export const CoachChatScreen: React.FC = () => {
       msg={item}
       onActionLink={handleActionLink}
       onOpenWorkout={(workout) => openWorkoutActivity(workout, true)}
+      loggedRecommendedIds={loggedRecommendedIds}
+      onLogRecommendedMeal={logRecommendedMeal}
       onConfirmMealClarification={confirmMealClarification}
     />
   );
 
+  const isGeneratingPostCallPlan = postCallPlanStatus.status === 'generating';
+
   const renderListHeader = () =>
-    isCoachTyping ? (
+    isGeneratingPostCallPlan || isCoachTyping ? (
       <View style={[styles.messageRow, styles.messageRowCoach]}>
         <View style={styles.coachInlineHeader}>
           <View style={styles.bubbleMiniAvatar}>
@@ -723,19 +904,26 @@ export const CoachChatScreen: React.FC = () => {
           <Text style={styles.coachInlineLabel}>Coach Mack</Text>
         </View>
         <View style={[styles.bubbleContainer, styles.bubbleCoach, styles.typingBubble]}>
-          <View style={styles.typingDot} />
-          <View style={[styles.typingDot, styles.typingDotDelay1]} />
-          <View style={[styles.typingDot, styles.typingDotDelay2]} />
+          <WavingDotsIndicator dotColor="#7AE69E" size={6.5} />
+          {isGeneratingPostCallPlan ? (
+            <Text style={styles.generatingLabelText}>
+              {postCallPlanStatus.label || 'Generating personalized plan'}...
+            </Text>
+          ) : null}
         </View>
       </View>
     ) : null;
 
   return (
-    <KeyboardAvoidingView
+    <View
+      ref={rootViewRef}
       style={[styles.root, { backgroundColor: Colors.background }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       onLayout={handleRootLayout}
     >
+      <KeyboardAvoidingView
+        style={styles.root}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <LinearGradient
         colors={['#0B100D', '#101813', '#0B0E0C']}
         locations={[0, 0.48, 1]}
@@ -820,10 +1008,19 @@ export const CoachChatScreen: React.FC = () => {
             <Text style={styles.emptySubtitle}>
               Ask anything about your nutrition, workouts, macro targets, and recovery tips.
             </Text>
+            {isGeneratingPostCallPlan ? (
+              <View style={[styles.bubbleContainer, styles.bubbleCoach, styles.typingBubble, { marginTop: 18 }]}>
+                <WavingDotsIndicator dotColor="#7AE69E" size={6.5} />
+                <Text style={styles.generatingLabelText}>
+                  {postCallPlanStatus.label || 'Generating personalized plan'}...
+                </Text>
+              </View>
+            ) : null}
           </View>
         </ScrollView>
       ) : (
         <FlatList
+          ref={flatListRef}
           data={invertedMessages}
           inverted={true}
           renderItem={renderItem}
@@ -897,6 +1094,8 @@ export const CoachChatScreen: React.FC = () => {
             placeholder=""
             value={inputText}
             onChangeText={setInputText}
+            onFocus={() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true })}
+            blurOnSubmit={false}
             multiline={false}
             returnKeyType="send"
             onSubmitEditing={handleSend}
@@ -917,7 +1116,8 @@ export const CoachChatScreen: React.FC = () => {
           />
         </Pressable>
       </View>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </View>
   );
 };
 
@@ -1215,22 +1415,21 @@ const styles = StyleSheet.create({
   typingBubble: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+  },
+  wavingDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 5,
-    paddingVertical: 14,
-    paddingHorizontal: 18,
+    height: 16,
   },
-  typingDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: Colors.lightSage,
-    opacity: 0.6,
-  },
-  typingDotDelay1: {
-    opacity: 0.8,
-  },
-  typingDotDelay2: {
-    opacity: 1,
+  generatingLabelText: {
+    color: '#CBEFD7',
+    fontSize: Typography.fontSizes.xs + 0.5,
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+    letterSpacing: 0.15,
   },
   inputToolbar: {
     marginHorizontal: 20,

@@ -17,7 +17,6 @@ import {
   Lock,
   Minimize2,
 } from 'lucide-react-native';
-import * as Haptics from 'expo-haptics';
 import * as Speech from 'expo-speech';
 import Animated, {
   useSharedValue,
@@ -138,7 +137,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
       try {
         Speech.stop().catch(() => {});
       } catch {}
-      AICallService.endCall(callId).catch(() => {});
+      AICallService.endCall(callId, effectiveUserId).catch(() => {});
       onCallEndedRef.current();
     };
 
@@ -250,18 +249,16 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
+  const callOwnerId = call.userId || userProfile?.id || '';
   const handleEndCall = useCallback(() => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    } catch {}
     voiceClient.endSession();
     livekitVoiceClient.disconnect();
     try {
       Speech.stop().catch(() => {});
     } catch {}
-    AICallService.endCall(call.id).catch(() => {});
+    AICallService.endCall(call.id, callOwnerId).catch(() => {});
     onCallEnded();
-  }, [call.id, onCallEnded]);
+  }, [call.id, callOwnerId, onCallEnded]);
 
   // Intercept Android hardware back button while fullscreen: minimize like WhatsApp when supported
   useEffect(() => {
@@ -343,9 +340,6 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   }));
 
   const handleToggleMute = () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {}
     if (activeTransport === 'livekit') {
       livekitVoiceClient.toggleMute().catch(() => {});
     } else {
@@ -354,9 +348,6 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   };
 
   const handleToggleSpeaker = () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {}
     setIsSpeakerMuted((prev) => {
       const next = !prev;
       if (activeTransport === 'livekit') {
@@ -369,9 +360,6 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   };
 
   const handleTapToTalkOrInterrupt = () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {}
     if (activeTransport === 'livekit') {
       return; // Native LiveKit WebRTC supports continuous full-duplex barge-in automatically
     }
@@ -439,9 +427,6 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
             <Pressable
               style={styles.minimizeBtn}
               onPress={() => {
-                try {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                } catch {}
                 onMinimize();
               }}
               hitSlop={10}

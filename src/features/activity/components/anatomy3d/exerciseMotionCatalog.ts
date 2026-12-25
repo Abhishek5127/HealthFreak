@@ -74,7 +74,29 @@ export type ExerciseArchetype =
   | 'skater_hop'
   | 'treadmill_walk'
   | 'elliptical'
-  | 'neck_stretch';
+  | 'neck_stretch'
+  | 'downward_dog'
+  | 'cat_cow'
+  | 'childs_pose'
+  | 'warrior_pose'
+  | 'tree_pose'
+  | 'triangle_pose'
+  | 'crescent_lunge'
+  | 'seated_twist'
+  | 'pigeon_pose'
+  | 'garland_squat'
+  | 'vajrasana'
+  | 'seated_meditation'
+  | 'legs_up_wall'
+  | 'forward_fold'
+  | 'butterfly_stretch'
+  | 'knee_to_chest'
+  | 'chest_opener'
+  | 'thread_needle'
+  | 'quad_stretch'
+  | 'athletic_drill'
+  | 'balance_reach'
+  | 'worlds_greatest_stretch';
 
 export interface CuratedCatalogEntry {
   sourceId: string;
@@ -172,7 +194,17 @@ export interface ExerciseMotionSpec {
     | 'high_row'
     | 'cuban'
     | 'flutter'
-    | 'goblet';
+    | 'goblet'
+    | 'warrior_1'
+    | 'warrior_2'
+    | 'sukhasana'
+    | 'padmasana'
+    | 'anulom_vilom'
+    | 'box_breathing'
+    | 'anjali_mudra'
+    | 'a_skip'
+    | 'lateral_shuffle'
+    | 'butt_kicks';
   tempoSec: number;
 }
 
@@ -254,6 +286,98 @@ function classifyExercise(
       variant: /side push/i.test(name) ? 'side_push' : 'default',
       tempoSec: 3.6,
     });
+  }
+
+  // 1b. YOGA, MEDITATION, STRETCHING & ATHLETIC DRILLS
+  if (/downward.*dog|adho mukha/i.test(name)) {
+    return mk('downward_dog', 'none', { tempoSec: 3.6 });
+  }
+  if (/cat[\s-]?cow|marjaryasana|bitilasana/i.test(name)) {
+    return mk('cat_cow', 'none', { kneeling: true, tempoSec: 3.8 });
+  }
+  if (/child'?s?\s*pose|balasana/i.test(name)) {
+    return mk('childs_pose', 'none', { kneeling: true, tempoSec: 4.2 });
+  }
+  if (/warrior\s*(?:ii|2)|virabhadrasana\s*(?:ii|2)/i.test(name)) {
+    return mk('warrior_pose', 'none', { standing: true, variant: 'warrior_2', tempoSec: 4.0 });
+  }
+  if (/warrior|virabhadrasana/i.test(name)) {
+    return mk('warrior_pose', 'none', { standing: true, variant: 'warrior_1', tempoSec: 4.0 });
+  }
+  if (/tree pose|vrikshasana/i.test(name)) {
+    return mk('tree_pose', 'none', { standing: true, tempoSec: 4.4 });
+  }
+  if (/triangle pose|trikonasana/i.test(name)) {
+    return mk('triangle_pose', 'none', { standing: true, tempoSec: 4.0 });
+  }
+  if (/crescent|anjaneyasana|low lunge/i.test(name)) {
+    return mk('crescent_lunge', 'none', { kneeling: true, tempoSec: 3.8 });
+  }
+  if (/seated spinal twist|ardha matsyendrasana/i.test(name)) {
+    return mk('seated_twist', 'none', { seated: true, tempoSec: 3.8 });
+  }
+  if (/pigeon|kapotasana/i.test(name)) {
+    return mk('pigeon_pose', 'none', { tempoSec: 4.0 });
+  }
+  if (/garland|malasana/i.test(name)) {
+    return mk('garland_squat', 'none', { standing: true, tempoSec: 4.0 });
+  }
+  if (/vajrasana|thunderbolt/i.test(name)) {
+    return mk('vajrasana', 'none', { kneeling: true, tempoSec: 4.6 });
+  }
+  if (/anulom|vilom|nadi shodhana|alternate nostril/i.test(name)) {
+    return mk('seated_meditation', 'none', { seated: true, variant: 'anulom_vilom', tempoSec: 5.2 });
+  }
+  if (/box breathing|sama vritti/i.test(name)) {
+    return mk('seated_meditation', 'none', { seated: true, variant: 'box_breathing', tempoSec: 6.0 });
+  }
+  if (/anjali mudra|gratitude breath|prayer meditation/i.test(name)) {
+    return mk('seated_meditation', 'none', { seated: true, variant: 'anjali_mudra', tempoSec: 4.8 });
+  }
+  if (/padmasana|lotus/i.test(name)) {
+    return mk('seated_meditation', 'none', { seated: true, variant: 'padmasana', tempoSec: 5.0 });
+  }
+  if (/sukhasana|meditation|pranayama|mindful.*breath/i.test(name)) {
+    return mk('seated_meditation', 'none', { seated: true, variant: 'sukhasana', tempoSec: 5.0 });
+  }
+  if (/legs up the wall|viparita karani/i.test(name)) {
+    return mk('legs_up_wall', 'none', { tempoSec: 4.8 });
+  }
+  if (/seated forward fold|paschimottanasana/i.test(name)) {
+    return mk('forward_fold', 'none', { seated: true, standing: false, tempoSec: 4.0 });
+  }
+  if (/standing forward fold|uttanasana|hamstring stretch/i.test(name)) {
+    return mk('forward_fold', 'none', { standing: true, seated: false, tempoSec: 4.0 });
+  }
+  if (/butterfly|baddha konasana|inner thigh stretch/i.test(name)) {
+    return mk('butterfly_stretch', 'none', { seated: true, tempoSec: 3.4 });
+  }
+  if (/knee to chest|apanasana|pawanmuktasana/i.test(name)) {
+    return mk('knee_to_chest', 'none', { alternating: true, tempoSec: 3.4 });
+  }
+  if (/chest opener|clasp stretch/i.test(name)) {
+    return mk('chest_opener', 'none', { standing: true, tempoSec: 3.8 });
+  }
+  if (/thread the needle|parsva balasana|thoracic stretch/i.test(name)) {
+    return mk('thread_needle', 'none', { kneeling: true, tempoSec: 3.8 });
+  }
+  if (/standing quad stretch|\bquad stretch\b/i.test(name)) {
+    return mk('quad_stretch', 'none', { standing: true, tempoSec: 4.0 });
+  }
+  if (/a[-\s]?skip/i.test(name)) {
+    return mk('athletic_drill', 'none', { standing: true, variant: 'a_skip', tempoSec: 1.8 });
+  }
+  if (/lateral shuffle|side shuffle/i.test(name)) {
+    return mk('athletic_drill', 'none', { standing: true, variant: 'lateral_shuffle', tempoSec: 2.2 });
+  }
+  if (/butt kick/i.test(name)) {
+    return mk('athletic_drill', 'none', { standing: true, variant: 'butt_kicks', tempoSec: 1.5 });
+  }
+  if (/single leg balance|airplane/i.test(name)) {
+    return mk('balance_reach', 'none', { standing: true, tempoSec: 3.8 });
+  }
+  if (/world'?s? greatest stretch/i.test(name)) {
+    return mk('worlds_greatest_stretch', 'none', { standing: true, tempoSec: 4.0 });
   }
 
   // 2. CARDIO & LOCOMOTION

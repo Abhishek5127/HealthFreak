@@ -1,6 +1,5 @@
-import React, { createContext, useContext, useState, useMemo, useEffect, useCallback } from 'react';
-import { AppState } from 'react-native';
-import * as Haptics from 'expo-haptics';
+import React, { createContext, useContext, useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { AppState, Platform } from 'react-native';
 import {
   TabType,
   ModalType,
@@ -12,8 +11,12 @@ import {
   ActivitySession,
   UserSurveyAssessment,
   WorkoutActivityData,
+  MealRecommendationData,
+  MealRecommendationItem,
   MealClarificationData,
   LoggedSleepPayload,
+  MasterPlanDetails,
+  MasterPlanGenerationMode,
 } from '../types';
 import {
   fetchLatestWorkoutActivitiesApi,
@@ -27,6 +30,9 @@ import {
   askHealthCoachAI,
   getBackendBaseUrl,
   fetchChatHistoryFromBackend,
+  fetchChatHistoryWithStatusFromBackend,
+  fetchPostCallPlanStatusApi,
+  PostCallPlanJobDTO,
   saveChatMessageToBackend,
 } from '../services/aiChatService';
 import { fetchWithAuth } from '../services/apiClient';
@@ -35,6 +41,8 @@ import { livekitVoiceClient } from '../services/livekitVoiceClient';
 import * as Speech from 'expo-speech';
 import { MealAnalysisResult, MealType } from '../types/meal';
 import { MealScannerService } from '../services/mealScannerService';
+import { fetchAvatarsFromDatabase } from '../constants/avatars';
+import { hydratePermanentMedia, syncMediaWithDatabase } from '../services/mediaCacheService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
 import { AppStorage } from '../storage';
@@ -163,6 +171,13 @@ interface AppContextType {
   toggleActivityCompletion: (id: string, targetDate?: string) => void;
   featuredWorkout: ActivitySession | null;
   featuredWorkoutStatus: DataSyncStatus;
+  activeMasterPlan: MasterPlanDetails | null;
+  isGeneratingPlan: boolean;
+  latestWorkoutActivity: WorkoutActivityData | null;
+  generateMasterPlan: (params?: {
+    mode?: MasterPlanGenerationMode;
+    notes?: string;
+  }) => Promise<MasterPlanDetails | null>;
 
   // Metrics
   metrics: ProgressMetric[];
@@ -187,7 +202,15 @@ interface AppContextType {
   // Coach Chat
   chatMessages: ChatMessage[];
   isCoachTyping: boolean;
+  postCallPlanStatus: {
+    callId?: string;
+    status: 'idle' | 'generating';
+    label: string;
+    types: ('workout' | 'meal')[];
+  };
+  refreshChatHistoryFromCloud: () => Promise<void>;
   sendChatMessage: (text: string) => void;
+  logRecommendedMeal: (meal: MealRecommendationItem) => Promise<void>;
   confirmMealClarification: (
     messageId: string,
     clarification: MealClarificationData,
@@ -270,6 +293,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [completionsByDate, setCompletionsByDate] = useState<Record<string, Record<string, boolean>>>({});
   const completionsByDateRef = React.useRef<Record<string, Record<string, boolean>>>({});
   const fetchedHabitYearsRef = React.useRef<Set<number>>(new Set());
+  const lastWaterWriteAtRef = React.useRef<number>(0);
+  const lastCloudRefreshAtRef = React.useRef<number>(0);
   const [userProfileState, setUserProfileState] = useState<UserProfile>(initialUserProfile);
   const [waterLoggedMl, setWaterLoggedMl] = useState<number>(0);
   const [waterTargetMl, setWaterTargetMl] = useState<number>(3200);
@@ -315,6 +340,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activitiesStatus, setActivitiesStatus] = useState<DataSyncStatus>('loading');
   const [featuredWorkout, setFeaturedWorkout] = useState<ActivitySession | null>(null);
   const [featuredWorkoutStatus, setFeaturedWorkoutStatus] = useState<DataSyncStatus>('loading');
+  const [activeMasterPlan, setActiveMasterPlan] = useState<MasterPlanDetails | null>(null);
+  const [isGeneratingPlan, setIsGeneratingPlan] = useState<boolean>(false);
+  const [latestWorkoutActivity, setLatestWorkoutActivity] = useState<WorkoutActivityData | null>(null);
   const [pedometerState, setPedometerState] = useState<PedometerState>(() => pedometerService.getState());
   const [sleepSession, setSleepSession] = useState<SleepSession>(() => sleepService.getSession());
   const [sleepHistory, setSleepHistory] = useState<SleepHistoryItem[]>(() => sleepService.getHistory());
@@ -326,6 +354,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [metricsStatus, setMetricsStatus] = useState<DataSyncStatus>('loading');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initialCoachMessages);
   const [isCoachTyping, setIsCoachTyping] = useState<boolean>(false);
+  const [postCallPlanStatus, setPostCallPlanStatus] = useState<{
+    callId?: string;
+    status: 'idle' | 'generating';
+    label: string;
+    types: ('workout' | 'meal')[];
+  }>({ status: 'idle', label: '', types: [] });
+  const postCallPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isVoiceActive, setIsVoiceActiveState] = useState<boolean>(false);
   const [activeIncomingCall, setActiveIncomingCall] = useState<ScheduledAICall | null>(null);
   const [activeLiveKitCall, setActiveLiveKitCall] = useState<{ call: ScheduledAICall; livekit?: LiveKitTokenData; greeting?: string } | null>(null);
@@ -440,6 +475,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyExternallyLoggedWater = useCallback(
     (payload: { addedMl?: number; totalWaterMl?: number; localDate?: string }) => {
       const today = getLocalDateString();
+      lastWaterWriteAtRef.current = Date.now();
       setWaterLoggedMl((prev) => {
         const added = Number(payload?.addedMl || 0);
         const totalFromServer = Number(payload?.totalWaterMl || 0);
@@ -447,7 +483,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', next.toString()).catch(() => {});
         expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
         syncWidgetStateToHomeScreen(next, waterTargetMl, added).catch(() => {});
-        syncService.updateImmediateState({ water_ml: next });
+        syncService.updateImmediateState({ water_ml: next, water_reset: false });
         return next;
       });
     },
@@ -480,6 +516,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshTodayDataFromCloud = useCallback(async () => {
     if (!authProfile?.id) return;
+    lastCloudRefreshAtRef.current = Date.now();
     try {
       const today = getLocalDateString();
       const hydrateUrl = `${getBackendBaseUrl()}/api/health/hydrate?date=${encodeURIComponent(today)}`;
@@ -496,8 +533,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           for (const rm of remoteMeals) byId.set(rm.id, rm);
           for (const lm of prev) {
             const lmDate = lm.timestamp ? getLocalDateString(new Date(lm.timestamp)) : today;
-            if (lmDate === today && !byId.has(lm.id)) {
-              byId.set(lm.id, { ...lm, status: 'saved' });
+            const ageMs = lm.timestamp ? Date.now() - new Date(lm.timestamp).getTime() : Infinity;
+            if (lmDate === today && !byId.has(lm.id) && (lm.status === 'draft' || ageMs < 15000)) {
+              byId.set(lm.id, lm);
             }
           }
           const mergedMeals = Array.from(byId.values()).sort(
@@ -510,20 +548,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
-      if (Array.isArray(bundle.sleepLogs) && bundle.sleepLogs.length > 0) {
+      if (Array.isArray(bundle.sleepLogs)) {
         await sleepService.hydrateFromRemote(bundle.sleepLogs);
         setSleepSession(sleepService.getSession());
         setSleepHistory(sleepService.getHistory());
       }
 
-      if (bundle.todaySnapshot && Number(bundle.todaySnapshot.water_ml || 0) > 0) {
-        const cloudWater = Number(bundle.todaySnapshot.water_ml);
-        setWaterLoggedMl((prev) => {
-          const next = Math.max(prev, cloudWater);
-          expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', next.toString()).catch(() => {});
-          expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
-          syncWidgetStateToHomeScreen(next, waterTargetMl).catch(() => {});
-          return next;
+      if (bundle.todaySnapshot) {
+        const tSnap = bundle.todaySnapshot;
+        const cloudSteps = Number(tSnap.steps || 0);
+        const cloudGoal = Number(tSnap.step_goal || bundle.profile?.step_goal || 10000);
+        const cloudIdleMin = Number(tSnap.idle_minutes || 0);
+        const cloudLongestIdle = Number(tSnap.longest_idle_minutes || 0);
+
+        await pedometerService.mergeCloudTodaySteps(
+          cloudSteps,
+          cloudGoal,
+          today,
+          cloudIdleMin,
+          cloudLongestIdle
+        );
+        pedometerService.getWeeklyStepsData().then((wData) => setWeeklySteps(wData)).catch(() => {});
+
+        if (Date.now() - lastWaterWriteAtRef.current > 8000 && tSnap.water_ml !== undefined && tSnap.water_ml !== null) {
+          const cloudWater = Math.max(0, Number(tSnap.water_ml) || 0);
+          setWaterLoggedMl((prev) => {
+            if (prev === cloudWater) return prev;
+            expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', cloudWater.toString()).catch(() => {});
+            expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
+            syncWidgetStateToHomeScreen(cloudWater, waterTargetMl).catch(() => {});
+            syncService.updateImmediateState({ water_ml: cloudWater, water_reset: cloudWater === 0 });
+            return cloudWater;
+          });
+        }
+
+        if (tSnap.mood) {
+          setUserProfileState((prev) =>
+            prev.currentMood === tSnap.mood ? prev : { ...prev, currentMood: tSnap.mood as CheckInMood }
+          );
+        }
+
+        if (tSnap.calorie_target && Number(tSnap.calorie_target) > 0) {
+          setTodaysNutrition((prev) => ({
+            ...prev,
+            caloriesTarget: Math.round(Number(tSnap.calorie_target)),
+          }));
+        }
+      }
+
+      if (Array.isArray(bundle.habitLogs) && bundle.habitLogs.length > 0) {
+        const nextByDate: Record<string, Record<string, boolean>> = {
+          ...completionsByDateRef.current,
+          [today]: { ...(completionsByDateRef.current[today] || {}) },
+        };
+        for (const h of bundle.habitLogs) {
+          if (h?.habit_key) {
+            nextByDate[today][String(h.habit_key)] = Boolean(h.completed);
+          }
+        }
+        completionsByDateRef.current = nextByDate;
+        setCompletionsByDate(nextByDate);
+        AppStorage.setCompletionsByDate(nextByDate).catch(() => {});
+        const todayCompletions = nextByDate[today] || {};
+        setActivities((prev) => {
+          const updated = prev.map((act) => ({
+            ...act,
+            completed: Boolean(todayCompletions[act.id]),
+          }));
+          setMetrics(computeProgressMetrics(pedometerService.getState().steps, updated));
+          return updated;
         });
       }
     } catch {}
@@ -580,19 +673,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const triggerHaptic = (type: 'selection' | 'success' | 'impact' = 'selection') => {
-    try {
-      if (type === 'selection') {
-        Haptics.selectionAsync();
-      } else if (type === 'success') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } else if (type === 'impact') {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      }
-    } catch {
-      // Gracefully handle web or unsupported environments
-    }
-  };
+  // No-op: click/interaction haptics disabled so vibration only runs when a scheduled call rings
+  const triggerHaptic = useCallback<AppContextType['triggerHaptic']>(() => {}, []);
 
   const setActiveTab = (tab: TabType) => {
     triggerHaptic('selection');
@@ -650,6 +732,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     triggerHaptic('success');
     const today = getLocalDateString();
     const activeId = userProfile.id || authProfile?.id;
+    lastWaterWriteAtRef.current = Date.now();
     setWaterLoggedMl((prev) => {
       const next = Math.max(0, Math.min(8000, prev + amountMl));
       expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', next.toString()).catch(() => {});
@@ -680,11 +763,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     triggerHaptic('selection');
     const today = getLocalDateString();
     const activeId = userProfile.id || authProfile?.id;
+    lastWaterWriteAtRef.current = Date.now();
     setWaterLoggedMl(0);
     await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', '0');
     await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today);
     syncWidgetStateToHomeScreen(0, waterTargetMl).catch(() => {});
-    syncService.updateImmediateState({ water_ml: 0 });
+    syncService.recordWaterReset(today).then(() => syncService.flush()).catch(() => {});
     if (activeId) {
       ActivitySyncService.syncDailyWater(activeId, 0, waterTargetMl, today).catch(() => {});
     }
@@ -694,9 +778,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const backendUrl = getBackendBaseUrl();
       const activeUserId = authProfile?.id || userProfileState.id;
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+      const inferredCountry =
+        tz.startsWith('Asia/Kolkata') || tz.startsWith('Asia/Calcutta')
+          ? 'India'
+          : tz.startsWith('America/')
+          ? 'United States'
+          : tz.startsWith('Europe/London')
+          ? 'United Kingdom'
+          : undefined;
+      const inferredCurrency =
+        inferredCountry === 'India'
+          ? 'INR'
+          : inferredCountry === 'United States'
+          ? 'USD'
+          : inferredCountry === 'United Kingdom'
+          ? 'GBP'
+          : undefined;
+
       const payload = {
         name: authProfile?.name || userProfileState.name || undefined,
         primary_goal: assessment.goal,
+        custom_goal: assessment.customGoal || undefined,
+        weight_pace: assessment.weightPace || undefined,
         height_cm: assessment.heightCm,
         weight_kg: assessment.currentWeightKg,
         target_weight_kg: assessment.targetWeightKg,
@@ -707,9 +811,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         workout_location: assessment.workoutLocation || undefined,
         workout_equipment: assessment.workoutEquipment || undefined,
         water_goal_ml: assessment.waterIntakeLiters ? Math.round(assessment.waterIntakeLiters * 1000) : undefined,
+        skin_type: assessment.skinType || undefined,
+        skin_concerns: assessment.skinConcerns || undefined,
+        sunscreen_habit: assessment.sunscreenHabit || undefined,
+        hair_concerns: assessment.hairConcerns || undefined,
+        hormonal_focus: assessment.hormonalConcerns || undefined,
+        baseline_water_liters: assessment.waterIntakeLiters || undefined,
+        baseline_sleep_hours: assessment.sleepHours || undefined,
+        country: inferredCountry,
+        currency: inferredCurrency,
         language: (assessment.language || 'Hinglish').toLowerCase(),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
+        timezone: tz,
       };
+      const wasSynced = await AsyncStorage.getItem('@healthfreak_survey_synced').catch(() => null);
       const res = await fetchWithAuth(`${backendUrl}/api/profile/onboarding`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -722,6 +836,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         if (updateProfileState) {
           updateProfileState({ onboardingCompleted: true });
+        }
+        if (wasSynced !== 'true') {
+          // Generate initial personalized nutrition & 3D workout plan via centralized backend service
+          fetchWithAuth(`${backendUrl}/api/health/generate-plan`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'MEAL_AND_WORKOUT',
+              promptNotes: 'Initial personalized plan generated from onboarding survey',
+              activate: true,
+            }),
+          }).catch(() => {});
         }
         return true;
       } else {
@@ -811,8 +937,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn('[AppContext] Failed saving survey assessment locally:', err?.message);
     }
 
-    // Write-through to server
-    syncSurveyAssessmentToBackend(assessment).catch(() => {});
+    // Write-through to server and refresh personalized plan once saved
+    syncSurveyAssessmentToBackend(assessment)
+      .then((synced) => {
+        if (synced) {
+          fetchActivePlan().catch(() => {});
+        }
+      })
+      .catch(() => {});
   };
 
   const workoutToSessionAndItem = useCallback((w: WorkoutActivityData): { session: ActivitySession; item: DailyActivityItem } => {
@@ -983,6 +1115,114 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [openWorkoutActivity, syncChatWorkoutMessages, triggerHaptic]
   );
 
+  const applyMasterPlanToState = useCallback(
+    (masterPlan: MasterPlanDetails | null, workoutActivity?: WorkoutActivityData | null) => {
+      if (!masterPlan) return;
+      setActiveMasterPlan(masterPlan);
+
+      const targets = masterPlan.nutrition_targets;
+      if (targets && targets.daily_calories > 0) {
+        setTodaysNutrition((prev) => ({
+          ...prev,
+          caloriesTarget: Math.round(targets.daily_calories),
+          proteinTarget: Math.round(targets.protein_g || prev.proteinTarget),
+          carbsTarget: Math.round(targets.carbs_g || prev.carbsTarget),
+          fatTarget: Math.round(targets.fat_g || prev.fatTarget),
+          fiberTarget: Math.round(targets.fiber_g || prev.fiberTarget),
+        }));
+        if (targets.water_ml && targets.water_ml >= 500) {
+          setWaterTargetMl(Math.round(targets.water_ml));
+        }
+      }
+
+      if (workoutActivity && workoutActivity.exercises?.length > 0) {
+        setLatestWorkoutActivity(workoutActivity);
+        openWorkoutActivity(workoutActivity, false);
+      }
+    },
+    [openWorkoutActivity]
+  );
+
+  const buildActivitiesFromMasterPlan = useCallback(
+    (
+      planId: string,
+      details: MasterPlanDetails,
+      matchedWorkout?: WorkoutActivityData | null
+    ): { mappedActivities: DailyActivityItem[]; workoutSession: ActivitySession | null } => {
+      const todayKey = getLocalDateString();
+      const mappedActivities: DailyActivityItem[] = [];
+      let workoutSession: ActivitySession | null = null;
+
+      if (matchedWorkout && matchedWorkout.exercises?.length > 0) {
+        const converted = workoutToSessionAndItem(matchedWorkout);
+        workoutSession = converted.session;
+        mappedActivities.push(
+          completionsByDateRef.current[todayKey]?.[converted.item.id]
+            ? { ...converted.item, completed: true }
+            : converted.item
+        );
+      } else if (details.workout_plan?.weekly_schedule?.[0]?.exercises?.length) {
+        const day0 = details.workout_plan.weekly_schedule[0];
+        workoutSession = {
+          id: `workout_${planId}_day1`,
+          title: details.workout_plan.plan_title || day0.focus || "Today's Workout",
+          subtitle: details.personalization?.reasoning_summary || 'Tailored 3D workout',
+          timeSlot: day0.day || 'Day 1',
+          durationMinutes: day0.duration_minutes || 30,
+          intensity: 'Moderate',
+          trainerName: 'Coach Mack',
+          tags: [day0.focus || 'Strength', `${day0.exercises.length} 3D Moves`],
+          steps: day0.exercises.map((ex) => ({
+            title: ex.name,
+            sourceId: ex.sourceId,
+            targetMuscle: ex.muscle_group,
+            sets: ex.sets,
+            durationSeconds: 180,
+            restSeconds: ex.rest_seconds,
+            instructions: ex.instructions || `${ex.sets} sets × ${ex.reps}`,
+            postureTip: ex.safety_cues?.[0] || 'Keep controlled breathing and form.',
+            thumbPath: ex.thumbPath,
+            gifPath: ex.gifPath,
+          })),
+        };
+        const actId = `activity_plan_${planId}_workout`;
+        mappedActivities.push({
+          id: actId,
+          title: details.workout_plan.plan_title || day0.focus || 'Daily Workout Routine',
+          category: 'movement',
+          description: `${day0.exercises.length} verified 3D exercises · ${day0.focus}`,
+          iconName: 'dumbbell',
+          duration: `${day0.duration_minutes || 30} min`,
+          calories: 220,
+          completed: Boolean(completionsByDateRef.current[todayKey]?.[actId]),
+          time: day0.day || 'Today',
+          tags: ['3D Verified', day0.focus || 'Workout'],
+        });
+      }
+
+      if (details.meal_plan?.meals?.length) {
+        for (const meal of details.meal_plan.meals) {
+          const actId = `activity_plan_${planId}_${meal.meal_id || meal.meal_type}`;
+          mappedActivities.push({
+            id: actId,
+            title: meal.name,
+            category: 'nutrition',
+            description: `${meal.nutrition.calories} kcal · ${meal.nutrition.protein_g}g P · ${meal.nutrition.carbs_g}g C · ${meal.nutrition.fat_g}g F`,
+            iconName: 'utensils',
+            duration: meal.prep_time_minutes ? `${meal.prep_time_minutes} min prep` : 'Meal',
+            calories: meal.nutrition.calories,
+            completed: Boolean(completionsByDateRef.current[todayKey]?.[actId]),
+            time: meal.suggested_time || meal.meal_type || 'Today',
+            tags: ['IFCT/USDA Verified', meal.meal_type],
+          });
+        }
+      }
+
+      return { mappedActivities, workoutSession };
+    },
+    [workoutToSessionAndItem]
+  );
+
   const fetchActivePlan = useCallback(async () => {
     setActivitiesStatus('loading');
     setFeaturedWorkoutStatus('loading');
@@ -994,63 +1234,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchLatestWorkoutActivitiesApi(1).catch(() => []),
       ]);
 
-      if (latestWorkouts && latestWorkouts.length > 0 && latestWorkouts[0]?.exercises?.length > 0) {
-        const { session, item } = workoutToSessionAndItem(latestWorkouts[0]);
-        const todayKey = getLocalDateString();
-        const hydratedItem = {
-          ...item,
-          completed: Boolean(completionsByDateRef.current[todayKey]?.[item.id]),
-        };
-        setFeaturedWorkout(session);
-        setActivities([hydratedItem]);
-        setMetrics(computeProgressMetrics(pedometerService.getState().steps, [hydratedItem]));
-        setActivitiesStatus('ready');
-        setFeaturedWorkoutStatus('ready');
-        setMetricsStatus('ready');
-        return;
+      const matchedWorkout =
+        latestWorkouts && latestWorkouts.length > 0 && latestWorkouts[0]?.exercises?.length > 0
+          ? latestWorkouts[0]
+          : null;
+      if (matchedWorkout) {
+        setLatestWorkoutActivity(matchedWorkout);
       }
 
       if (planRes.ok) {
         const data = await planRes.json();
         if (data.success && data.plan) {
           const plan = data.plan;
-          const todayWorkout = plan.planDetails?.days?.[0]?.workout;
-          if (todayWorkout) {
-            const session: ActivitySession = {
-              id: `workout_${plan.id}_today`,
-              title: todayWorkout.title || 'Today’s Workout',
-              subtitle: 'Tailored for your goal',
-              timeSlot: 'Morning',
-              durationMinutes: todayWorkout.duration_minutes || 30,
-              intensity: 'Moderate',
-              trainerName: 'Coach Mack',
-              tags: todayWorkout.tags || ['Strength', 'Core'],
-              steps: (todayWorkout.exercises || []).map((ex: any) => ({
-                title: ex.name,
-                durationSeconds: 180,
-                instructions: ex.sets_and_reps || `${ex.sets || 3} sets of ${ex.reps || 10} reps`,
-                postureTip: 'Maintain steady breathing and keep your core braced.',
-              })),
-            };
-            setFeaturedWorkout(session);
+          const details =
+            plan.planDetails && typeof plan.planDetails === 'object'
+              ? (plan.planDetails as MasterPlanDetails)
+              : null;
 
+          if (details && (details.meal_plan || details.workout_plan || details.nutrition_targets)) {
+            applyMasterPlanToState(details, null);
+            const { mappedActivities, workoutSession } = buildActivitiesFromMasterPlan(
+              plan.id,
+              details,
+              matchedWorkout
+            );
             const todayKey = getLocalDateString();
-            const planActivityId = `activity_plan_${plan.id}`;
-            const planActivity: DailyActivityItem = {
-              id: planActivityId,
-              title: todayWorkout.title || 'Daily Workout Routine',
-              category: 'movement',
-              description: 'Customized daily routine prescribed by Coach Mack',
-              iconName: 'dumbbell',
-              duration: `${todayWorkout.duration_minutes || 30} min`,
-              calories: todayWorkout.estimated_calories || 250,
-              completed: Boolean(completionsByDateRef.current[todayKey]?.[planActivityId]),
-              time: '08:00 AM',
-              tags: todayWorkout.tags || ['Strength'],
-            };
-            setActivities([planActivity]);
-            setMetrics(computeProgressMetrics(pedometerService.getState().steps, [planActivity]));
-          } else if (Array.isArray(plan.items) && plan.items.length > 0) {
+            const hydratedActivities = mappedActivities.map((act) => ({
+              ...act,
+              completed: Boolean(completionsByDateRef.current[todayKey]?.[act.id]),
+            }));
+            setFeaturedWorkout(workoutSession);
+            setActivities(hydratedActivities);
+            setMetrics(computeProgressMetrics(pedometerService.getState().steps, hydratedActivities));
+            setActivitiesStatus('ready');
+            setFeaturedWorkoutStatus('ready');
+            setMetricsStatus('ready');
+            return;
+          }
+
+          if (matchedWorkout) {
+            const { session, item } = workoutToSessionAndItem(matchedWorkout);
+            const hydratedItem =
+              completionsByDateRef.current[getLocalDateString()]?.[item.id] ? { ...item, completed: true } : item;
+            setFeaturedWorkout(session);
+            setActivities([hydratedItem]);
+            setMetrics(computeProgressMetrics(pedometerService.getState().steps, [hydratedItem]));
+            setActivitiesStatus('ready');
+            setFeaturedWorkoutStatus('ready');
+            setMetricsStatus('ready');
+            return;
+          }
+
+          if (Array.isArray(plan.items) && plan.items.length > 0) {
             const movementItems = plan.items.filter((i: any) => i.category === 'movement');
             const mappedActivities: DailyActivityItem[] = plan.items.map((pi: any) => ({
               id: `activity_plan_${pi.id}`,
@@ -1102,6 +1337,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
       }
+
+      if (matchedWorkout) {
+        const { session, item } = workoutToSessionAndItem(matchedWorkout);
+        const hydratedItem =
+          completionsByDateRef.current[getLocalDateString()]?.[item.id] ? { ...item, completed: true } : item;
+        setFeaturedWorkout(session);
+        setActivities([hydratedItem]);
+        setMetrics(computeProgressMetrics(pedometerService.getState().steps, [hydratedItem]));
+        setActivitiesStatus('ready');
+        setFeaturedWorkoutStatus('ready');
+        setMetricsStatus('ready');
+        return;
+      }
+
       setActivities([]);
       setFeaturedWorkout(null);
       setMetrics(computeProgressMetrics(pedometerService.getState().steps, []));
@@ -1117,12 +1366,81 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setFeaturedWorkoutStatus('error');
       setMetricsStatus('error');
     }
-  }, [workoutToSessionAndItem]);
+  }, [applyMasterPlanToState, buildActivitiesFromMasterPlan, workoutToSessionAndItem]);
+
+  const generateMasterPlan = useCallback(
+    async (params?: { mode?: MasterPlanGenerationMode; notes?: string }): Promise<MasterPlanDetails | null> => {
+      setIsGeneratingPlan(true);
+      try {
+        const backendUrl = getBackendBaseUrl();
+        const res = await fetchWithAuth(`${backendUrl}/api/health/generate-plan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: params?.mode || 'MEAL_AND_WORKOUT',
+            promptNotes: params?.notes || undefined,
+            activate: true,
+          }),
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          console.warn('[AppContext] generateMasterPlan HTTP error:', res.status, errText);
+          return null;
+        }
+        const data = await res.json();
+        if (data.success && data.masterPlan) {
+          const details = data.masterPlan as MasterPlanDetails;
+          const generatedWorkout = (data.workoutActivity || null) as WorkoutActivityData | null;
+          applyMasterPlanToState(details, generatedWorkout);
+          const { mappedActivities, workoutSession } = buildActivitiesFromMasterPlan(
+            data.plan?.id || `plan_${Date.now()}`,
+            details,
+            generatedWorkout
+          );
+          if (workoutSession) setFeaturedWorkout(workoutSession);
+          setActivities(mappedActivities);
+          setMetrics(computeProgressMetrics(pedometerService.getState().steps, mappedActivities));
+          setActivitiesStatus('ready');
+          setFeaturedWorkoutStatus('ready');
+          setMetricsStatus('ready');
+          triggerHaptic('success');
+          return details;
+        }
+      } catch (err: any) {
+        console.warn('[AppContext] generateMasterPlan failed:', err?.message);
+      } finally {
+        setIsGeneratingPlan(false);
+      }
+      return null;
+    },
+    [applyMasterPlanToState, buildActivitiesFromMasterPlan, triggerHaptic]
+  );
+
+  // Listen for live LiveKit voice events (workout_activity and plan_draft generated during calls)
+  useEffect(() => {
+    const unsub = livekitVoiceClient.onDataEvent((event) => {
+      if (event.type === 'workout_activity' && event.workoutActivity) {
+        setLatestWorkoutActivity(event.workoutActivity);
+        openWorkoutActivity(event.workoutActivity, false);
+      } else if (event.type === 'plan_draft') {
+        if (event.plan?.planDetails) {
+          applyMasterPlanToState(event.plan.planDetails, event.workoutActivity || null);
+        }
+        fetchActivePlan().catch(() => {});
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, [applyMasterPlanToState, fetchActivePlan, openWorkoutActivity]);
 
   // One-time startup initialization (migrations, keep-alive, chat & meals restore)
   useEffect(() => {
     async function initAppStorage() {
       await AppStorage.runOneTimeMigration().catch(() => {});
+      await hydratePermanentMedia().catch(() => {});
+      syncMediaWithDatabase().catch(() => {});
+      fetchAvatarsFromDatabase().catch(() => {});
 
       try {
         const restoredMeals = await AppStorage.getTodaysMeals<MealAnalysisResult>([]);
@@ -1201,6 +1519,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
             let workoutActivity = m.workoutActivity || localMatch?.workoutActivity;
             const mealChart = m.mealChart || localMatch?.mealChart;
+            const mealRecommendation = m.mealRecommendation || localMatch?.mealRecommendation;
             const mealClarification = m.mealClarification || localMatch?.mealClarification;
             const loggedMeal = m.loggedMeal || localMatch?.loggedMeal;
             const loggedSleep = m.loggedSleep || localMatch?.loggedSleep;
@@ -1251,6 +1570,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               tsIso: !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined,
               ...(workoutActivity ? { workoutActivity } : {}),
               ...(mealChart ? { mealChart } : {}),
+              ...(mealRecommendation ? { mealRecommendation } : {}),
               ...(mealClarification ? { mealClarification } : {}),
               ...(loggedMeal ? { loggedMeal } : {}),
               ...(loggedSleep ? { loggedSleep } : {}),
@@ -1280,6 +1600,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               const live = liveMap.get(rm.id);
               const workoutActivity = rm.workoutActivity || live?.workoutActivity;
               const mealChart = rm.mealChart || live?.mealChart;
+              const mealRecommendation = rm.mealRecommendation || live?.mealRecommendation;
               const mealClarification = rm.mealClarification || live?.mealClarification;
               const loggedMeal = rm.loggedMeal || live?.loggedMeal;
               const loggedSleep = rm.loggedSleep || live?.loggedSleep;
@@ -1289,6 +1610,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ...rm,
                 ...(workoutActivity ? { workoutActivity } : {}),
                 ...(mealChart ? { mealChart } : {}),
+                ...(mealRecommendation ? { mealRecommendation } : {}),
                 ...(mealClarification ? { mealClarification } : {}),
                 ...(loggedMeal ? { loggedMeal } : {}),
                 ...(loggedSleep ? { loggedSleep } : {}),
@@ -1509,9 +1831,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 const { StepPersistenceService } = await import('../features/activity/services/stepPersistenceService');
                 for (const snap of bundle.weeklySnapshots) {
                   if (!snap?.local_date) continue;
+                  const snapDate = String(snap.local_date).slice(0, 10);
+                  if (snapDate === today && Platform.OS === 'android') {
+                    const existingToday = await StepPersistenceService.getDailySummary(today);
+                    if (existingToday && existingToday.source === 'device') {
+                      continue;
+                    }
+                  }
                   const sSteps = Number(snap.steps || 0);
                   await StepPersistenceService.saveDailySummary({
-                    date: String(snap.local_date).slice(0, 10),
+                    date: snapDate,
                     steps: sSteps,
                     stepGoal: Number(snap.step_goal || 10000),
                     distanceMeters: Math.round(sSteps * 0.74),
@@ -1633,13 +1962,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Push current today's steps & flush outbox now that auth session & hydration completed
         try {
           const summary = await pedometerService.getCurrentTodaySummary();
+          const isNativeHardware = Platform.OS === 'android' && summary?.trackingEngine === 'hardware' && summary.steps > 0;
           if (summary && (summary.steps > 0 || summary.idleMinutesToday > 0)) {
             await syncService.recordSteps(
               summary.steps,
               summary.stepGoal,
               summary.date,
               summary.idleMinutesToday,
-              summary.longestIdleMinutes
+              summary.longestIdleMinutes,
+              isNativeHardware
+                ? { forceAuthoritative: true, activeMinutes: summary.activeMinutes }
+                : undefined
             );
           }
           await syncService.flush();
@@ -1704,30 +2037,80 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           console.warn('[AppContext] Error syncing widget state on foreground:', e);
         }
 
-        // Daily health snapshot sync to server on app open
+        // Cross-check permanently stored images with database on foreground resume
+        syncMediaWithDatabase().catch(() => {});
+
+        // Daily health snapshot sync to server on app open, then refresh latest cloud state across devices
         pedometerService.refreshBatteryOptimizationStatus().catch(() => {});
         const activeId = userProfile.id || authProfile?.id;
         if (activeId) {
           try {
             const summary = await pedometerService.getCurrentTodaySummary();
+            const isNativeHardware =
+              Platform.OS === 'android' && summary?.trackingEngine === 'hardware' && summary.steps > 0;
             if (summary && (summary.steps > 0 || summary.idleMinutesToday > 0)) {
               await syncService.recordSteps(
                 summary.steps,
                 summary.stepGoal,
                 summary.date,
                 summary.idleMinutesToday,
-                summary.longestIdleMinutes
+                summary.longestIdleMinutes,
+                isNativeHardware
+                  ? { forceAuthoritative: true, activeMinutes: summary.activeMinutes }
+                  : undefined
               );
             }
           } catch {}
+          await syncService.flush().catch(() => {});
           HealthSyncService.syncDailySnapshot(activeId).catch(() => {});
+          if (Date.now() - lastCloudRefreshAtRef.current > 8000) {
+            refreshTodayDataFromCloud().catch(() => {});
+          }
         }
       }
     };
 
     const sub = AppState.addEventListener('change', handleAppStateChange);
-    return () => sub.remove();
-  }, [userProfile.id, authProfile?.id, waterTargetMl]);
+
+    // Web & multi-device parity: refresh on browser tab focus / visibility return and periodic active interval
+    let webInterval: ReturnType<typeof setInterval> | null = null;
+    const handleWebFocus = () => {
+      if (Date.now() - lastCloudRefreshAtRef.current > 8000) {
+        syncService.flush().catch(() => {});
+        refreshTodayDataFromCloud().catch(() => {});
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        handleWebFocus();
+      }
+    };
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.addEventListener('focus', handleWebFocus);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+      }
+      webInterval = setInterval(() => {
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+          if (Date.now() - lastCloudRefreshAtRef.current > 20000) {
+            refreshTodayDataFromCloud().catch(() => {});
+          }
+        }
+      }, 25000);
+    }
+
+    return () => {
+      sub.remove();
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleWebFocus);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+        }
+      }
+      if (webInterval) clearInterval(webInterval);
+    };
+  }, [userProfile.id, authProfile?.id, waterTargetMl, refreshTodayDataFromCloud]);
 
 
   const setUserMood = (mood: CheckInMood) => {
@@ -1780,11 +2163,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentLocalDate((prev) => {
         if (prev !== actualToday) {
           const todayMap = completionsByDateRef.current[actualToday] || {};
-          setActivities((acts) => {
-            const updated = acts.map((act) => ({ ...act, completed: Boolean(todayMap[act.id]) }));
-            setMetrics(computeProgressMetrics(pedometerService.getState().steps, updated));
-            return updated;
-          });
+          pedometerService.getCurrentTodaySummary().then((summary) => {
+            setPedometerState(summary);
+            setActivities((acts) => {
+              const updated = acts.map((act) => ({ ...act, completed: Boolean(todayMap[act.id]) }));
+              setMetrics(computeProgressMetrics(summary.steps, updated));
+              return updated;
+            });
+          }).catch(() => {});
           return actualToday;
         }
         return prev;
@@ -1984,6 +2370,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     tsIso: completedAtIso,
                     workoutActivity: res.workoutActivity,
                     mealChart: res.mealChart,
+                    mealRecommendation: res.mealRecommendation,
                     mealClarification: res.mealClarification,
                     loggedMeal: res.loggedMeal,
                     loggedSleep: res.loggedSleep,
@@ -2003,6 +2390,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               timestampIso: completedAtIso,
               workoutActivity: res.workoutActivity,
               mealChart: res.mealChart,
+              mealRecommendation: res.mealRecommendation,
               mealClarification: res.mealClarification,
               loggedMeal: res.loggedMeal,
               loggedSleep: res.loggedSleep,
@@ -2021,6 +2409,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let fallbackSuggestions: string[] = [];
       let fallbackWorkout: WorkoutActivityData | undefined;
       let fallbackMealChart: ChatMessage['mealChart'];
+      let fallbackMealRec: MealRecommendationData | undefined;
       let fallbackClarification: MealClarificationData | undefined;
       let fallbackLoggedMeal: MealAnalysisResult | undefined;
       let fallbackLoggedSleep: LoggedSleepPayload | undefined;
@@ -2042,6 +2431,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             fallbackText = directRes.text;
             fallbackWorkout = directRes.workoutActivity;
             fallbackMealChart = directRes.mealChart;
+            fallbackMealRec = directRes.mealRecommendation;
             fallbackClarification = directRes.mealClarification;
             fallbackLoggedMeal = directRes.loggedMeal;
             fallbackLoggedSleep = directRes.loggedSleep;
@@ -2079,6 +2469,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 tsIso: fallbackIso,
                 workoutActivity: fallbackWorkout,
                 mealChart: fallbackMealChart,
+                mealRecommendation: fallbackMealRec,
                 mealClarification: fallbackClarification,
                 loggedMeal: fallbackLoggedMeal,
                 loggedSleep: fallbackLoggedSleep,
@@ -2098,6 +2489,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           timestampIso: fallbackIso,
           workoutActivity: fallbackWorkout,
           mealChart: fallbackMealChart,
+          mealRecommendation: fallbackMealRec,
           mealClarification: fallbackClarification,
           loggedMeal: fallbackLoggedMeal,
           loggedSleep: fallbackLoggedSleep,
@@ -2108,6 +2500,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsCoachTyping(false);
       triggerHaptic('selection');
     }
+  };
+
+  const logRecommendedMeal = async (meal: MealRecommendationItem): Promise<void> => {
+    const rawType = String(meal.mealType || 'lunch').toLowerCase();
+    const normalizedType: MealType =
+      rawType.includes('breakfast')
+        ? 'breakfast'
+        : rawType.includes('dinner')
+        ? 'dinner'
+        : rawType.includes('snack')
+        ? 'snack'
+        : 'lunch';
+
+    const totalMacroCal = Math.max(1, meal.proteinGrams * 4 + meal.carbsGrams * 4 + meal.fatGrams * 9);
+    const result: MealAnalysisResult = {
+      id: `meal_${meal.id}_${getLocalDateString()}`,
+      userId: userProfile.id || authProfile?.id || '',
+      mealName: meal.name,
+      mealType: normalizedType,
+      timestamp: new Date().toISOString(),
+      recognitionConfidence: 1.0,
+      foods: (meal.ingredients || []).map((ing, idx) => ({
+        id: `ing_${meal.id}_${idx}`,
+        name: ing.name,
+        estimatedWeightGrams: Math.round(ing.quantity || 100),
+        servingDescription: `${ing.quantity || 100} ${ing.unit || 'g'}`,
+        confidence: 1.0,
+        visibleIngredients: [ing.name],
+        inferredIngredients: [],
+        nutrition: {
+          calories: idx === 0 ? meal.calories : 0,
+          protein: idx === 0 ? meal.proteinGrams : 0,
+          carbs: idx === 0 ? meal.carbsGrams : 0,
+          fat: idx === 0 ? meal.fatGrams : 0,
+          fiber: idx === 0 ? meal.fiberGrams : 0,
+          sugar: 0,
+          sodium: 0,
+          potassium: 0,
+        },
+      })),
+      totalNutrition: {
+        calories: Math.round(meal.calories),
+        proteinGrams: meal.proteinGrams,
+        carbsGrams: meal.carbsGrams,
+        fatGrams: meal.fatGrams,
+        fiberGrams: meal.fiberGrams,
+        sugarGrams: 0,
+        sodiumMg: 0,
+        potassiumMg: 0,
+        proteinPercent: Math.round(((meal.proteinGrams * 4) / totalMacroCal) * 100),
+        carbsPercent: Math.round(((meal.carbsGrams * 4) / totalMacroCal) * 100),
+        fatPercent: Math.round(((meal.fatGrams * 9) / totalMacroCal) * 100),
+      },
+      micronutrients: [],
+      healthBenefits: [],
+      considerations: [],
+      coachInsight: meal.whyChosen || 'Personalized IFCT/USDA verified meal from Coach Mack.',
+      status: 'saved',
+    };
+
+    await saveMealToDiary(result);
   };
 
   const confirmMealClarification = async (
@@ -2348,6 +2801,136 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveModalState(currentTop.modal === 'livekit_call' ? null : currentTop.modal);
   };
 
+  const startPostCallPollingRef = useRef<(callId?: string) => void>(() => {});
+
+  const refreshChatHistoryFromCloud = useCallback(async () => {
+    try {
+      const { messages: remoteMessages, postCallPlanJob } = await fetchChatHistoryWithStatusFromBackend(100);
+      const recentWorkouts = await fetchLatestWorkoutActivitiesApi(15).catch(() => []);
+      if (remoteMessages.length > 0) {
+        const formatted: ChatMessage[] = remoteMessages.map((m) => {
+          const parsedDate = new Date(m.timestamp);
+          const displayTime = isNaN(parsedDate.getTime())
+            ? ''
+            : parsedDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          let workoutActivity = m.workoutActivity;
+          if (!workoutActivity && m.actionLink?.workoutId) {
+            workoutActivity = recentWorkouts.find((w: WorkoutActivityData) => w.id === m.actionLink?.workoutId);
+          }
+          const actionLink =
+            m.actionLink ||
+            (workoutActivity
+              ? { type: 'open_workout' as const, label: 'Start Guided Workout', workoutId: workoutActivity.id }
+              : undefined);
+          return {
+            id: m.id,
+            sender: m.sender,
+            text: m.text,
+            timestamp: displayTime,
+            tsIso: !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined,
+            ...(workoutActivity ? { workoutActivity } : {}),
+            ...(m.mealChart ? { mealChart: m.mealChart } : {}),
+            ...(m.mealRecommendation ? { mealRecommendation: m.mealRecommendation } : {}),
+            ...(m.mealClarification ? { mealClarification: m.mealClarification } : {}),
+            ...(m.loggedMeal ? { loggedMeal: m.loggedMeal } : {}),
+            ...(m.loggedSleep ? { loggedSleep: m.loggedSleep } : {}),
+            ...(actionLink ? { actionLink } : {}),
+            ...(Array.isArray(m.suggestions) && m.suggestions.length > 0 ? { suggestions: m.suggestions } : {}),
+          };
+        });
+        setChatMessages((prev) => {
+          const remoteIds = new Set(formatted.map((m) => m.id));
+          const localOnly = prev.filter(
+            (m) =>
+              !remoteIds.has(m.id) &&
+              m.text.trim().length > 0 &&
+              !m.text.startsWith('Error: Could not retrieve AI response')
+          );
+          const merged = [...formatted, ...localOnly]
+            .sort((a, b) => {
+              const ta = a.tsIso ? new Date(a.tsIso).getTime() : 0;
+              const tb = b.tsIso ? new Date(b.tsIso).getTime() : 0;
+              return ta && tb && ta !== tb ? ta - tb : 0;
+            })
+            .slice(-100);
+          AppStorage.setChatMessages(merged).catch(() => {});
+          return merged;
+        });
+      }
+      if (postCallPlanJob && (postCallPlanJob.status === 'processing' || postCallPlanJob.status === 'pending')) {
+        setPostCallPlanStatus({
+          callId: postCallPlanJob.callId,
+          status: 'generating',
+          label: postCallPlanJob.statusLabel || 'Generating personalized plan',
+          types: postCallPlanJob.requestedTypes || [],
+        });
+        startPostCallPollingRef.current(postCallPlanJob.callId);
+      } else if (
+        postCallPlanJob &&
+        (postCallPlanJob.status === 'completed' ||
+          postCallPlanJob.status === 'skipped' ||
+          postCallPlanJob.status === 'failed')
+      ) {
+        setPostCallPlanStatus((prev) =>
+          prev.status === 'generating' ? { status: 'idle', label: '', types: [] } : prev
+        );
+      }
+    } catch {}
+  }, []);
+
+  const startPostCallPlanPolling = useCallback(
+    (callId?: string) => {
+      if (postCallPollTimerRef.current) {
+        clearTimeout(postCallPollTimerRef.current);
+        postCallPollTimerRef.current = null;
+      }
+      let attempts = 0;
+      const MAX_ATTEMPTS = 26;
+
+      const pollOnce = async () => {
+        attempts += 1;
+        const job: PostCallPlanJobDTO | null = await fetchPostCallPlanStatusApi(callId);
+        if (job && (job.status === 'processing' || job.status === 'pending')) {
+          setPostCallPlanStatus({
+            callId: job.callId,
+            status: 'generating',
+            label: job.statusLabel || 'Generating personalized plan',
+            types: job.requestedTypes || [],
+          });
+          if (attempts < MAX_ATTEMPTS) {
+            postCallPollTimerRef.current = setTimeout(pollOnce, 1500);
+          }
+          return;
+        }
+        if (job && job.status === 'completed') {
+          await refreshChatHistoryFromCloud();
+          await fetchActivePlan().catch(() => {});
+          setPostCallPlanStatus({ status: 'idle', label: '', types: [] });
+          triggerHaptic('success');
+          return;
+        }
+        if (job && (job.status === 'skipped' || job.status === 'failed')) {
+          setPostCallPlanStatus({ status: 'idle', label: '', types: [] });
+          await refreshChatHistoryFromCloud();
+          return;
+        }
+        if (attempts < 5) {
+          postCallPollTimerRef.current = setTimeout(pollOnce, 1100);
+        } else {
+          setPostCallPlanStatus({ status: 'idle', label: '', types: [] });
+          await refreshChatHistoryFromCloud();
+        }
+      };
+
+      postCallPollTimerRef.current = setTimeout(pollOnce, 400);
+    },
+    [refreshChatHistoryFromCloud, fetchActivePlan, triggerHaptic]
+  );
+
+  useEffect(() => {
+    startPostCallPollingRef.current = startPostCallPlanPolling;
+  }, [startPostCallPlanPolling]);
+
   const expandActiveLiveKitCall = () => {
     if (!activeLiveKitCall) return;
     triggerHaptic('selection');
@@ -2361,7 +2944,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     voiceClient.endSession();
     livekitVoiceClient.disconnect();
     if (endingCallId) {
-      AICallService.endCall(endingCallId).catch(() => {});
+      AICallService.endCall(endingCallId, userProfile.id)
+        .then((res) => {
+          const job = res?.postCallPlanJob;
+          if (job && (job.status === 'processing' || job.status === 'pending')) {
+            setPostCallPlanStatus({
+              callId: job.callId || endingCallId,
+              status: 'generating',
+              label: job.statusLabel || 'Generating personalized plan',
+              types: job.requestedTypes || [],
+            });
+          }
+          startPostCallPlanPolling(endingCallId);
+        })
+        .catch(() => {
+          startPostCallPlanPolling(endingCallId);
+        });
     }
     try {
       Speech.stop().catch(() => {});
@@ -2374,9 +2972,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveTabState(currentTop.tab);
       setActiveModalState(currentTop.modal === 'livekit_call' ? null : currentTop.modal);
     }
-    // Sync any meals, water, sleep, or workout plans logged during the call from Postgres
+    // Sync any meals, water, sleep, chat plans & active plans logged during the call from Postgres
     setTimeout(() => {
       refreshTodayDataFromCloud().catch(() => {});
+      refreshChatHistoryFromCloud().catch(() => {});
       fetchActivePlan().catch(() => {});
     }, 350);
   };
@@ -2596,6 +3195,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleActivityCompletion,
         featuredWorkout,
         featuredWorkoutStatus,
+        activeMasterPlan,
+        isGeneratingPlan,
+        latestWorkoutActivity,
+        generateMasterPlan,
         metrics,
         metricsStatus,
         fetchActivePlan,
@@ -2614,7 +3217,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateMealPortion,
         chatMessages,
         isCoachTyping,
+        postCallPlanStatus,
+        refreshChatHistoryFromCloud,
         sendChatMessage,
+        logRecommendedMeal,
         confirmMealClarification,
         isVoiceActive,
         setIsVoiceActive,

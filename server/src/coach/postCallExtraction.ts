@@ -5,6 +5,7 @@ import { HealthMemoryEngine } from '../services/healthMemoryEngine.js';
 import { CoachContextService } from '../services/coachContextService.js';
 import { ProfileFactEntity } from '../types/healthMemory.js';
 import { TranscriptRetentionJob } from './memory/retentionJob.js';
+import { PostCallPlanService } from './postCallPlanService.js';
 
 export interface TranscriptTurn {
   callId: string;
@@ -463,6 +464,11 @@ export async function processCallExtraction(
         console.warn(`[postCallExtraction] Event-driven retention notice:`, retErr?.message || retErr);
       }
     }
+
+    // Trigger post-call workout/diet plan delivery to Coach Chat asynchronously
+    await PostCallPlanService.preScanAndTrigger(callId, userId).catch((pErr: any) => {
+      console.warn(`[postCallExtraction] Post-call plan trigger notice:`, pErr?.message || pErr);
+    });
 
     return { job, result };
   } catch (err: any) {

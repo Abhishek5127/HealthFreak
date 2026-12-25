@@ -17,6 +17,7 @@ export interface StepSummary {
   waterIntakeMl?: number;
   waterTargetMl?: number;
   source: 'device' | 'manual' | 'cloud';
+  forceAuthoritative?: boolean;
   updatedAt: string;
 }
 

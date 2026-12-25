@@ -11,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { CheckInMood } from '../../types';
 import { RemoteAssets } from '../../constants/remoteAssets';
+import { useMediaUri } from '../../services/mediaCacheService';
 
 export const MOOD_IMAGES: Record<CheckInMood, { uri: string }> = {
   energized: { uri: RemoteAssets.userMood.energized },
@@ -20,10 +21,37 @@ export const MOOD_IMAGES: Record<CheckInMood, { uri: string }> = {
   tense: { uri: RemoteAssets.userMood.tense },
 };
 
+const MOOD_ASSET_KEYS: Record<CheckInMood, string> = {
+  energized: 'mood.energized',
+  lowEnergy: 'mood.lowEnergy',
+  balanced: 'mood.balanced',
+  calm: 'mood.calm',
+  tense: 'mood.tense',
+};
+
 interface CharacterProps {
   size?: number;
   animate?: boolean;
 }
+
+export const MoodThumbnailImage: React.FC<{
+  mood: CheckInMood;
+  style?: any;
+}> = ({ mood, style }) => {
+  const resolvedUri = useMediaUri(
+    MOOD_ASSET_KEYS[mood] || 'mood.energized',
+    (MOOD_IMAGES[mood] || MOOD_IMAGES.energized).uri
+  );
+
+  return (
+    <Image
+      source={{ uri: resolvedUri }}
+      style={style}
+      contentFit="contain"
+      cachePolicy="memory-disk"
+    />
+  );
+};
 
 export const MoodCharacterImage: React.FC<{
   mood: CheckInMood;
@@ -62,13 +90,16 @@ export const MoodCharacterImage: React.FC<{
     ],
   }));
 
-  const source = MOOD_IMAGES[mood] || MOOD_IMAGES.energized;
+  const resolvedUri = useMediaUri(
+    MOOD_ASSET_KEYS[mood] || 'mood.energized',
+    (MOOD_IMAGES[mood] || MOOD_IMAGES.energized).uri
+  );
 
   if (!animate) {
     return (
       <View style={[styles.container, { width: size, height: size }]}>
         <Image
-          source={source}
+          source={{ uri: resolvedUri }}
           style={{ width: size, height: size }}
           contentFit="contain"
           cachePolicy="memory-disk"
@@ -81,7 +112,7 @@ export const MoodCharacterImage: React.FC<{
   return (
     <Animated.View style={[styles.container, { width: size, height: size }, animatedStyle]}>
       <Image
-        source={source}
+        source={{ uri: resolvedUri }}
         style={{ width: size, height: size }}
         contentFit="contain"
         cachePolicy="memory-disk"

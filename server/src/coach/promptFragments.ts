@@ -110,7 +110,7 @@ export interface PromptBuildOptions {
   recentOpener?: string;
   recentOpeners?: string[];
   hasWorkoutCard?: boolean;
-  uiCardMode?: 'workout' | 'meal_clarification';
+  uiCardMode?: 'workout' | 'meal_clarification' | 'meal_recommendation';
   customStyleRule?: string;
   extraDirective?: string;
   exerciseCatalog?: string;
@@ -648,6 +648,12 @@ An interactive Workout Activity card is ALREADY attached right below your messag
         ? `\n\n<ui_card_override>
 An interactive Portion Picker UI card with count buttons is ALREADY attached right below your message.
 - Reply in ONE short, warm sentence (maximum 15 words) asking the missing portion count so they can tap the buttons below.
+</ui_card_override>`
+        : activeCardMode === 'meal_recommendation'
+        ? `\n\n<ui_card_override>
+An interactive Food / Meal Recommendation UI card is ALREADY attached right below your message displaying every meal name, ingredients, prep time, swaps, and verified IFCT/USDA macros.
+- Strictly reply in ONE short, warm sentence (maximum 16 words total), such as "Here is a tasty high-protein meal tailored to your goals!"
+- Strictly DO NOT list dish names, ingredients, cooking steps, calories, or bullet lists in text.
 </ui_card_override>`
         : customStyleRule
         ? `\n\n<ui_card_override>\n${customStyleRule}\n</ui_card_override>`

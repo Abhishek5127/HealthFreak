@@ -21,6 +21,10 @@ class SupabaseDb {
     }
     static testPoolActive = false;
     static idleColumnsEnsured = false;
+    static masterPlanColumnsEnsured = false;
+    static avatarsCatalogEnsured = false;
+    static appMediaAssetsEnsured = false;
+    static postCallPlanJobsEnsured = false;
     static async ensureIdleColumns() {
         if (this.idleColumnsEnsured)
             return;
@@ -35,6 +39,169 @@ class SupabaseDb {
         }
         catch (err) {
             console.warn('[SupabaseDb.ensureIdleColumns] warning:', err.message);
+        }
+    }
+    static async ensureMasterPlanColumns() {
+        if (this.masterPlanColumnsEnsured)
+            return;
+        const p = this.getPool();
+        if (!p)
+            return;
+        try {
+            await p.query(`ALTER TABLE public.profiles
+           ADD COLUMN IF NOT EXISTS country TEXT,
+           ADD COLUMN IF NOT EXISTS state_region TEXT,
+           ADD COLUMN IF NOT EXISTS city TEXT,
+           ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'INR',
+           ADD COLUMN IF NOT EXISTS weight_pace TEXT,
+           ADD COLUMN IF NOT EXISTS custom_goal TEXT,
+           ADD COLUMN IF NOT EXISTS skin_type TEXT,
+           ADD COLUMN IF NOT EXISTS skin_concerns JSONB DEFAULT '[]'::jsonb,
+           ADD COLUMN IF NOT EXISTS sunscreen_habit TEXT,
+           ADD COLUMN IF NOT EXISTS hair_concerns JSONB DEFAULT '[]'::jsonb,
+           ADD COLUMN IF NOT EXISTS hormonal_focus JSONB DEFAULT '[]'::jsonb,
+           ADD COLUMN IF NOT EXISTS baseline_water_liters NUMERIC(4,2),
+           ADD COLUMN IF NOT EXISTS baseline_sleep_hours NUMERIC(4,2);
+         ALTER TABLE public.health_plans
+           ADD COLUMN IF NOT EXISTS plan_details JSONB DEFAULT '{}'::jsonb;
+         ALTER TABLE public.plan_versions
+           ADD COLUMN IF NOT EXISTS plan_details JSONB DEFAULT '{}'::jsonb;`);
+            this.masterPlanColumnsEnsured = true;
+        }
+        catch (err) {
+            console.warn('[SupabaseDb.ensureMasterPlanColumns] warning:', err.message);
+        }
+    }
+    static async ensurePostCallPlanJobsTable() {
+        if (this.postCallPlanJobsEnsured)
+            return;
+        const p = this.getPool();
+        if (!p)
+            return;
+        try {
+            await p.query(`CREATE TABLE IF NOT EXISTS public.post_call_plan_jobs (
+           call_id TEXT PRIMARY KEY,
+           user_id TEXT NOT NULL,
+           status TEXT NOT NULL DEFAULT 'pending',
+           requested_types JSONB NOT NULL DEFAULT '[]'::jsonb,
+           status_label TEXT NOT NULL DEFAULT '',
+           request_summary TEXT,
+           workout_message_id TEXT,
+           meal_message_id TEXT,
+           error_text TEXT,
+           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           completed_at TIMESTAMPTZ
+         );
+         CREATE INDEX IF NOT EXISTS idx_post_call_plan_jobs_user_updated
+           ON public.post_call_plan_jobs (user_id, updated_at DESC);`);
+            this.postCallPlanJobsEnsured = true;
+        }
+        catch (err) {
+            console.warn('[SupabaseDb.ensurePostCallPlanJobsTable] warning:', err.message);
+        }
+    }
+    static async ensureAvatarsCatalog() {
+        if (this.avatarsCatalogEnsured)
+            return;
+        const p = this.getPool();
+        if (!p)
+            return;
+        try {
+            await p.query(`CREATE TABLE IF NOT EXISTS public.avatars (
+           id TEXT PRIMARY KEY,
+           name TEXT NOT NULL,
+           tag TEXT NOT NULL,
+           color TEXT NOT NULL,
+           image_url TEXT NOT NULL,
+           version TEXT NOT NULL DEFAULT '1',
+           sort_order INTEGER NOT NULL DEFAULT 0,
+           is_active BOOLEAN NOT NULL DEFAULT TRUE,
+           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+         );
+         ALTER TABLE public.avatars ADD COLUMN IF NOT EXISTS version TEXT NOT NULL DEFAULT '1';
+         INSERT INTO public.avatars (id, name, tag, color, image_url, sort_order, is_active) VALUES
+           ('avatar_1', 'Vanguard', 'Strength', '#FF6243', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_1.webp', 1, TRUE),
+           ('avatar_2', 'Aria', 'Running', '#52C480', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_2.webp', 2, TRUE),
+           ('avatar_3', 'Kairo', 'Endurance', '#FF715F', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_3.webp', 3, TRUE),
+           ('avatar_4', 'Milo', 'Mindfulness', '#68BF7B', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_4.webp', 4, TRUE),
+           ('avatar_5', 'Nova', 'Agility', '#F5C542', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_5.webp', 5, TRUE),
+           ('avatar_6', 'Titan', 'Discipline', '#D99B52', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/avatars/avatar_6.webp', 6, TRUE)
+         ON CONFLICT (id) DO NOTHING;
+         UPDATE public.avatars SET is_active = FALSE WHERE id NOT IN ('avatar_1','avatar_2','avatar_3','avatar_4','avatar_5','avatar_6');
+         GRANT SELECT ON public.avatars TO anon, authenticated;`);
+            this.avatarsCatalogEnsured = true;
+        }
+        catch (err) {
+            console.warn('[SupabaseDb.ensureAvatarsCatalog] warning:', err.message);
+        }
+    }
+    static async ensureAppMediaAssetsTable() {
+        if (this.appMediaAssetsEnsured)
+            return;
+        const p = this.getPool();
+        if (!p)
+            return;
+        try {
+            await p.query(`CREATE TABLE IF NOT EXISTS public.app_media_assets (
+           asset_key TEXT PRIMARY KEY,
+           category TEXT NOT NULL,
+           image_url TEXT NOT NULL,
+           version TEXT NOT NULL DEFAULT '1',
+           is_active BOOLEAN NOT NULL DEFAULT TRUE,
+           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+         );
+         CREATE OR REPLACE FUNCTION public.touch_media_updated_at()
+         RETURNS TRIGGER AS $$
+         BEGIN
+           IF NEW.image_url IS DISTINCT FROM OLD.image_url
+              OR NEW.version IS DISTINCT FROM OLD.version
+              OR NEW.is_active IS DISTINCT FROM OLD.is_active THEN
+             NEW.updated_at = NOW();
+           END IF;
+           RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql;
+         DROP TRIGGER IF EXISTS trg_avatars_touch_updated_at ON public.avatars;
+         CREATE TRIGGER trg_avatars_touch_updated_at
+           BEFORE UPDATE ON public.avatars
+           FOR EACH ROW
+           EXECUTE FUNCTION public.touch_media_updated_at();
+         DROP TRIGGER IF EXISTS trg_app_media_touch_updated_at ON public.app_media_assets;
+         CREATE TRIGGER trg_app_media_touch_updated_at
+           BEFORE UPDATE ON public.app_media_assets
+           FOR EACH ROW
+           EXECUTE FUNCTION public.touch_media_updated_at();
+         INSERT INTO public.app_media_assets (asset_key, category, image_url, version, is_active) VALUES
+           ('mood.energized', 'mood', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/user-mood/electrified-goat-power-pose.png', '1', TRUE),
+           ('mood.lowEnergy', 'mood', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/user-mood/exhausted-sloth-on-yellow-beanbag.png', '1', TRUE),
+           ('mood.balanced', 'mood', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/user-mood/laughing-horse-balancing-a-barbell.png', '1', TRUE),
+           ('mood.calm', 'mood', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/user-mood/mystic-black-cat-meditation-pose.png', '1', TRUE),
+           ('mood.tense', 'mood', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/user-mood/stressed-out-squirrel-sticker.png', '1', TRUE),
+           ('food_scan.card', 'food_scan', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/food-scan/foodscan.png', '1', TRUE),
+           ('logo.mascotGif', 'logo', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/logo/healthfreak-logo.gif', '1', TRUE),
+           ('login_ui.fitnessDoodle', 'login_ui', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/login-ui/healthfreak-fitness-doodle-wallpaper.png', '1', TRUE),
+           ('login_ui.nutritionCollage', 'login_ui', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/login-ui/healthfreak-nutrition-doodle-collage.png', '1', TRUE),
+           ('login_ui.neonCallDoodle', 'login_ui', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/login-ui/neon-healthfreak-call-doodle-wallpaper.png', '1', TRUE),
+           ('primary_goal.skinnyToStrong', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/skinny-to-strong-fitness-transformation.png', '1', TRUE),
+           ('primary_goal.healthyTransformation', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/healthy-transformation-journey.png', '1', TRUE),
+           ('primary_goal.cutePastelSkincare', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/cute-pastel-skincare-routine-duo.png', '1', TRUE),
+           ('primary_goal.beforeAfterWellness', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/before-and-after-wellness-glow-up.png', '1', TRUE),
+           ('primary_goal.hairLossWorries', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/hair-loss-worries-with-a-healthfreak-mirror.png', '1', TRUE),
+           ('primary_goal.hormoneBalance', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/hormone-balance-before-and-after.png', '1', TRUE),
+           ('primary_goal.cheerfulChibiStretch', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/cheerful-chibi-side-stretch-duo.png', '1', TRUE),
+           ('primary_goal.mindfulWellness', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/mindful-wellness-with-healthfreak.png', '1', TRUE),
+           ('primary_goal.gutPainToGlow', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/from-gut-pain-to-healthy-glow.png', '1', TRUE),
+           ('primary_goal.cozyMentalWellness', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/cozy-mental-wellness-counseling-scene.png', '1', TRUE),
+           ('primary_goal.fitnessTransformation', 'primary_goal', 'https://tzeojqnsumumdazvwveo.supabase.co/storage/v1/object/public/app-assets/primary-goals/healthfreak-fitness-transformation.png', '1', TRUE)
+         ON CONFLICT (asset_key) DO NOTHING;
+         GRANT SELECT ON public.app_media_assets TO anon, authenticated;`);
+            this.appMediaAssetsEnsured = true;
+        }
+        catch (err) {
+            console.warn('[SupabaseDb.ensureAppMediaAssetsTable] warning:', err.message);
         }
     }
     static setPoolForTesting(testPool) {
@@ -456,6 +623,53 @@ class SupabaseDb {
         }
     }
     /**
+     * Computes YYYY-MM-DD for 1 calendar month before a given YYYY-MM-DD date.
+     */
+    static getOneMonthAgoDate(localDate) {
+        const [y, m, d] = localDate.split('-').map(Number);
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        const targetMonth = dt.getUTCMonth() - 1;
+        dt.setUTCMonth(targetMonth);
+        // Handle month-end overflow (e.g., Mar 31 -> Feb 28/29 instead of Mar 3)
+        if (dt.getUTCMonth() !== ((targetMonth % 12) + 12) % 12) {
+            dt.setUTCDate(0);
+        }
+        return dt.toISOString().slice(0, 10);
+    }
+    /**
+     * Removes habit_logs older than the 1-month retention cutoff date.
+     */
+    static async pruneHabitLogsBefore(userId, cutoffDate) {
+        const p = this.getPool();
+        if (!p)
+            return;
+        try {
+            await p.query(`DELETE FROM habit_logs WHERE user_id = $1 AND local_date < $2;`, [userId, cutoffDate]);
+        }
+        catch (err) {
+            console.warn('[SupabaseDb.pruneHabitLogsBefore] Error:', err.message);
+        }
+    }
+    /**
+     * Fetches habit completion records for a user within a local date range [startDate, endDate].
+     */
+    static async getHabitLogsForRange(userId, startDate, endDate) {
+        const p = this.getPool();
+        if (!p)
+            return [];
+        try {
+            const res = await p.query(`SELECT local_date::text AS local_date, habit_key, completed
+         FROM habit_logs
+         WHERE user_id = $1 AND local_date >= $2 AND local_date <= $3
+         ORDER BY local_date ASC;`, [userId, startDate, endDate]);
+            return res.rows || [];
+        }
+        catch (err) {
+            console.warn('[SupabaseDb.getHabitLogsForRange] Error:', err.message);
+            return [];
+        }
+    }
+    /**
      * Persists a daily habit completion state into PostgreSQL `habit_logs`.
      */
     static async upsertHabitCompletion(userId, localDate, habitKey, completed) {
@@ -506,8 +720,10 @@ class SupabaseDb {
         if (!p)
             return null;
         await this.ensureIdleColumns();
+        const cutoffDate = this.getOneMonthAgoDate(localDate);
+        await this.pruneHabitLogsBefore(userId, cutoffDate);
         try {
-            const [profileRes, todaySnapRes, historySnapRes, todayMeals, sleepRes, streakRes, habitsRes,] = await Promise.all([
+            const [profileRes, todaySnapRes, historySnapRes, todayMeals, sleepRes, streakRes, habitsRes, recentHabitsRes,] = await Promise.all([
                 p.query(`SELECT * FROM profiles WHERE id = $1 LIMIT 1;`, [userId]).catch(() => ({ rows: [] })),
                 p.query(`SELECT * FROM daily_health_snapshots WHERE user_id = $1 AND local_date = $2 LIMIT 1;`, [userId, localDate]).catch(() => ({ rows: [] })),
                 p.query(`SELECT * FROM daily_health_snapshots WHERE user_id = $1 ORDER BY local_date DESC LIMIT 7;`, [userId]).catch(() => ({ rows: [] })),
@@ -515,6 +731,7 @@ class SupabaseDb {
                 p.query(`SELECT * FROM sleep_logs WHERE user_id = $1 ORDER BY wake_time DESC LIMIT 14;`, [userId]).catch(() => ({ rows: [] })),
                 p.query(`SELECT value FROM profile_facts WHERE id = $1 LIMIT 1;`, [`fact_${userId}_streak_state`]).catch(() => ({ rows: [] })),
                 p.query(`SELECT habit_key, completed FROM habit_logs WHERE user_id = $1 AND local_date = $2;`, [userId, localDate]).catch(() => ({ rows: [] })),
+                this.getHabitLogsForRange(userId, cutoffDate, localDate),
             ]);
             return {
                 profile: profileRes.rows[0] || null,
@@ -524,6 +741,7 @@ class SupabaseDb {
                 sleepLogs: sleepRes.rows || [],
                 streakState: streakRes.rows[0]?.value || null,
                 habitLogs: habitsRes.rows || [],
+                habitHistory: recentHabitsRes || [],
             };
         }
         catch (err) {

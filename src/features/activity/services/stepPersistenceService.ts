@@ -110,13 +110,21 @@ export class StepPersistenceService {
   /**
    * Saves or updates a daily summary in persistent local history.
    */
-  public static async saveDailySummary(summary: StepSummary): Promise<void> {
+  public static async saveDailySummary(
+    summary: StepSummary,
+    forceOverwrite: boolean = false
+  ): Promise<void> {
     try {
       const history = await this.getAllHistory();
       const existing = history[summary.date];
 
-      // Safe update: don't overwrite with lower steps unless explicit manual sync
-      if (existing && existing.steps > summary.steps && summary.source === 'device') {
+      // Safe update: don't overwrite with lower steps unless explicit manual sync or authoritative hardware reconciliation
+      if (
+        !forceOverwrite &&
+        existing &&
+        existing.steps > summary.steps &&
+        summary.source === 'device'
+      ) {
         summary.steps = existing.steps;
       }
 

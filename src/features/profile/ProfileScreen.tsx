@@ -6,6 +6,7 @@ import {
   Pressable,
   Modal,
   ScrollView,
+  ActivityIndicator,
 } from 'react-native';
 import {
   ChevronRight,
@@ -25,9 +26,8 @@ import { Spacing } from '../../theme/spacing';
 import { ScreenContainer } from '../../components/common/ScreenContainer';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { LanguagePreference } from '../../types';
-import { CARTOON_AVATARS } from '../../constants/avatars';
+import { useAvatarsCatalog, normalizePresetAvatarId, AvatarPreset } from '../../constants/avatars';
 import { AppAvatar } from '../../components/common/AppAvatar';
-import { CartoonAvatarView } from '../../components/illustrations/CartoonAvatar';
 import { GlassButton } from '../../components/common/GlassButton';
 
 export const ProfileScreen: React.FC = () => {
@@ -38,12 +38,14 @@ export const ProfileScreen: React.FC = () => {
     triggerHaptic,
   } = useApp();
   const { signOut, profile: authProfile, user } = useAuth();
+  const { avatars, loading: avatarsLoading, refresh: refreshAvatars } = useAvatarsCatalog();
   const [isAvatarPickerOpen, setIsAvatarPickerOpen] = useState<boolean>(false);
 
   const displayName = authProfile?.name || userProfile.name;
   const displayEmail = authProfile?.email || user?.email || 'alex.sharma@healthfreak.com';
 
   const currentAvatarId = userProfile.avatarUrl || authProfile?.avatarUrl || 'avatar_1';
+  const normalizedCurrentId = normalizePresetAvatarId(currentAvatarId);
 
   const handleSignOut = async () => {
     triggerHaptic('impact');
@@ -57,9 +59,9 @@ export const ProfileScreen: React.FC = () => {
     updateUserProfile({ language: lang });
   };
 
-  const handleSelectAvatar = (avatarId: string) => {
+  const handleSelectAvatar = (avatar: AvatarPreset) => {
     triggerHaptic('impact');
-    updateUserProfile({ avatarUrl: avatarId });
+    updateUserProfile({ avatarUrl: avatar.id });
     setIsAvatarPickerOpen(false);
   };
 
@@ -218,9 +220,9 @@ export const ProfileScreen: React.FC = () => {
 
             <View style={styles.sheetHeader}>
               <View style={styles.sheetHeaderLeft}>
-                <Text style={styles.sheetTitle}>Choose Cartoon Avatar</Text>
+                <Text style={styles.sheetTitle}>Choose Your Avatar</Text>
                 <Text style={styles.sheetSub}>
-                  Select your favorite fictional wellness character
+                  Select from 6 studio wellness portraits
                 </Text>
               </View>
               <Pressable
@@ -236,46 +238,61 @@ export const ProfileScreen: React.FC = () => {
               contentContainerStyle={styles.avatarGridContainer}
               showsVerticalScrollIndicator={false}
             >
-              <View style={styles.avatarGrid}>
-                {CARTOON_AVATARS.map((avatar) => {
-                  const isSelected = currentAvatarId === avatar.id;
-                  return (
-                    <Pressable
-                      key={avatar.id}
-                      style={[
-                        styles.avatarCard,
-                        isSelected && styles.avatarCardSelected,
-                      ]}
-                      onPress={() => handleSelectAvatar(avatar.id)}
-                    >
-                      <View style={styles.avatarFrame}>
-                        <CartoonAvatarView
-                          id={avatar.id}
-                          size={58}
-                          bgColor="#355544"
-                        />
-                        {isSelected && (
-                          <View style={styles.selectedCheckBadge}>
-                            <Check size={11} color="#FFFFFF" strokeWidth={3} />
-                          </View>
-                        )}
-                      </View>
-                      <Text
+              {avatarsLoading && avatars.length === 0 ? (
+                <View style={styles.avatarLoadingState}>
+                  <ActivityIndicator size="small" color="#52C480" />
+                  <Text style={styles.avatarLoadingText}>Loading avatars from database...</Text>
+                </View>
+              ) : avatars.length === 0 ? (
+                <Pressable style={styles.avatarLoadingState} onPress={() => refreshAvatars()}>
+                  <Text style={styles.avatarLoadingText}>Tap to reload avatars from database</Text>
+                </Pressable>
+              ) : (
+                <View style={styles.avatarGrid}>
+                  {avatars.slice(0, 6).map((avatar) => {
+                    const isSelected =
+                      currentAvatarId === avatar.imageUrl ||
+                      currentAvatarId === avatar.id ||
+                      (!String(currentAvatarId).startsWith('http') &&
+                        normalizedCurrentId === avatar.id);
+                    return (
+                      <Pressable
+                        key={avatar.id}
                         style={[
-                          styles.avatarCardName,
-                          isSelected && styles.avatarCardNameSelected,
+                          styles.avatarCard,
+                          isSelected && styles.avatarCardSelected,
                         ]}
-                        numberOfLines={1}
+                        onPress={() => handleSelectAvatar(avatar)}
                       >
-                        {avatar.name}
-                      </Text>
-                      <View style={styles.avatarTagPill}>
-                        <Text style={styles.avatarTagText}>{avatar.tag}</Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
+                        <View style={styles.avatarFrame}>
+                          <AppAvatar
+                            avatarId={avatar.imageUrl || avatar.id}
+                            size={62}
+                            bgColor="#151D18"
+                          />
+                          {isSelected && (
+                            <View style={styles.selectedCheckBadge}>
+                              <Check size={11} color="#FFFFFF" strokeWidth={3} />
+                            </View>
+                          )}
+                        </View>
+                        <Text
+                          style={[
+                            styles.avatarCardName,
+                            isSelected && styles.avatarCardNameSelected,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {avatar.name}
+                        </Text>
+                        <View style={styles.avatarTagPill}>
+                          <Text style={styles.avatarTagText}>{avatar.tag}</Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
             </ScrollView>
           </View>
         </View>
@@ -621,6 +638,17 @@ const styles = StyleSheet.create({
   avatarTagText: {
     color: '#8E9F91',
     fontSize: 8.5,
+    fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  avatarLoadingState: {
+    paddingVertical: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  avatarLoadingText: {
+    color: '#8E9F91',
+    fontSize: 12.5,
     fontFamily: Typography.fontFamilies.sansMedium,
   },
 });

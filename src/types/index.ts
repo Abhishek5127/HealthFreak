@@ -269,6 +269,51 @@ export interface MealChartData {
   days: MealChartDay[];
 }
 
+export interface MealRecommendationIngredient {
+  name: string;
+  quantity: number;
+  unit: string;
+  verified_source?: 'IFCT_2017_OR_USDA' | 'estimated';
+}
+
+export interface MealRecommendationItem {
+  id: string;
+  mealType: string;
+  suggestedTime: string;
+  name: string;
+  description: string;
+  cuisine: string;
+  servings: number;
+  prepTimeMinutes: number;
+  calories: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+  fiberGrams: number;
+  ingredients: MealRecommendationIngredient[];
+  instructions: string[];
+  whyChosen: string;
+  substitutions: string[];
+  tags: string[];
+}
+
+export interface MealRecommendationData {
+  id: string;
+  title: string;
+  subtitle: string;
+  goal: string;
+  dietType: string;
+  locationContext: string;
+  totalCalories: number;
+  totalProteinGrams: number;
+  totalCarbsGrams: number;
+  totalFatGrams: number;
+  totalFiberGrams: number;
+  meals: MealRecommendationItem[];
+  safetyNotes: string[];
+  createdAt: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'coach';
@@ -279,6 +324,7 @@ export interface ChatMessage {
   suggestions?: string[];
   workoutActivity?: WorkoutActivityData;
   mealChart?: MealChartData;
+  mealRecommendation?: MealRecommendationData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
@@ -321,4 +367,121 @@ export interface LabReport {
   biomarkers: BiomarkerResult[];
   coachRecommendation: string;
 }
+
+export type MasterPlanGenerationMode =
+  | 'MEAL_GENERATION'
+  | 'WORKOUT_GENERATION'
+  | 'MEAL_AND_WORKOUT'
+  | 'MEAL_ADAPTATION'
+  | 'WORKOUT_ADAPTATION';
+
+export interface MasterPlanMealIngredient {
+  name: string;
+  quantity: number;
+  unit: string;
+  verified_source?: 'IFCT_2017_OR_USDA' | 'estimated';
+}
+
+export interface MasterPlanMeal {
+  meal_id: string;
+  meal_type: string;
+  suggested_time: string;
+  name: string;
+  description: string;
+  cuisine: string;
+  servings: number;
+  ingredients: MasterPlanMealIngredient[];
+  instructions: string[];
+  nutrition: {
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+    fiber_g: number;
+  };
+  prep_time_minutes: number;
+  why_this_meal: string;
+  tags: string[];
+  substitutions: string[];
+}
+
+export interface MasterPlanWorkoutExercise {
+  name: string;
+  muscle_group: string;
+  sets: number;
+  reps: string;
+  rest_seconds: number;
+  difficulty: string;
+  instructions: string;
+  safety_cues: string[];
+  exerciseId?: string;
+  sourceId?: string;
+  thumbPath?: string;
+  gifPath?: string;
+  verified3d?: boolean;
+  replacedFrom?: string;
+}
+
+export interface MasterPlanWorkoutDay {
+  day: string;
+  focus: string;
+  duration_minutes: number;
+  exercises: MasterPlanWorkoutExercise[];
+  warmup: string[];
+  cooldown: string[];
+}
+
+export interface MasterPlanDetails {
+  status: string;
+  generation_mode: MasterPlanGenerationMode;
+  language: string;
+  personalization: {
+    primary_goal: string;
+    location_context: string;
+    dietary_preference: string;
+    budget_considered: boolean;
+    health_restrictions_considered: boolean;
+    workout_context_considered: boolean;
+    reasoning_summary: string;
+  };
+  nutrition_targets: {
+    daily_calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+    fiber_g: number;
+    water_ml: number;
+    target_source: string;
+  };
+  meal_plan: {
+    plan_title: string;
+    duration_days: number;
+    meals: MasterPlanMeal[];
+    daily_totals: {
+      calories: number;
+      protein_g: number;
+      carbs_g: number;
+      fat_g: number;
+      fiber_g: number;
+    };
+    grocery_list: {
+      ingredient: string;
+      total_quantity: string;
+      used_in_meals: string[];
+    }[];
+  } | null;
+  workout_plan: {
+    plan_title: string;
+    goal: string;
+    weekly_schedule: MasterPlanWorkoutDay[];
+    progression_strategy: string;
+    recovery_recommendations: string[];
+    changes_from_previous_plan: string[];
+    safety_modifications: string[];
+  } | null;
+  safety_notes: string[];
+  assumptions: string[];
+  missing_information: string[];
+}
+
 

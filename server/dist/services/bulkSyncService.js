@@ -111,6 +111,11 @@ class BulkSyncService {
                         result.processed_events++;
                         break;
                     }
+                    case 'water_reset': {
+                        await this.resetWaterForDate(pool, userId, date);
+                        result.processed_events++;
+                        break;
+                    }
                     case 'exercise_completed': {
                         await this.upsertExerciseEvent(pool, userId, date, eventId, p);
                         result.processed_events++;
@@ -197,6 +202,8 @@ class BulkSyncService {
         const mood = data.mood || null;
         const planDayCompleted = Boolean(data.plan_day_completed);
         const source = data.source || 'device';
+        const forceAuthoritative = Boolean(data.force_authoritative);
+        const resetWater = Boolean(data.reset_water);
         await pool.query(`INSERT INTO daily_health_snapshots (
          user_id, local_date, steps, step_goal,
          calories_in, calorie_target, protein_g, carbs_g, fat_g, fiber_g,
@@ -209,7 +216,7 @@ class BulkSyncService {
          $16, $17, $18, $19, NOW(), NOW()
        )
        ON CONFLICT (user_id, local_date) DO UPDATE SET
-         steps = GREATEST(daily_health_snapshots.steps, EXCLUDED.steps),
+         steps = CASE WHEN $20 THEN EXCLUDED.steps ELSE GREATEST(daily_health_snapshots.steps, EXCLUDED.steps) END,
          step_goal = CASE WHEN EXCLUDED.step_goal > 0 THEN EXCLUDED.step_goal ELSE daily_health_snapshots.step_goal END,
          calories_in = CASE WHEN EXCLUDED.calories_in > 0 THEN EXCLUDED.calories_in ELSE daily_health_snapshots.calories_in END,
          calorie_target = CASE WHEN EXCLUDED.calorie_target > 0 THEN EXCLUDED.calorie_target ELSE daily_health_snapshots.calorie_target END,
@@ -217,9 +224,9 @@ class BulkSyncService {
          carbs_g = CASE WHEN EXCLUDED.carbs_g > 0 THEN EXCLUDED.carbs_g ELSE daily_health_snapshots.carbs_g END,
          fat_g = CASE WHEN EXCLUDED.fat_g > 0 THEN EXCLUDED.fat_g ELSE daily_health_snapshots.fat_g END,
          fiber_g = CASE WHEN EXCLUDED.fiber_g > 0 THEN EXCLUDED.fiber_g ELSE daily_health_snapshots.fiber_g END,
-         water_ml = GREATEST(daily_health_snapshots.water_ml, EXCLUDED.water_ml),
+         water_ml = CASE WHEN $21 THEN EXCLUDED.water_ml ELSE GREATEST(daily_health_snapshots.water_ml, EXCLUDED.water_ml) END,
          workouts_done = GREATEST(daily_health_snapshots.workouts_done, EXCLUDED.workouts_done),
-         active_minutes = GREATEST(daily_health_snapshots.active_minutes, EXCLUDED.active_minutes),
+         active_minutes = CASE WHEN $20 THEN EXCLUDED.active_minutes ELSE GREATEST(daily_health_snapshots.active_minutes, EXCLUDED.active_minutes) END,
          idle_minutes = GREATEST(daily_health_snapshots.idle_minutes, EXCLUDED.idle_minutes),
          longest_idle_minutes = GREATEST(daily_health_snapshots.longest_idle_minutes, EXCLUDED.longest_idle_minutes),
          weight_kg = COALESCE(EXCLUDED.weight_kg, daily_health_snapshots.weight_kg),
@@ -247,6 +254,8 @@ class BulkSyncService {
             mood,
             planDayCompleted,
             source,
+            forceAuthoritative,
+            resetWater,
         ]);
     }
     /**
@@ -264,26 +273,53 @@ class BulkSyncService {
         const workoutsDone = cs.workouts_done !== undefined ? Math.max(0, parseInt(String(cs.workouts_done), 10) || 0) : null;
         const idleMinutes = cs.idle_minutes !== undefined ? Math.max(0, parseInt(String(cs.idle_minutes), 10) || 0) : null;
         const longestIdleMinutes = cs.longest_idle_minutes !== undefined ? Math.max(0, parseInt(String(cs.longest_idle_minutes), 10) || 0) : null;
+        const forceAuthoritative = Boolean(cs.force_authoritative);
+        const waterReset = Boolean(cs.water_reset);
         await pool.query(`INSERT INTO daily_health_snapshots (
          user_id, local_date, steps, water_ml, mood, weight_kg, active_minutes, workouts_done, idle_minutes, longest_idle_minutes, synced_at, updated_at
        ) VALUES (
          $1, $2, COALESCE($3, 0), COALESCE($4, 0), $5, $6, COALESCE($7, 0), COALESCE($8, 0), COALESCE($9, 0), COALESCE($10, 0), NOW(), NOW()
        )
        ON CONFLICT (user_id, local_date) DO UPDATE SET
-         steps = CASE WHEN $3 IS NOT NULL THEN GREATEST(daily_health_snapshots.steps, $3) ELSE daily_health_snapshots.steps END,
-         water_ml = CASE WHEN $4 IS NOT NULL THEN GREATEST(daily_health_snapshots.water_ml, $4) ELSE daily_health_snapshots.water_ml END,
+         steps = CASE WHEN $3 IS NOT NULL THEN (CASE WHEN $11 THEN $3 ELSE GREATEST(daily_health_snapshots.steps, $3) END) ELSE daily_health_snapshots.steps END,
+         water_ml = CASE WHEN $4 IS NOT NULL THEN (CASE WHEN $12 THEN $4 ELSE GREATEST(daily_health_snapshots.water_ml, $4) END) ELSE daily_health_snapshots.water_ml END,
          mood = COALESCE($5, daily_health_snapshots.mood),
          weight_kg = COALESCE($6, daily_health_snapshots.weight_kg),
-         active_minutes = CASE WHEN $7 IS NOT NULL THEN GREATEST(daily_health_snapshots.active_minutes, $7) ELSE daily_health_snapshots.active_minutes END,
+         active_minutes = CASE WHEN $7 IS NOT NULL THEN (CASE WHEN $11 THEN $7 ELSE GREATEST(daily_health_snapshots.active_minutes, $7) END) ELSE daily_health_snapshots.active_minutes END,
          workouts_done = CASE WHEN $8 IS NOT NULL THEN GREATEST(daily_health_snapshots.workouts_done, $8) ELSE daily_health_snapshots.workouts_done END,
          idle_minutes = CASE WHEN $9 IS NOT NULL THEN GREATEST(daily_health_snapshots.idle_minutes, $9) ELSE daily_health_snapshots.idle_minutes END,
          longest_idle_minutes = CASE WHEN $10 IS NOT NULL THEN GREATEST(daily_health_snapshots.longest_idle_minutes, $10) ELSE daily_health_snapshots.longest_idle_minutes END,
          synced_at = NOW(),
-         updated_at = NOW();`, [userId, localDate, steps, waterMl, mood, weightKg, activeMinutes, workoutsDone, idleMinutes, longestIdleMinutes]);
+         updated_at = NOW();`, [
+            userId,
+            localDate,
+            steps,
+            waterMl,
+            mood,
+            weightKg,
+            activeMinutes,
+            workoutsDone,
+            idleMinutes,
+            longestIdleMinutes,
+            forceAuthoritative,
+            waterReset,
+        ]);
         // If weight provided in client state, update profiles table too
         if (weightKg !== null) {
             await pool.query(`UPDATE profiles SET weight_kg = $1, updated_at = NOW() WHERE id = $2;`, [weightKg, userId]);
         }
+    }
+    /**
+     * Resets all logged water entries for a specific user/date back to 0 ml.
+     */
+    static async resetWaterForDate(pool, userId, localDate) {
+        await pool.query(`DELETE FROM water_intake_logs WHERE user_id = $1 AND local_date = $2;`, [userId, localDate]);
+        await pool.query(`INSERT INTO daily_health_snapshots (user_id, local_date, water_ml, synced_at, updated_at)
+       VALUES ($1, $2, 0, NOW(), NOW())
+       ON CONFLICT (user_id, local_date) DO UPDATE SET
+         water_ml = 0,
+         synced_at = NOW(),
+         updated_at = NOW();`, [userId, localDate]);
     }
     /**
      * Idempotent water intake delta with client event_id.

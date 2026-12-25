@@ -7,6 +7,7 @@ import {
   ChatMessage,
   WorkoutActivityData,
   MealChartData,
+  MealRecommendationData,
   MealClarificationData,
   LoggedSleepPayload,
 } from '../types';
@@ -127,6 +128,7 @@ export async function askHealthCoachAI(
   signupIncomplete?: boolean;
   workoutActivity?: WorkoutActivityData;
   mealChart?: MealChartData;
+  mealRecommendation?: MealRecommendationData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
@@ -182,6 +184,7 @@ export async function askHealthCoachAI(
           signupIncomplete: Boolean(data.signupIncomplete),
           workoutActivity: data.workoutActivity || undefined,
           mealChart: data.mealChart || undefined,
+          mealRecommendation: data.mealRecommendation || undefined,
           mealClarification: data.mealClarification || undefined,
           loggedMeal: data.loggedMeal || undefined,
           loggedSleep: data.loggedSleep || undefined,
@@ -404,6 +407,7 @@ export async function streamHealthCoachAI(params: {
     };
     workoutActivity?: WorkoutActivityData;
     mealChart?: MealChartData;
+    mealRecommendation?: MealRecommendationData;
     mealClarification?: MealClarificationData;
     loggedMeal?: MealAnalysisResult;
     loggedSleep?: LoggedSleepPayload;
@@ -414,6 +418,7 @@ export async function streamHealthCoachAI(params: {
   suggestions: string[];
   workoutActivity?: WorkoutActivityData;
   mealChart?: MealChartData;
+  mealRecommendation?: MealRecommendationData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
@@ -439,6 +444,7 @@ export async function streamHealthCoachAI(params: {
       | undefined;
     let workoutActivity: WorkoutActivityData | undefined;
     let mealChart: MealChartData | undefined;
+    let mealRecommendation: MealRecommendationData | undefined;
     let mealClarification: MealClarificationData | undefined;
     let loggedMeal: MealAnalysisResult | undefined;
     let loggedSleep: LoggedSleepPayload | undefined;
@@ -462,6 +468,7 @@ export async function streamHealthCoachAI(params: {
           }
           if (data.workoutActivity) workoutActivity = data.workoutActivity;
           if (data.mealChart) mealChart = data.mealChart;
+          if (data.mealRecommendation) mealRecommendation = data.mealRecommendation;
           if (data.mealClarification) mealClarification = data.mealClarification;
           if (data.loggedMeal) loggedMeal = data.loggedMeal;
           if (data.loggedSleep) loggedSleep = data.loggedSleep;
@@ -490,6 +497,7 @@ export async function streamHealthCoachAI(params: {
         onboardingProgress,
         workoutActivity,
         mealChart,
+        mealRecommendation,
         mealClarification,
         loggedMeal,
         loggedSleep,
@@ -499,6 +507,7 @@ export async function streamHealthCoachAI(params: {
         suggestions,
         workoutActivity,
         mealChart,
+        mealRecommendation,
         mealClarification,
         loggedMeal,
         loggedSleep,
@@ -528,6 +537,7 @@ export async function streamHealthCoachAI(params: {
       signupIncomplete: fallback.signupIncomplete,
       workoutActivity: fallback.workoutActivity,
       mealChart: fallback.mealChart,
+      mealRecommendation: fallback.mealRecommendation,
       mealClarification: fallback.mealClarification,
       loggedMeal: fallback.loggedMeal,
       loggedSleep: fallback.loggedSleep,
@@ -546,6 +556,7 @@ export async function streamHealthCoachAI(params: {
         suggestions: fallback.suggestions,
         workoutActivity: fallback.workoutActivity,
         mealChart: fallback.mealChart,
+        mealRecommendation: fallback.mealRecommendation,
         mealClarification: fallback.mealClarification,
         loggedMeal: fallback.loggedMeal,
         loggedSleep: fallback.loggedSleep,
@@ -840,6 +851,17 @@ export async function streamAudioTurn(params: {
   return transcribeAndReplyAudio(base64Audio, mimeType, userName, [], lastCoachReply, '', callId, isCrisis);
 }
 
+export interface PostCallPlanJobDTO {
+  callId: string;
+  userId: string;
+  status: 'pending' | 'processing' | 'completed' | 'skipped' | 'failed';
+  requestedTypes: ('workout' | 'meal')[];
+  statusLabel: string;
+  requestSummary?: string;
+  workoutMessageId?: string;
+  mealMessageId?: string;
+}
+
 export interface RemoteChatMessageDTO {
   id: string;
   sessionId: string;
@@ -848,6 +870,7 @@ export interface RemoteChatMessageDTO {
   timestamp: string;
   workoutActivity?: WorkoutActivityData;
   mealChart?: MealChartData;
+  mealRecommendation?: MealRecommendationData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
@@ -856,16 +879,21 @@ export interface RemoteChatMessageDTO {
 }
 
 /**
- * Fetches persisted chat messages from PostgreSQL for the authenticated user.
+ * Fetches persisted chat messages + any active post-call generation status from PostgreSQL.
  */
-export async function fetchChatHistoryFromBackend(limit: number = 100): Promise<RemoteChatMessageDTO[]> {
+export async function fetchChatHistoryWithStatusFromBackend(
+  limit: number = 100
+): Promise<{ messages: RemoteChatMessageDTO[]; postCallPlanJob: PostCallPlanJobDTO | null }> {
   const backendUrl = getBackendBaseUrl();
   try {
     const res = await fetchWithAuth(`${backendUrl}/api/voice/chat/history?limit=${limit}`);
     if (res.ok) {
       const data = await res.json();
       if (data?.success && Array.isArray(data.messages)) {
-        return data.messages;
+        return {
+          messages: data.messages,
+          postCallPlanJob: data.postCallPlanJob || null,
+        };
       }
     }
   } catch (err: any) {
@@ -873,7 +901,27 @@ export async function fetchChatHistoryFromBackend(limit: number = 100): Promise<
       console.warn('[aiChatService] fetchChatHistoryFromBackend error:', err?.message || err);
     }
   }
-  return [];
+  return { messages: [], postCallPlanJob: null };
+}
+
+export async function fetchChatHistoryFromBackend(limit: number = 100): Promise<RemoteChatMessageDTO[]> {
+  const { messages } = await fetchChatHistoryWithStatusFromBackend(limit);
+  return messages;
+}
+
+export async function fetchPostCallPlanStatusApi(callId?: string): Promise<PostCallPlanJobDTO | null> {
+  const backendUrl = getBackendBaseUrl();
+  try {
+    const qs = callId ? `?callId=${encodeURIComponent(callId)}` : '';
+    const res = await fetchWithAuth(`${backendUrl}/api/voice/post-call-status${qs}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.success) {
+        return data.job || null;
+      }
+    }
+  } catch {}
+  return null;
 }
 
 /**
@@ -887,6 +935,7 @@ export async function saveChatMessageToBackend(params: {
   sessionId?: string;
   workoutActivity?: WorkoutActivityData;
   mealChart?: MealChartData;
+  mealRecommendation?: MealRecommendationData;
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
@@ -907,6 +956,7 @@ export async function saveChatMessageToBackend(params: {
         sessionId: params.sessionId,
         ...(params.workoutActivity ? { workoutActivity: params.workoutActivity } : {}),
         ...(params.mealChart ? { mealChart: params.mealChart } : {}),
+        ...(params.mealRecommendation ? { mealRecommendation: params.mealRecommendation } : {}),
         ...(params.mealClarification ? { mealClarification: params.mealClarification } : {}),
         ...(params.loggedMeal ? { loggedMeal: params.loggedMeal } : {}),
         ...(params.loggedSleep ? { loggedSleep: params.loggedSleep } : {}),

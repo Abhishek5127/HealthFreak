@@ -12,6 +12,7 @@ import Animated, {
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { RemoteAssets } from '../../constants/remoteAssets';
+import { useMediaUri } from '../../services/mediaCacheService';
 
 const FALLBACK_STATIC_LOGO = require('../../../assets/logo/HealthFreakLogoBlackbg.png');
 
@@ -34,6 +35,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   submessage,
   size = 110,
 }) => {
+  const mascotGifUri = useMediaUri('logo.mascotGif', RemoteAssets.logo.mascotGif);
   const haloScale = useSharedValue(1);
   const haloOpacity = useSharedValue(0.25);
   const textOpacity = useSharedValue(0.7);
@@ -96,7 +98,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
 
         {/* Animated GIF Logo */}
         <Image
-          source={{ uri: RemoteAssets.logo.mascotGif }}
+          source={{ uri: mascotGifUri }}
           placeholder={FALLBACK_STATIC_LOGO}
           style={{ width: size, height: size }}
           contentFit="contain"
@@ -152,10 +154,11 @@ export const LoadingCard: React.FC<{
   message?: string;
   size?: number;
 }> = ({ message = 'Syncing...', size = 64 }) => {
+  const mascotGifUri = useMediaUri('logo.mascotGif', RemoteAssets.logo.mascotGif);
   return (
     <View style={styles.cardContainer}>
       <Image
-        source={{ uri: RemoteAssets.logo.mascotGif }}
+        source={{ uri: mascotGifUri }}
         placeholder={FALLBACK_STATIC_LOGO}
         style={{ width: size, height: size }}
         contentFit="contain"

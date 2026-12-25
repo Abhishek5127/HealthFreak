@@ -17,15 +17,21 @@ function isWorkoutCreationRequest(message) {
     const m = String(message || '').toLowerCase();
     if (!m.trim())
         return false;
+    // Never hijack meal, diet, nutrition, food, skincare, or sleep chart/routine requests as workouts
+    const hasExplicitWorkoutKeyword = /\b(workout|exercise|exercises|gym|lift|lifting|weights|pushup|push-up|squat|plank|biceps?|triceps?|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|abs|core|legs?|quads?|hamstrings?|glutes?|calves|cardio|hiit|yoga|asana|meditat\w*|pranayam\w*|breath(?:ing|work)?|mindful\w*|pilates|calisthenics|stretch\w*|flexib\w*|mobility|athletic\w*|agility)\b/i.test(m);
+    const isNonWorkoutChartOrRoutine = /\b(meal|diet|food|khana|sabji|sabzi|skincare|skin\s*care|glow|nutrition|breakfast|lunch|snacks?|dinner|sleep\s*routine|bedtime\s*routine|morning\s*routine|skin\s*routine)\b/i.test(m);
+    if (isNonWorkoutChartOrRoutine && !hasExplicitWorkoutKeyword) {
+        return false;
+    }
     if (/\b(something different|another workout|another one|different routine|new workout|make another|regenerate|swap(?:\s+this|\s+out|\s+exercise|\s+it)?|replace(?:\s+this|\s+one|\s+exercise|\s+it)?)\b/i.test(m)) {
         return true;
     }
-    const hasWorkoutNoun = /\b(workout|exercise|exercises|routine|training|gym session|fitness plan|split|biceps?|triceps?|fore[- ]?arms?|forarms?|wrists?|grip|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|core|abs|waist|legs?|quads?|hamstrings?|glutes?|calves|calf|neck|cardio|hiit|push day|pull day|leg day|upper body|full body|yoga|stretch|mobility)\b/i.test(m);
+    const hasWorkoutNoun = /\b(workout|exercise|exercises|routine|training|gym session|fitness plan|split|biceps?|triceps?|fore[- ]?arms?|forarms?|wrists?|grip|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|core|abs|waist|legs?|quads?|hamstrings?|glutes?|calves|calf|neck|cardio|hiit|push day|pull day|leg day|upper body|full body|yoga|asana|meditat\w*|pranayam\w*|breath(?:ing|work)?|mindful\w*|stretch\w*|flexib\w*|mobility|athletic\w*|agility|posture)\b/i.test(m);
     const hasRequestVerb = /\b(create|make|build|generate|suggest|recommend|give|plan|design|prepare|show|want|need|chahiye|banao|batao|do|karna|karni|start|today'?s|switch to|only|just|please|try|instead)\b/i.test(m);
-    const explicitPlanPhrase = /\b(workout plan|exercise plan|recommend\s+(?:me\s+)?exercise|suggest\s+(?:me\s+)?workout|exercises?\s+(?:can i do|for me|should i)|make\s+(?:a|me)\s+(?:\w+\s+)?workout|today'?s\s+workout)\b/i.test(m);
+    const explicitPlanPhrase = /\b(workout plan|exercise plan|yoga plan|meditation plan|stretching plan|athletic plan|recommend\s+(?:me\s+)?exercise|suggest\s+(?:me\s+)?workout|exercises?\s+(?:can i do|for me|should i)|make\s+(?:a|me)\s+(?:\w+\s+)?(?:workout|yoga|meditation|stretch|routine)|today'?s\s+(?:workout|yoga|meditation|practice))\b/i.test(m);
     // Avoid triggering workout creation on pure symptom/pain questions that don't mention workout/exercise/routine/plan
     const isPureQuestionAboutPain = PAIN_SIGNAL_REGEX.test(m) &&
-        !/\b(workout|exercise|exercises|routine|plan|stretch|mobility)\b/i.test(m);
+        !/\b(workout|exercise|exercises|routine|plan|stretch\w*|mobility|yoga|meditat\w*)\b/i.test(m);
     if (isPureQuestionAboutPain)
         return false;
     return explicitPlanPhrase || (hasWorkoutNoun && hasRequestVerb);
@@ -407,6 +413,9 @@ class WorkoutPlanService {
             .find((f) => f.key === 'last_checkin_mood')?.value;
         const checkinMood = typeof checkinMoodFact === 'string' ? checkinMoodFact : null;
         const mood = (0, workoutSlots_config_js_1.normalizeMoodValue)(explicitMood || msgMood || historyMood || checkinMood || snapshotMood || 'Balanced');
+        const workoutPreferences = Array.isArray(hp?.workout_preference)
+            ? hp.workout_preference.map((w) => String(w).toLowerCase().trim()).filter(Boolean)
+            : [];
         return {
             location: workoutLocation,
             equipmentOwned,
@@ -414,6 +423,7 @@ class WorkoutPlanService {
             strictEquipmentOnly: parsedIntent.strictEquipmentOnly,
             noEquipmentRequested: parsedIntent.noEquipmentRequested,
             goal,
+            workoutPreferences,
             mood,
             level,
             weightKg,
@@ -638,8 +648,18 @@ class WorkoutPlanService {
             Boolean(slot.bodyParts && slot.bodyParts.includes(bp));
         if (!focusMatch)
             return false;
+        if (slot.allowedExerciseTypes &&
+            slot.allowedExerciseTypes.length > 0 &&
+            !slot.allowedExerciseTypes.includes(exType)) {
+            return false;
+        }
         if (strictLevel === 'focus_only')
             return true;
+        if (slot.requireAngleMatch && slot.angleRegex) {
+            const re = new RegExp(slot.angleRegex, 'i');
+            if (!re.test(String(row.name || '')))
+                return false;
+        }
         if (slot.role === 'warmup') {
             return (['stretch', 'mobility'].includes(exType) ||
                 Number(row.intensity) <= 2 ||
@@ -705,9 +725,57 @@ class WorkoutPlanService {
     static chooseOpenSplitKey(history, constraints) {
         if (constraints.clearancePending)
             return 'mobility';
-        const candidates = constraints.hasLegInjury
-            ? ['upper_body', 'push', 'pull', 'arms']
-            : ['full_body', 'upper_body', 'push', 'pull', 'legs'];
+        const prefs = new Set((constraints.workoutPreferences || []).map((p) => p.toLowerCase()));
+        const goalKey = String(constraints.goal || '').toLowerCase();
+        let candidates;
+        if (goalKey === 'energy_vitality') {
+            candidates = constraints.hasLegInjury
+                ? ['meditation', 'stretching', 'mobility']
+                : ['meditation', 'yoga', 'stretching', 'mobility'];
+        }
+        else if (prefs.has('yoga') && !prefs.has('strength')) {
+            candidates = constraints.hasLegInjury
+                ? ['stretching', 'meditation', 'mobility', 'upper_body']
+                : ['yoga', 'stretching', 'meditation', 'mobility'];
+        }
+        else if (goalKey === 'metabolic_fitness') {
+            if (constraints.isPregnant) {
+                candidates = constraints.hasLegInjury
+                    ? ['stretching', 'meditation', 'upper_body']
+                    : ['yoga', 'stretching', 'upper_body', 'full_body'];
+            }
+            else {
+                candidates = constraints.hasLegInjury
+                    ? ['upper_body', 'push', 'pull', 'stretching']
+                    : ['athletic', 'full_body', 'yoga', 'upper_body', 'push', 'pull'];
+            }
+        }
+        else if (goalKey === 'weight_management' ||
+            goalKey === 'skincare_glow' ||
+            goalKey === 'acne_control' ||
+            goalKey === 'hair_health' ||
+            goalKey === 'pcos_pcod' ||
+            goalKey === 'thyroid_health') {
+            candidates = constraints.hasLegInjury
+                ? ['stretching', 'meditation', 'upper_body', 'mobility']
+                : constraints.isPregnant
+                    ? ['yoga', 'stretching', 'mobility', 'upper_body']
+                    : ['yoga', 'stretching', 'full_body', 'athletic', 'mobility'];
+        }
+        else if (goalKey === 'weight_loss') {
+            candidates = constraints.hasLegInjury
+                ? ['upper_body', 'push', 'pull', 'arms']
+                : constraints.isPregnant
+                    ? ['yoga', 'stretching', 'upper_body', 'full_body']
+                    : ['full_body', 'athletic', 'upper_body', 'yoga', 'push', 'pull', 'legs'];
+        }
+        else {
+            candidates = constraints.hasLegInjury
+                ? ['upper_body', 'push', 'pull', 'arms']
+                : prefs.has('yoga') || prefs.has('mixed')
+                    ? ['full_body', 'upper_body', 'push', 'pull', 'legs', 'yoga']
+                    : ['full_body', 'upper_body', 'push', 'pull', 'legs'];
+        }
         const recentFocusFlat = history
             .slice(0, 3)
             .flatMap((h) => h.focus_keys || [])
@@ -903,6 +971,15 @@ class WorkoutPlanService {
                     return !recentRankMap.has(r.id);
                 };
                 let candidates = focusPool.filter((r) => excludeCurrent(r) && excludeRecentAndPrevious(r) && this.matchesSlot(r, slot, 'strict'));
+                // For dedicated wellness/yoga/meditation/athletic slots, relax recency cleanly on strict angle match before broadening
+                if (candidates.length === 0 && slot.requireAngleMatch) {
+                    const relaxedStrict = focusPool.filter((r) => excludeCurrent(r) && this.matchesSlot(r, slot, 'strict'));
+                    if (relaxedStrict.length > 0) {
+                        const nonImm = relaxedStrict.filter((r) => !recencyCtx.lastWorkoutExerciseIds.has(r.id));
+                        recencyRelaxed = true;
+                        candidates = nonImm.length > 0 ? nonImm : relaxedStrict;
+                    }
+                }
                 if (candidates.length === 0) {
                     candidates = focusPool.filter((r) => excludeCurrent(r) && excludeRecentAndPrevious(r) && this.matchesSlot(r, slot, 'focus_only'));
                 }
@@ -952,7 +1029,7 @@ class WorkoutPlanService {
                     if (slot.movementPatterns?.includes(item.movement_pattern.toLowerCase()))
                         w += 2.5;
                     if (angleRe && angleRe.test(item.name))
-                        w += 2.5;
+                        w += slot.requireAngleMatch ? 8.0 : 2.5;
                     if (slot.preferMechanic && item.mechanic === slot.preferMechanic)
                         w += 2.0;
                     if (slot.preferPosition && item.position === slot.preferPosition)
@@ -1590,6 +1667,33 @@ class WorkoutPlanService {
             source: r.source,
             status: r.status,
             createdAt: r.created_at,
+        };
+    }
+    static async getSafe3dPoolForUser(userId, userMessage = '') {
+        const constraints = await this.resolveConstraints(userId, userMessage);
+        const { candidates } = await this.buildValidatedCandidatePool(constraints);
+        return {
+            constraints,
+            candidates: candidates.map((r) => ({
+                id: r.id,
+                sourceId: r.source_id,
+                name: r.name,
+                bodyPart: r.body_part,
+                targetMuscle: r.target_muscle,
+                exerciseType: r.exercise_type,
+                equipment: r.equipment,
+                location: r.location,
+                difficulty: r.difficulty,
+                cautionAreas: Array.isArray(r.caution_areas) ? r.caution_areas : [],
+                defaultSets: Number(r.default_sets || 3),
+                defaultReps: r.default_reps ?? (r.default_duration_sec ? null : 10),
+                defaultDurationSec: r.default_duration_sec ?? null,
+                restSec: Number(r.rest_sec || 60),
+                instructionsEn: r.instructions_en || '',
+                thumbPath: r.thumb_path,
+                gifPath: r.gif_path,
+                score: Number(r.score || 1),
+            })),
         };
     }
     static async markWorkoutCompleted(userId, workoutId) {

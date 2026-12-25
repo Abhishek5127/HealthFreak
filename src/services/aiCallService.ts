@@ -448,7 +448,10 @@ export class AICallService {
   /**
    * Ends an active call.
    */
-  public static async endCall(callId: string): Promise<boolean> {
+  public static async endCall(
+    callId: string,
+    userId?: string
+  ): Promise<{ ended: boolean; postCallPlanJob?: any }> {
     const localCalls = await AICallService.getLocalCalls();
     const call = localCalls.find((c) => c.id === callId);
     if (call) {
@@ -464,13 +467,18 @@ export class AICallService {
 
     if (!isLocalhostOnNative) {
       try {
-        await fetchWithAuth(`${baseUrl}/api/ai-calls/${callId}/end`, {
+        const res = await fetchWithAuth(`${baseUrl}/api/ai-calls/${callId}/end`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: userId || call?.userId || '' }),
         });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          return { ended: true, postCallPlanJob: data?.postCallPlanJob || null };
+        }
       } catch {}
     }
-    return true;
+    return { ended: true };
   }
 
   /**

@@ -22,7 +22,6 @@ import Animated, {
   interpolate,
   useAnimatedScrollHandler,
 } from 'react-native-reanimated';
-import * as Haptics from 'expo-haptics';
 import Svg, {
   Defs,
   LinearGradient as SvgGradient,
@@ -46,6 +45,7 @@ import {
   IOSGlassVariant,
 } from '../../components/common/IOSControlCenterGlassButton';
 import { RemoteAssets } from '../../constants/remoteAssets';
+import { getResolvedMediaUri, useMediaManifestSnapshot } from '../../services/mediaCacheService';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const BUTTON_WIDTH = Math.min(SCREEN_WIDTH - 44, 380);
@@ -54,18 +54,21 @@ const BUTTON_WIDTH = Math.min(SCREEN_WIDTH - 44, 380);
 const SLIDES = [
   {
     id: 'fitness',
+    assetKey: 'login_ui.fitnessDoodle',
     image: { uri: RemoteAssets.loginUi.fitnessDoodle },
     subtitle: 'Touch grass, Track macros!',
     variant: 'frostedDark' as IOSGlassVariant,
   },
   {
     id: 'nutrition',
+    assetKey: 'login_ui.nutritionCollage',
     image: { uri: RemoteAssets.loginUi.nutritionCollage },
     subtitle: 'We scan. You snack!',
     variant: 'frostedOlive' as IOSGlassVariant,
   },
   {
     id: 'call',
+    assetKey: 'login_ui.neonCallDoodle',
     image: { uri: RemoteAssets.loginUi.neonCallDoodle },
     subtitle: 'Your health, Her headache!',
     variant: 'frostedCoral' as IOSGlassVariant,
@@ -73,6 +76,7 @@ const SLIDES = [
 ];
 
 export const LoginScreen: React.FC = () => {
+  useMediaManifestSnapshot();
   const insets = useSafeAreaInsets();
   const { authState, error, signInWithGoogle, clearError } = useAuth();
   const [activeIndex, setActiveIndex] = useState<number>(0);
@@ -124,9 +128,6 @@ export const LoginScreen: React.FC = () => {
   };
 
   const goToSlide = (index: number) => {
-    try {
-      Haptics.selectionAsync();
-    } catch {}
     setActiveIndex(index);
     if (index !== 2 && isTransformedToGoogle) {
       setIsTransformedToGoogle(false);
@@ -140,9 +141,6 @@ export const LoginScreen: React.FC = () => {
     if (isWaveRunning || isTransformedToGoogle) return;
 
     setIsWaveRunning(true);
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {}
 
     // 1. Wave translation & opacity
     waveOpacity.value = withSequence(
@@ -168,18 +166,11 @@ export const LoginScreen: React.FC = () => {
     setTimeout(() => {
       setIsTransformedToGoogle(true);
       setIsWaveRunning(false);
-      try {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch {}
     }, 620);
   };
 
   // Primary Glass Button Tap Action
   const handleButtonPress = () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {}
-
     if (activeIndex === 0) {
       // Advance from Slide 1 to Slide 2
       setActiveIndex(1);
@@ -355,7 +346,7 @@ export const LoginScreen: React.FC = () => {
           <View key={slide.id} style={[styles.slidePage, { width: SCREEN_WIDTH }]}>
             {/* Pure Wallpaper Artwork without any text */}
             <Image
-              source={slide.image}
+              source={{ uri: getResolvedMediaUri(slide.assetKey, slide.image.uri) }}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               priority="high"

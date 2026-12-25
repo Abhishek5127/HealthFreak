@@ -26,11 +26,42 @@ const OnboardingPayloadSchema = zod_1.z.object({
     language: zod_1.z.string().max(30).optional(),
     timezone: zod_1.z.string().max(50).optional(),
     preferred_call_time: zod_1.z.string().max(20).optional(),
+    country: zod_1.z.string().max(100).nullable().optional(),
+    state_region: zod_1.z.string().max(100).nullable().optional(),
+    city: zod_1.z.string().max(100).nullable().optional(),
+    currency: zod_1.z.string().max(12).nullable().optional(),
+    weight_pace: zod_1.z.string().max(30).nullable().optional(),
+    custom_goal: zod_1.z.string().max(300).nullable().optional(),
+    skin_type: zod_1.z.string().max(40).nullable().optional(),
+    skin_concerns: zod_1.z.array(zod_1.z.string().max(80)).max(20).optional(),
+    sunscreen_habit: zod_1.z.string().max(30).nullable().optional(),
+    hair_concerns: zod_1.z.array(zod_1.z.string().max(80)).max(20).optional(),
+    hormonal_focus: zod_1.z.array(zod_1.z.string().max(80)).max(20).optional(),
+    baseline_water_liters: zod_1.z.number().min(0).max(15).nullable().optional(),
+    baseline_sleep_hours: zod_1.z.number().min(0).max(24).nullable().optional(),
     allergies: zod_1.z.array(zod_1.z.string()).optional(),
     health_conditions: zod_1.z.array(zod_1.z.string()).optional(),
     injuries: zod_1.z.union([zod_1.z.string(), zod_1.z.array(zod_1.z.string())]).optional(),
     medications: zod_1.z.array(zod_1.z.string()).optional(),
 });
+function inferLocationFromTz(tz) {
+    const s = String(tz || 'Asia/Kolkata');
+    if (s.startsWith('Asia/Kolkata') || s.startsWith('Asia/Calcutta'))
+        return { country: 'India', currency: 'INR' };
+    if (s.startsWith('America/'))
+        return { country: 'United States', currency: 'USD' };
+    if (s.startsWith('Europe/London'))
+        return { country: 'United Kingdom', currency: 'GBP' };
+    if (s.startsWith('Europe/'))
+        return { country: 'Europe', currency: 'EUR' };
+    if (s.startsWith('Asia/Tokyo'))
+        return { country: 'Japan', currency: 'JPY' };
+    if (s.startsWith('Asia/Dubai'))
+        return { country: 'United Arab Emirates', currency: 'AED' };
+    if (s.startsWith('Australia/'))
+        return { country: 'Australia', currency: 'AUD' };
+    return { country: 'India', currency: 'INR' };
+}
 /**
  * POST /api/profile/onboarding
  * Idempotent, partial profile attribute capture. Never invents values.
@@ -55,6 +86,7 @@ exports.profileRouter.post('/onboarding', async (req, res) => {
         const tz = data.timezone ? data.timezone.trim() : null;
         let updatedProfile = null;
         if (pool) {
+            await supabaseClient_js_1.SupabaseDb.ensureMasterPlanColumns();
             // 1. Check existing profile row
             const existingRes = await pool.query('SELECT * FROM profiles WHERE id = $1 LIMIT 1;', [userId]);
             const existing = existingRes.rows[0] || null;
@@ -72,6 +104,7 @@ exports.profileRouter.post('/onboarding', async (req, res) => {
                     fields.push(`${col} = $${values.length}`);
                 }
             };
+            const inferredLoc = inferLocationFromTz(tz || existing?.timezone);
             if (data.name)
                 addField('name', data.name);
             if (data.height_cm !== undefined)
@@ -100,6 +133,32 @@ exports.profileRouter.post('/onboarding', async (req, res) => {
                 addField('step_goal', data.step_goal);
             if (data.water_goal_ml !== undefined)
                 addField('water_goal_ml', data.water_goal_ml);
+            if (data.country !== undefined || !existing?.country)
+                addField('country', data.country ?? inferredLoc.country);
+            if (data.state_region !== undefined)
+                addField('state_region', data.state_region);
+            if (data.city !== undefined)
+                addField('city', data.city);
+            if (data.currency !== undefined || !existing?.currency)
+                addField('currency', data.currency ?? inferredLoc.currency);
+            if (data.weight_pace !== undefined)
+                addField('weight_pace', data.weight_pace);
+            if (data.custom_goal !== undefined)
+                addField('custom_goal', data.custom_goal);
+            if (data.skin_type !== undefined)
+                addField('skin_type', data.skin_type);
+            if (data.skin_concerns !== undefined)
+                addField('skin_concerns', JSON.stringify(data.skin_concerns));
+            if (data.sunscreen_habit !== undefined)
+                addField('sunscreen_habit', data.sunscreen_habit);
+            if (data.hair_concerns !== undefined)
+                addField('hair_concerns', JSON.stringify(data.hair_concerns));
+            if (data.hormonal_focus !== undefined)
+                addField('hormonal_focus', JSON.stringify(data.hormonal_focus));
+            if (data.baseline_water_liters !== undefined)
+                addField('baseline_water_liters', data.baseline_water_liters);
+            if (data.baseline_sleep_hours !== undefined)
+                addField('baseline_sleep_hours', data.baseline_sleep_hours);
             if (preferredLang)
                 addField('preferred_language', preferredLang);
             if (tz)

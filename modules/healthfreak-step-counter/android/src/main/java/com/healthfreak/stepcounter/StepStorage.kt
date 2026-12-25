@@ -41,7 +41,7 @@ object StepStorage {
   private const val MAX_PLAUSIBLE_STEPS_PER_SEC = 10L
   private const val MAX_SINGLE_BURST_STEPS = 12000L
   private const val IDLE_THRESHOLD_MINUTES = 10L
-  private const val MIN_SLEEP_MINUTES = 240L // 4 hours
+  private const val MIN_SLEEP_MINUTES = 210L // 3.5 hours
   private const val MAX_SLEEP_MINUTES = 840L // 14 hours
   private const val NIGHT_STEP_TOLERANCE_ASLEEP = 50L
   private const val MORNING_WAKE_STEP_THRESHOLD = 15L
@@ -430,8 +430,8 @@ object StepStorage {
     if (durationMin !in MIN_SLEEP_MINUTES..MAX_SLEEP_MINUTES) return false
     val bedHour = getHourOfDay(bedtimeMs)
     val wakeHour = getHourOfDay(wakeTimeMs)
-    val isNightBedtime = bedHour >= 20 || bedHour <= 5
-    val isMorningWake = wakeHour in 4..14
+    val isNightBedtime = bedHour >= 20 || bedHour <= 7
+    val isMorningWake = wakeHour in 4..16
     return isNightBedtime && isMorningWake
   }
 

@@ -210,7 +210,7 @@ export const EXERCISE_CATALOG: ExerciseEntry[] = [
     avoid_if: ['lower_back_pain'],
   },
 
-  // Mobility & Flow (Verified 3D Animated Catalog)
+  // Yoga, Meditation, Stretching & Athletic (Verified 3D Animated Catalog)
   {
     id: '1366',
     name: 'upward facing dog',
@@ -220,6 +220,116 @@ export const EXERCISE_CATALOG: ExerciseEntry[] = [
     rest_seconds: 30,
     cues: ['Press palms cleanly beneath shoulders opening chest forward', 'Keep neck long and relaxed'],
     avoid_if: ['severe_lower_back_pain', 'wrist_pain'],
+  },
+  {
+    id: '9001',
+    name: 'downward facing dog',
+    body_part: 'yoga',
+    sets: 2,
+    reps_or_seconds: '45 seconds',
+    rest_seconds: 20,
+    cues: ['Press palms into mat lifting hips high into an inverted V', 'Gently pedal heels and relax neck between arms'],
+    avoid_if: ['wrist_pain', 'shoulder_pain'],
+  },
+  {
+    id: '9002',
+    name: 'cat cow pose',
+    body_part: 'yoga',
+    sets: 2,
+    reps_or_seconds: '45 seconds',
+    rest_seconds: 15,
+    cues: ['Inhale dropping belly and lifting chest smoothly', 'Exhale rounding spine high toward ceiling'],
+    avoid_if: ['wrist_pain', 'knee_pain'],
+  },
+  {
+    id: '9003',
+    name: 'childs pose',
+    body_part: 'yoga',
+    sets: 2,
+    reps_or_seconds: '60 seconds',
+    rest_seconds: 15,
+    cues: ['Sink hips over heels and lengthen forehead toward the mat', 'Reach arms long and breathe slowly into upper back'],
+    avoid_if: ['knee_pain'],
+  },
+  {
+    id: '9005',
+    name: 'warrior ii pose',
+    body_part: 'yoga',
+    sets: 2,
+    reps_or_seconds: '40 seconds',
+    rest_seconds: 25,
+    cues: ['Bend front knee cleanly over ankle keeping back leg straight', 'Open arms wide at shoulder height and gaze over front hand'],
+    avoid_if: ['knee_pain'],
+  },
+  {
+    id: '9006',
+    name: 'tree pose',
+    body_part: 'yoga',
+    sets: 2,
+    reps_or_seconds: '45 seconds',
+    rest_seconds: 20,
+    cues: ['Place lifted sole against inner calf avoiding knee joint', 'Keep chest tall with palms united overhead or at heart'],
+    avoid_if: [],
+  },
+  {
+    id: '9013',
+    name: 'sukhasana easy meditation pose',
+    body_part: 'yoga',
+    sets: 1,
+    reps_or_seconds: '120 seconds',
+    rest_seconds: 15,
+    cues: ['Sit cross-legged with tall spine and relaxed shoulders', 'Rest palms gently over knees in Chin Mudra'],
+    avoid_if: [],
+  },
+  {
+    id: '9015',
+    name: 'anulom vilom alternate nostril breathing',
+    body_part: 'yoga',
+    sets: 1,
+    reps_or_seconds: '120 seconds',
+    rest_seconds: 15,
+    cues: ['Sit tall and alternate slow nasal breaths using right hand mudra', 'Keep exhale smooth, quiet, and unstrained'],
+    avoid_if: [],
+  },
+  {
+    id: '9016',
+    name: 'box breathing seated calm',
+    body_part: 'yoga',
+    sets: 1,
+    reps_or_seconds: '90 seconds',
+    rest_seconds: 15,
+    cues: ['Inhale 4s, hold 4s, exhale 4s, rest 4s sitting tall', 'Keep shoulders dropped away from ears'],
+    avoid_if: [],
+  },
+  {
+    id: '9019',
+    name: 'seated forward fold',
+    body_part: 'yoga',
+    sets: 2,
+    reps_or_seconds: '45 seconds',
+    rest_seconds: 20,
+    cues: ['Hinge smoothly from hips with tall spine over straight legs', 'Hold shins or ankles gently without forcing rounded back'],
+    avoid_if: ['lower_back_pain'],
+  },
+  {
+    id: '9024',
+    name: 'thread the needle thoracic stretch',
+    body_part: 'yoga',
+    sets: 2,
+    reps_or_seconds: '40 seconds',
+    rest_seconds: 20,
+    cues: ['Slide reaching arm smoothly under opposite shoulder', 'Rest temple calmly on mat opening mid-back rotation'],
+    avoid_if: ['shoulder_pain', 'knee_pain'],
+  },
+  {
+    id: '9029',
+    name: 'world greatest stretch flow',
+    body_part: 'yoga',
+    sets: 2,
+    reps_or_seconds: '45 seconds',
+    rest_seconds: 20,
+    cues: ['Step into deep runner lunge keeping rear leg straight', 'Plant inside palm flat and rotate chest reaching top arm up'],
+    avoid_if: ['wrist_pain', 'knee_pain', 'shoulder_pain'],
   },
   {
     id: '0716',
@@ -293,7 +403,7 @@ export function getSuggestedExercises(params: {
       if (bp.includes('back') && ex.body_part !== 'back') return false;
       if ((bp.includes('leg') || bp.includes('quad') || bp.includes('glute')) && ex.body_part !== 'legs') return false;
       if ((bp.includes('core') || bp.includes('abs') || bp.includes('ab')) && ex.body_part !== 'core') return false;
-      if ((bp.includes('yoga') || bp.includes('stretch') || bp.includes('mobility')) && ex.body_part !== 'yoga') return false;
+      if ((bp.includes('yoga') || bp.includes('stretch') || bp.includes('mobility') || bp.includes('meditat') || bp.includes('breath') || bp.includes('mindful')) && ex.body_part !== 'yoga') return false;
     }
 
     // 2. Filter out contraindications

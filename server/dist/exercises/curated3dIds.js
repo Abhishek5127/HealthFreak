@@ -2,8 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CURATED_3D_NAMES_BY_PART = exports.ALLOWED_3D_SOURCE_IDS = void 0;
 exports.getAllowed3DExerciseCatalogPromptSnippet = getAllowed3DExerciseCatalogPromptSnippet;
-/** Exact 250 curated exercises with verified 3D animations and preview photos. */
-exports.ALLOWED_3D_SOURCE_IDS = new Set(["0662", "1311", "3211", "3294", "0258", "0699", "3145", "3021", "3217", "0251", "2363", "0289", "0314", "0301", "0308", "0319", "0375", "0025", "0047", "0033", "0227", "0188", "0179", "0151", "0577", "1299", "0596", "0748", "0757", "1772", "1352", "1362", "1366", "3166", "3158", "0652", "1326", "1429", "1327", "0651", "0688", "2300", "0293", "0292", "0406", "1329", "0327", "0027", "3017", "0118", "0095", "0073", "0198", "0245", "2616", "0238", "0861", "0218", "0579", "1350", "0606", "0581", "0573", "1359", "0767", "0426", "0414", "0334", "0310", "0378", "0380", "0437", "2137", "0405", "0396", "0392", "0361", "0299", "0091", "1457", "0041", "0120", "0076", "0219", "0178", "0162", "0154", "0246", "0603", "0584", "0602", "0774", "0765", "0283", "0259", "2398", "1771", "0814", "0140", "0294", "0285", "0418", "0333", "0430", "0429", "0439", "0318", "0372", "0351", "2188", "1731", "0031", "0030", "0060", "0070", "0080", "0038", "0447", "0446", "2432", "0454", "1749", "1748", "0868", "0201", "0241", "0207", "1722", "0860", "0190", "1642", "0575", "0607", "1428", "1421", "0401", "0385", "0126", "0082", "0247", "2288", "1685", "0514", "1476", "1759", "3769", "2368", "3470", "1460", "3582", "3013", "3561", "3645", "0459", "0795", "0696", "3193", "0710", "3667", "1774", "1775", "1760", "2803", "0413", "0336", "0381", "1459", "0300", "0432", "1757", "0410", "2133", "0043", "0042", "0024", "0068", "0069", "0032", "0085", "0117", "0116", "0044", "0054", "1409", "0585", "0586", "0599", "2287", "0597", "0598", "0770", "0760", "0752", "0228", "0168", "1373", "1387", "1386", "0417", "0409", "1379", "1372", "1375", "0605", "0594", "0773", "0274", "0267", "0262", "0635", "0872", "0871", "0003", "0276", "0006", "0870", "0865", "0687", "0507", "0456", "3679", "0464", "3544", "3699", "3663", "3419", "3420", "3147", "0472", "0475", "1761", "0277", "0407", "0175", "0226", "0243", "1160", "0501", "0630", "3360", "3224", "3223", "3219", "3361", "3655", "1201", "2331", "3666", "1403", "0716"]);
+/** Curated exercises with verified 3D animations and preview photos (strength, cardio, yoga, meditation, stretching, and athletic drills). */
+exports.ALLOWED_3D_SOURCE_IDS = new Set(["0662", "1311", "3211", "3294", "0258", "0699", "3145", "3021", "3217", "0251", "2363", "0289", "0314", "0301", "0308", "0319", "0375", "0025", "0047", "0033", "0227", "0188", "0179", "0151", "0577", "1299", "0596", "0748", "0757", "1772", "1352", "1362", "1366", "3166", "3158", "0652", "1326", "1429", "1327", "0651", "0688", "2300", "0293", "0292", "0406", "1329", "0327", "0027", "3017", "0118", "0095", "0073", "0198", "0245", "2616", "0238", "0861", "0218", "0579", "1350", "0606", "0581", "0573", "1359", "0767", "0426", "0414", "0334", "0310", "0378", "0380", "0437", "2137", "0405", "0396", "0392", "0361", "0299", "0091", "1457", "0041", "0120", "0076", "0219", "0178", "0162", "0154", "0246", "0603", "0584", "0602", "0774", "0765", "0283", "0259", "2398", "1771", "0814", "0140", "0294", "0285", "0418", "0333", "0430", "0429", "0439", "0318", "0372", "0351", "2188", "1731", "0031", "0030", "0060", "0070", "0080", "0038", "0447", "0446", "2432", "0454", "1749", "1748", "0868", "0201", "0241", "0207", "1722", "0860", "0190", "1642", "0575", "0607", "1428", "1421", "0401", "0385", "0126", "0082", "0247", "2288", "1685", "0514", "1476", "1759", "3769", "2368", "3470", "1460", "3582", "3013", "3561", "3645", "0459", "0795", "0696", "3193", "0710", "3667", "1774", "1775", "1760", "2803", "0413", "0336", "0381", "1459", "0300", "0432", "1757", "0410", "2133", "0043", "0042", "0024", "0068", "0069", "0032", "0085", "0117", "0116", "0044", "0054", "1409", "0585", "0586", "0599", "2287", "0597", "0598", "0770", "0760", "0752", "0228", "0168", "1373", "1387", "1386", "0417", "0409", "1379", "1372", "1375", "0605", "0594", "0773", "0274", "0267", "0262", "0635", "0872", "0871", "0003", "0276", "0006", "0870", "0865", "0687", "0507", "0456", "3679", "0464", "3544", "3699", "3663", "3419", "3420", "3147", "0472", "0475", "1761", "0277", "0407", "0175", "0226", "0243", "1160", "0501", "0630", "3360", "3224", "3223", "3219", "3361", "3655", "1201", "2331", "3666", "1403", "0716", "9001", "9002", "9003", "9004", "9005", "9006", "9007", "9008", "9009", "9010", "9011", "9012", "9013", "9014", "9015", "9016", "9017", "9018", "9019", "9020", "9021", "9022", "9023", "9024", "9025", "9026", "9027", "9028", "9029", "9030"]);
 exports.CURATED_3D_NAMES_BY_PART = {
     "chest": [
         "push-up",
@@ -269,17 +269,70 @@ exports.CURATED_3D_NAMES_BY_PART = {
         "walking high knees lunge",
         "dumbbell burpee",
         "cycle cross trainer",
-        "walking on incline treadmill"
+        "walking on incline treadmill",
+        "athletic a-skip march",
+        "lateral shuffle athletic drill",
+        "butt kicks athletic drill"
     ],
     "neck": [
         "neck side stretch",
         "side push neck stretch"
+    ],
+    "yoga": [
+        "downward facing dog",
+        "cat cow pose",
+        "childs pose",
+        "warrior i pose",
+        "warrior ii pose",
+        "tree pose",
+        "triangle pose",
+        "low lunge crescent twist",
+        "seated spinal twist",
+        "pigeon pose",
+        "garland yogic squat",
+        "vajrasana thunderbolt pose",
+        "upward facing dog",
+        "world greatest stretch flow"
+    ],
+    "meditation": [
+        "sukhasana easy meditation pose",
+        "padmasana lotus meditation pose",
+        "anulom vilom alternate nostril breathing",
+        "box breathing seated calm",
+        "anjali mudra gratitude breath",
+        "legs up the wall restorative pose",
+        "childs pose",
+        "vajrasana thunderbolt pose"
+    ],
+    "stretching": [
+        "seated forward fold",
+        "standing forward fold hamstring stretch",
+        "butterfly inner thigh stretch",
+        "supine knee to chest stretch",
+        "chest opener clasp stretch",
+        "thread the needle thoracic stretch",
+        "standing quad stretch",
+        "neck side stretch",
+        "side push neck stretch",
+        "world greatest stretch flow"
+    ],
+    "athletic": [
+        "athletic a-skip march",
+        "lateral shuffle athletic drill",
+        "single leg balance reach",
+        "world greatest stretch flow",
+        "butt kicks athletic drill",
+        "skater hops",
+        "mountain climber",
+        "bear crawl",
+        "walking high knees lunge",
+        "burpee"
     ]
 };
 function getAllowed3DExerciseCatalogPromptSnippet(userMessage = '') {
     const m = String(userMessage || '').toLowerCase();
     if (m.trim() &&
-        !/\b(workout|exercise|exercises|routine|gym|stretch|mobility|yoga|squat|pushup|push-up|pullup|pull-up|plank|dip|curl|press|row|fly|fore[- ]?arms?|forarms?|wrist|biceps?|triceps?|chest|back|shoulders?|legs?|abs|core|glutes?|calves|hamstrings?|quads?|neck|pain|dard|injury|knee|shoulder|kसरत|कसरत)\b/i.test(m)) {
+        !/\b(workout|exercise|exercises|routine|gym|stretch\w*|mobility|yoga|asana|meditat\w*|pranayam\w*|breath(?:ing|work)?|mindful\w*|flexib\w*|athletic\w*|agility|posture|pose|balance|drill|squat|pushup|push-up|pullup|pull-up|plank|dip|curl|press|row|fly|fore[- ]?arms?|forarms?|wrist|biceps?|triceps?|chest|back|shoulders?|legs?|abs|core|glutes?|calves|hamstrings?|quads?|neck|pain|dard|injury|knee|shoulder|kसरत|कसरत)\b/i.test(m)) {
         return 'not needed for this topic (direct user to Workouts section in app; never invent exercises)';
     }
     const isHomeOnly = /\b(home|no equipment|bodyweight|without equipment|ghar)\b/i.test(m);
@@ -304,6 +357,18 @@ function getAllowed3DExerciseCatalogPromptSnippet(userMessage = '') {
         partFilter.push('neck');
     if (/\b(cardio|fat|weight|hiit|stamina|run|walk)\b/i.test(m))
         partFilter.push('cardio');
+    if (/\b(yoga|asana|surya|vinyasa|warrior|downward|childs pose|pigeon|tree pose|triangle pose|cat cow|garland|vajrasana)\b/i.test(m)) {
+        partFilter.push('yoga');
+    }
+    if (/\b(meditat\w*|pranayam\w*|breath(?:ing|work)?|mindful\w*|anulom|sukhasana|padmasana|anjali|mudra|calm|relax\w*)\b/i.test(m)) {
+        partFilter.push('meditation');
+    }
+    if (/\b(stretch\w*|flexib\w*|mobility|posture|hamstring|quad|thoracic|butterfly|forward fold|warm[- ]?up)\b/i.test(m)) {
+        partFilter.push('stretching', 'yoga');
+    }
+    if (/\b(athletic\w*|agility|plyo\w*|drill|a-?skip|shuffle|butt kicks?|balance reach)\b/i.test(m)) {
+        partFilter.push('athletic', 'cardio');
+    }
     const entries = partFilter.length > 0
         ? Object.entries(exports.CURATED_3D_NAMES_BY_PART).filter(([bp]) => partFilter.includes(bp))
         : Object.entries(exports.CURATED_3D_NAMES_BY_PART);

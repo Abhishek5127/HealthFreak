@@ -12,6 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Typography } from '../../theme/typography';
 import { RemoteAssets } from '../../constants/remoteAssets';
+import { useMediaUri } from '../../services/mediaCacheService';
 
 const FALLBACK_STATIC_LOGO = require('../../../assets/logo/HealthFreakLogoBlackbg.png');
 
@@ -23,6 +24,7 @@ interface SplashScreenProps {
 }
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
+  const mascotGifUri = useMediaUri('logo.mascotGif', RemoteAssets.logo.mascotGif);
   // GIF Logo entrance & scale (prominent presentation)
   const logoOpacity = useSharedValue(0);
   const logoScale = useSharedValue(0.85);
@@ -99,7 +101,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
         {/* Mascot GIF (Prominent size, tightly cropped to character) */}
         <Animated.View style={[styles.logoContainer, animatedLogo]}>
           <Image
-            source={{ uri: RemoteAssets.logo.mascotGif }}
+            source={{ uri: mascotGifUri }}
             placeholder={FALLBACK_STATIC_LOGO}
             style={styles.logoImage}
             contentFit="cover"

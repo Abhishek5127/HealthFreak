@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Mic, MicOff, PhoneOff, Maximize2 } from 'lucide-react-native';
-import * as Haptics from 'expo-haptics';
 import * as Speech from 'expo-speech';
 import { livekitVoiceClient, LiveKitCallState } from '../../services/livekitVoiceClient';
 import { voiceClient, VoiceSessionState } from '../../services/voiceClient';
@@ -74,9 +73,6 @@ export const MinimizedCallBanner: React.FC<MinimizedCallBannerProps> = ({
     progress.remainingCount > 0;
 
   const handleToggleMute = () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {}
     if (isLiveKit) {
       livekitVoiceClient.toggleMute().catch(() => {});
     } else {
@@ -85,9 +81,6 @@ export const MinimizedCallBanner: React.FC<MinimizedCallBannerProps> = ({
   };
 
   const handleHangup = () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    } catch {}
     voiceClient.endSession();
     livekitVoiceClient.disconnect();
     try {

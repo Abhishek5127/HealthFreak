@@ -366,7 +366,7 @@ export class SarvamService {
     labReportsSummary?: string;
     exerciseCatalog?: string;
     wrapUpRequired?: string;
-    uiCardMode?: 'workout' | 'meal_clarification';
+    uiCardMode?: 'workout' | 'meal_clarification' | 'meal_recommendation';
     customStyleRule?: string;
     extraDirective?: string;
     channel?: 'voice' | 'chat';

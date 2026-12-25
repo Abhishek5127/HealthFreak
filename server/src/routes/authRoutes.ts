@@ -1,10 +1,133 @@
 import { Router, Response } from 'express';
+import crypto from 'node:crypto';
 import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
 import { healthMemoryStore } from '../db/healthMemoryStore.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { UserProfileEntity } from '../types/healthMemory.js';
 
 export const authRouter = Router();
+
+function normalizeLegacyAvatar(rawAvatar?: string | null): string {
+  const val = String(rawAvatar || '').trim();
+  if (!val) return '';
+  const m = val.match(/^avatar_(\d+)$/i);
+  if (m) {
+    const n = parseInt(m[1], 10);
+    const bounded = n >= 1 ? ((n - 1) % 6) + 1 : 1;
+    return `avatar_${bounded}`;
+  }
+  const urlMatch = val.match(/\/avatars\/(avatar_(\d+))\b/i);
+  if (urlMatch) {
+    const n = parseInt(urlMatch[2], 10);
+    const bounded = n >= 1 ? ((n - 1) % 6) + 1 : 1;
+    return `avatar_${bounded}`;
+  }
+  return val;
+}
+
+function buildMediaVersionTag(version: any, updatedAt: any, imageUrl: string): string {
+  const urlHash = crypto.createHash('sha1').update(String(imageUrl || '')).digest('hex').slice(0, 8);
+  const ts = updatedAt ? new Date(updatedAt).getTime() : 0;
+  return `${String(version || '1')}_${Number.isFinite(ts) ? ts : 0}_${urlHash}`;
+}
+
+/**
+ * GET /api/auth/avatars
+ * Fetches the 6 active high-quality low-space avatar presets from PostgreSQL.
+ */
+authRouter.get('/avatars', async (_req, res: Response): Promise<void> => {
+  try {
+    const pool = SupabaseDb.getPool();
+    if (pool) {
+      await SupabaseDb.ensureAvatarsCatalog();
+      const result = await pool.query(
+        `SELECT id, name, tag, color, image_url, COALESCE(version, '1') AS version, updated_at
+         FROM public.avatars
+         WHERE is_active = TRUE
+         ORDER BY sort_order ASC
+         LIMIT 6;`
+      );
+      if (result.rows.length > 0) {
+        res.json({
+          success: true,
+          source: 'database',
+          avatars: result.rows.map((r: any) => ({
+            assetKey: `avatar.${r.id}`,
+            id: r.id,
+            name: r.name,
+            tag: r.tag,
+            color: r.color,
+            imageUrl: r.image_url,
+            versionTag: buildMediaVersionTag(r.version, r.updated_at, r.image_url),
+          })),
+        });
+        return;
+      }
+    }
+
+    res.status(503).json({ success: false, error: 'Avatars database unavailable' });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to fetch avatars' });
+  }
+});
+
+/**
+ * GET /api/auth/media-manifest
+ * Returns the complete authoritative catalog of remote media assets (6 avatars + 5 mood images + app illustrations)
+ * along with per-row version tags so clients download once permanently and replace only rows updated in Postgres.
+ */
+authRouter.get('/media-manifest', async (_req, res: Response): Promise<void> => {
+  try {
+    const pool = SupabaseDb.getPool();
+    if (!pool) {
+      res.status(503).json({ success: false, error: 'Media database unavailable' });
+      return;
+    }
+
+    await Promise.all([
+      SupabaseDb.ensureAvatarsCatalog(),
+      SupabaseDb.ensureAppMediaAssetsTable(),
+    ]);
+
+    const [avatarRes, mediaRes] = await Promise.all([
+      pool.query(
+        `SELECT id, name, tag, color, image_url, COALESCE(version, '1') AS version, updated_at
+         FROM public.avatars
+         WHERE is_active = TRUE
+         ORDER BY sort_order ASC
+         LIMIT 6;`
+      ),
+      pool.query(
+        `SELECT asset_key, category, image_url, COALESCE(version, '1') AS version, updated_at
+         FROM public.app_media_assets
+         WHERE is_active = TRUE
+         ORDER BY category ASC, asset_key ASC;`
+      ),
+    ]);
+
+    res.json({
+      success: true,
+      source: 'database',
+      avatars: avatarRes.rows.map((r: any) => ({
+        assetKey: `avatar.${r.id}`,
+        id: r.id,
+        name: r.name,
+        tag: r.tag,
+        color: r.color,
+        imageUrl: r.image_url,
+        versionTag: buildMediaVersionTag(r.version, r.updated_at, r.image_url),
+      })),
+      mediaAssets: mediaRes.rows.map((r: any) => ({
+        assetKey: r.asset_key,
+        category: r.category,
+        imageUrl: r.image_url,
+        versionTag: buildMediaVersionTag(r.version, r.updated_at, r.image_url),
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to fetch media manifest' });
+  }
+});
 
 /**
  * POST /api/auth/sync-profile
@@ -27,7 +150,7 @@ authRouter.post(
 
       const googleName = metadata.full_name || metadata.name || req.body.name || 'HealthFreak Member';
       const googleEmail = user.email || req.body.email || '';
-      const googleAvatar = metadata.avatar_url || metadata.picture || req.body.avatarUrl || '';
+      const googleAvatar = normalizeLegacyAvatar(metadata.avatar_url || metadata.picture || req.body.avatarUrl || '');
 
       const pool = SupabaseDb.getPool();
       let profile: UserProfileEntity | undefined = healthMemoryStore.profiles.get(userId);
@@ -42,7 +165,7 @@ authRouter.post(
               id: row.id,
               name: row.name,
               email: row.email,
-              avatarUrl: row.avatar_url,
+              avatarUrl: normalizeLegacyAvatar(row.avatar_url),
               onboardingCompleted: Boolean(row.onboarding_completed),
               authProvider: row.auth_provider || 'google',
               dateOfBirth: row.date_of_birth,
@@ -136,7 +259,8 @@ authRouter.post(
         return;
       }
 
-      const { avatarUrl } = req.body;
+      const { avatarUrl: rawAvatarUrl } = req.body;
+      const avatarUrl = normalizeLegacyAvatar(rawAvatarUrl);
       if (!avatarUrl) {
         res.status(400).json({ success: false, error: 'avatarUrl is required' });
         return;

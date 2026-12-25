@@ -4,10 +4,10 @@ import { Image } from 'expo-image';
 import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { RemoteAssets } from '../../constants/remoteAssets';
+import { useMediaUri } from '../../services/mediaCacheService';
 
 const LOGO_STATIC_PNG = require('../../../assets/logo/HealthFreakLogoTransparent.png');
 const LOGO_BLACK_BG_PNG = require('../../../assets/logo/HealthFreakLogoBlackbg.png');
-const LOGO_ANIMATED_GIF = { uri: RemoteAssets.logo.mascotGif };
 
 export interface HealthFreakLogoProps {
   size?: number;
@@ -82,10 +82,11 @@ export const HealthFreakLogo: React.FC<HealthFreakLogoProps> = ({
   orientation = 'vertical',
   style,
 }) => {
+  const mascotGifUri = useMediaUri('logo.mascotGif', RemoteAssets.logo.mascotGif);
   const source = withBlackBg
     ? LOGO_BLACK_BG_PNG
     : animated
-    ? LOGO_ANIMATED_GIF
+    ? { uri: mascotGifUri }
     : LOGO_STATIC_PNG;
 
   const logoNode = (

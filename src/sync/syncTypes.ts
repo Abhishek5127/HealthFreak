@@ -5,6 +5,7 @@
 export type SyncEventType =
   | 'daily_snapshot'
   | 'water_delta'
+  | 'water_reset'
   | 'exercise_completed'
   | 'mood_checkin'
   | 'sleep_session'
@@ -33,6 +34,8 @@ export interface ClientImmediateState {
   active_minutes?: number;
   idle_minutes?: number;
   longest_idle_minutes?: number;
+  force_authoritative?: boolean;
+  water_reset?: boolean;
 }
 
 export interface SyncStatusSummary {

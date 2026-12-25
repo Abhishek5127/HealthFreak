@@ -6,6 +6,8 @@ export type ChatSpeaker = 'user' | 'coach';
 
 export interface ChatMessageMetadata {
   workoutActivity?: any;
+  mealChart?: any;
+  mealRecommendation?: any;
   mealClarification?: any;
   loggedMeal?: any;
   loggedSleep?: any;
@@ -35,6 +37,8 @@ export interface PersistedChatMessage {
   text: string;
   timestamp: string;
   workoutActivity?: any;
+  mealChart?: any;
+  mealRecommendation?: any;
   mealClarification?: any;
   loggedMeal?: any;
   loggedSleep?: any;
@@ -191,6 +195,8 @@ export class ChatPersistenceService {
         text: row.text,
         timestamp: row.timestamp instanceof Date ? row.timestamp.toISOString() : String(row.timestamp),
         ...(rowMeta.workoutActivity ? { workoutActivity: rowMeta.workoutActivity } : {}),
+        ...(rowMeta.mealChart ? { mealChart: rowMeta.mealChart } : {}),
+        ...(rowMeta.mealRecommendation ? { mealRecommendation: rowMeta.mealRecommendation } : {}),
         ...(rowMeta.mealClarification ? { mealClarification: rowMeta.mealClarification } : {}),
         ...(rowMeta.loggedMeal ? { loggedMeal: rowMeta.loggedMeal } : {}),
         ...(rowMeta.loggedSleep ? { loggedSleep: rowMeta.loggedSleep } : {}),
@@ -300,6 +306,8 @@ export class ChatPersistenceService {
           text: row.text,
           timestamp: tsIso,
           ...(workoutActivity ? { workoutActivity } : {}),
+          ...(meta.mealChart ? { mealChart: meta.mealChart } : {}),
+          ...(meta.mealRecommendation ? { mealRecommendation: meta.mealRecommendation } : {}),
           ...(meta.mealClarification ? { mealClarification: meta.mealClarification } : {}),
           ...(meta.loggedMeal ? { loggedMeal: meta.loggedMeal } : {}),
           ...(meta.loggedSleep ? { loggedSleep: meta.loggedSleep } : {}),

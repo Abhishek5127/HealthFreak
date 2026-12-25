@@ -8,6 +8,7 @@ const bulkSyncService_js_1 = require("../services/bulkSyncService.js");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const authMiddleware_js_1 = require("../middleware/authMiddleware.js");
 const coachAuthMiddleware_js_1 = require("../middleware/coachAuthMiddleware.js");
+const masterPlanService_js_1 = require("../plans/masterPlanService.js");
 exports.healthRouter = (0, express_1.Router)();
 /**
  * POST /api/health/sync
@@ -169,11 +170,12 @@ exports.healthRouter.post('/streak', authMiddleware_js_1.authenticateSupabaseTok
 /**
  * POST /api/health/habit
  * Direct persistence for daily activity / habit completion.
+ * Enforces today-only editing when tzOffsetMinutes is provided.
  */
 exports.healthRouter.post('/habit', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
     try {
         const userId = req.userId;
-        const { localDate, habitKey, completed } = req.body || {};
+        const { localDate, habitKey, completed, tzOffsetMinutes } = req.body || {};
         if (!habitKey) {
             res.status(400).json({ success: false, error: 'habitKey is required' });
             return;
@@ -181,11 +183,43 @@ exports.healthRouter.post('/habit', authMiddleware_js_1.authenticateSupabaseToke
         const effectiveDate = typeof localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(localDate)
             ? localDate
             : bulkSyncService_js_1.BulkSyncService.getTodayInTimezone('Asia/Kolkata');
+        // Enforce today-only editing using the user's local timezone offset
+        if (typeof tzOffsetMinutes === 'number' && Number.isFinite(tzOffsetMinutes)) {
+            const userLocalNow = new Date(Date.now() - tzOffsetMinutes * 60000);
+            const actualToday = userLocalNow.toISOString().slice(0, 10);
+            if (effectiveDate !== actualToday) {
+                res.status(403).json({
+                    success: false,
+                    error: 'Only today’s workout completion can be modified. Past and future dates are read-only.',
+                });
+                return;
+            }
+        }
         await supabaseClient_js_1.SupabaseDb.upsertHabitCompletion(userId, effectiveDate, String(habitKey), Boolean(completed));
-        res.json({ success: true });
+        res.json({ success: true, localDate: effectiveDate, habitKey: String(habitKey), completed: Boolean(completed) });
     }
     catch (err) {
         res.status(500).json({ success: false, error: err.message || 'Error persisting habit' });
+    }
+});
+/**
+ * GET /api/health/habit-history
+ * Fetches date-wise workout/habit completion records for the last 1 month up to today,
+ * and prunes any older records from `habit_logs`.
+ */
+exports.healthRouter.get('/habit-history', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const todayDate = typeof req.query.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.today)
+            ? req.query.today
+            : bulkSyncService_js_1.BulkSyncService.getTodayInTimezone('Asia/Kolkata');
+        const cutoffDate = supabaseClient_js_1.SupabaseDb.getOneMonthAgoDate(todayDate);
+        await supabaseClient_js_1.SupabaseDb.pruneHabitLogsBefore(userId, cutoffDate);
+        const logs = await supabaseClient_js_1.SupabaseDb.getHabitLogsForRange(userId, cutoffDate, todayDate);
+        res.json({ success: true, startDate: cutoffDate, endDate: todayDate, logs });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err.message || 'Error fetching habit history' });
     }
 });
 /**
@@ -217,5 +251,58 @@ exports.healthRouter.get('/context-pack', coachAuthMiddleware_js_1.verifyCoachSi
     }
     catch (err) {
         res.status(500).json({ error: err.message || 'Error building context pack' });
+    }
+});
+const VALID_PLAN_MODES = [
+    'MEAL_GENERATION',
+    'WORKOUT_GENERATION',
+    'MEAL_AND_WORKOUT',
+    'MEAL_ADAPTATION',
+    'WORKOUT_ADAPTATION',
+];
+/**
+ * POST /api/health/generate-plan
+ * Centralized endpoint for generating and adapting personalized meal + 3D workout plans
+ * with server-side IFCT/USDA macro verification and active 3D exercise catalog guards.
+ */
+exports.healthRouter.post('/generate-plan', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const rawMode = String(req.body?.mode || 'MEAL_AND_WORKOUT').toUpperCase();
+        const mode = VALID_PLAN_MODES.includes(rawMode) ? rawMode : 'MEAL_AND_WORKOUT';
+        const requestNotes = typeof req.body?.promptNotes === 'string'
+            ? req.body.promptNotes
+            : typeof req.body?.reason === 'string'
+                ? req.body.reason
+                : typeof req.body?.requestNotes === 'string'
+                    ? req.body.requestNotes
+                    : undefined;
+        const rawLevel = Number(req.body?.requestedLevel);
+        const requestedLevel = rawLevel === 1 || rawLevel === 3 ? rawLevel : 2;
+        const activate = req.body?.activate !== false;
+        const result = await masterPlanService_js_1.MasterPlanService.generatePlan({
+            userId,
+            mode,
+            requestNotes,
+            requestedLevel,
+            activate,
+        });
+        res.json({
+            success: true,
+            plan: result.draftPlan,
+            masterPlan: result.masterPlan,
+            workoutActivity: result.workoutActivity,
+            exercise_clearance_required: result.exerciseClearanceRequired,
+            requiresUserApproval: result.requiresUserApproval,
+            reasons: result.reasons,
+            safetyReview: result.safetyReview,
+        });
+    }
+    catch (err) {
+        console.error('[HealthRoutes/generate-plan] Error:', err?.message);
+        res.status(500).json({
+            success: false,
+            error: err?.message || 'Failed to generate personalized plan',
+        });
     }
 });

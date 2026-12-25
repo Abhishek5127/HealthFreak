@@ -22,6 +22,7 @@ const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const promptFragments_js_1 = require("../coach/promptFragments.js");
 const callLimitEnforcer_js_1 = require("../coach/callLimitEnforcer.js");
 const callService_js_1 = require("../services/callService.js");
+const postCallPlanService_js_1 = require("../coach/postCallPlanService.js");
 const bulkSyncService_js_1 = require("../services/bulkSyncService.js");
 const chatPersistenceService_js_1 = require("../services/chatPersistenceService.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
@@ -29,6 +30,8 @@ const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
 const workoutPlanService_js_1 = require("../exercises/workoutPlanService.js");
 const curated3dIds_js_1 = require("../exercises/curated3dIds.js");
 const conversationalLoggingService_js_1 = require("../services/conversationalLoggingService.js");
+const mealChartService_js_1 = require("../services/mealChartService.js");
+const mealRecommendationService_js_1 = require("../nutrition/mealRecommendationService.js");
 let geminiClient = null;
 function getGeminiClient() {
     if (!geminiClient) {
@@ -225,7 +228,8 @@ exports.voiceRouter.post('/session/end', authMiddleware_js_1.authenticateSupabas
             return;
         }
         const result = await callService_js_1.CallService.endCall({ callId, userId, reason });
-        res.json(result);
+        const postCallPlanJob = await postCallPlanService_js_1.PostCallPlanService.preScanAndTrigger(callId, userId).catch(() => null);
+        res.json({ ...result, postCallPlanJob });
     }
     catch (err) {
         res.status(500).json({ error: err.message || 'Error ending call session' });
@@ -576,23 +580,39 @@ exports.voiceRouter.get('/chat/history', authMiddleware_js_1.authenticateSupabas
     try {
         const userId = req.userId;
         const limit = parseInt(req.query.limit, 10) || 100;
-        const messages = await chatPersistenceService_js_1.ChatPersistenceService.getChatHistory(userId, limit);
-        res.json({ success: true, messages });
+        const [messages, postCallPlanJob] = await Promise.all([
+            chatPersistenceService_js_1.ChatPersistenceService.getChatHistory(userId, limit),
+            postCallPlanService_js_1.PostCallPlanService.getJobStatusForUser(userId).catch(() => null),
+        ]);
+        res.json({ success: true, messages, postCallPlanJob });
     }
     catch (err) {
         res.status(500).json({ success: false, error: err?.message || 'Failed to fetch chat history' });
     }
 });
+exports.voiceRouter.get('/post-call-status', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const callId = typeof req.query.callId === 'string' ? req.query.callId.trim() : undefined;
+        const job = await postCallPlanService_js_1.PostCallPlanService.getJobStatusForUser(userId, callId || undefined);
+        res.json({ success: true, job });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err?.message || 'Failed to fetch post-call plan status' });
+    }
+});
 exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
     try {
         const userId = req.userId;
-        const { id, speaker, sender, text, sessionId, timestamp, workoutActivity, mealClarification, loggedMeal, loggedSleep, actionLink, suggestions, } = req.body || {};
+        const { id, speaker, sender, text, sessionId, timestamp, workoutActivity, mealChart, mealRecommendation, mealClarification, loggedMeal, loggedSleep, actionLink, suggestions, } = req.body || {};
         const resolvedSpeaker = (speaker === 'user' || sender === 'user') ? 'user' : 'coach';
         if (!text || typeof text !== 'string' || !text.trim()) {
             res.status(400).json({ success: false, error: 'text is required' });
             return;
         }
         const hasMeta = workoutActivity ||
+            mealChart ||
+            mealRecommendation ||
             mealClarification ||
             loggedMeal ||
             loggedSleep ||
@@ -608,6 +628,8 @@ exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupaba
             metadata: hasMeta
                 ? {
                     ...(workoutActivity ? { workoutActivity } : {}),
+                    ...(mealChart ? { mealChart } : {}),
+                    ...(mealRecommendation ? { mealRecommendation } : {}),
                     ...(mealClarification ? { mealClarification } : {}),
                     ...(loggedMeal ? { loggedMeal } : {}),
                     ...(loggedSleep ? { loggedSleep } : {}),
@@ -650,6 +672,16 @@ function buildWorkoutPromptMeta(generatedWorkout, userMessage = '') {
         workoutForCard: generatedWorkout,
         workoutDirective: `\n[WORKOUT ACTIVITY CREATED & ATTACHED AS UI CARD]: "${generatedWorkout.title}" (${generatedWorkout.location}).${safetyNote} Every exercise, set, rep, rest timer, and instruction is ALREADY shown inside the UI card below.`,
         customStyleRule: `2. Length & style: Reply in ONE short, warm sentence (maximum 15 words total), such as "Here is your ${generatedWorkout.title}, stay hydrated!" Strictly DO NOT name individual exercises, sets, reps, rest seconds, sequences, or bullet lists.`,
+    };
+}
+function buildMealPromptMeta(generatedMeal) {
+    if (!generatedMeal || !generatedMeal.meals?.length) {
+        return { mealForCard: undefined, mealDirective: '', mealStyleRule: null };
+    }
+    return {
+        mealForCard: generatedMeal,
+        mealDirective: `\n[MEAL RECOMMENDATION CARD CREATED & ATTACHED AS UI CARD]: "${generatedMeal.title}" (${generatedMeal.meals.length} meal option(s), ${generatedMeal.totalCalories} kcal, ${generatedMeal.totalProteinGrams}g protein). Every meal name, ingredient, prep time, swap option, and verified IFCT/USDA macro is ALREADY displayed inside the interactive Food Card UI below.`,
+        mealStyleRule: `2. Length & style: Reply in ONE short, warm sentence (maximum 16 words total), such as "Here is your ${generatedMeal.title}, tailored to your goals!" Strictly DO NOT list dish names, ingredients, cooking steps, calories, or bullet lists in text.`,
     };
 }
 // 13. Health Coach Streaming Turn (SSE: Sarvam AI 105B + Bulbul Neural Voice)
@@ -920,9 +952,15 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         }))
             .filter((t) => t.content.length > 0);
     }
-    const wantsWorkout = Boolean(effectiveUserId && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message));
-    const shouldLogTurn = Boolean(effectiveUserId && !wantsWorkout && conversationalLoggingService_js_1.ConversationalLoggingService.shouldProcessTurn(effectiveUserId, message));
-    const [healthContext, recoveredRows, preGeneratedWorkout, preConvLog] = await Promise.all([
+    const isMealChartReq = (0, mealChartService_js_1.isMealChartRequest)(message, cleanHistory);
+    const wantsWorkout = Boolean(effectiveUserId && !isMealChartReq && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message));
+    const wantsMealSuggestion = Boolean(effectiveUserId && !wantsWorkout && !isMealChartReq && (0, mealRecommendationService_js_1.isMealSuggestionRequest)(message));
+    const shouldLogTurn = Boolean(effectiveUserId &&
+        !wantsWorkout &&
+        !isMealChartReq &&
+        !wantsMealSuggestion &&
+        conversationalLoggingService_js_1.ConversationalLoggingService.shouldProcessTurn(effectiveUserId, message));
+    const [healthContext, recoveredRows, preGeneratedWorkout, preGeneratedMeal, preConvLog] = await Promise.all([
         healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(effectiveUserId, message, activityContext),
         needsHistoryRecovery && memTurns.length === 0 && pool && effectiveVoiceCallId
             ? pool
@@ -938,6 +976,16 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
                 source: 'ai_coach',
             }).catch((wErr) => {
                 console.warn('[VoiceRoutes/Stream] Workout activity generation warning:', wErr?.message);
+                return null;
+            })
+            : Promise.resolve(null),
+        wantsMealSuggestion && (!needsHistoryRecovery || memTurns.length > 0)
+            ? mealRecommendationService_js_1.MealRecommendationService.generateMealRecommendation({
+                userId: effectiveUserId,
+                userMessage: message,
+                conversationHistory: cleanHistory,
+            }).catch((mErr) => {
+                console.warn('[VoiceRoutes/Stream] Meal recommendation generation warning:', mErr?.message);
                 return null;
             })
             : Promise.resolve(null),
@@ -983,8 +1031,21 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
             console.warn('[VoiceRoutes/Stream] Workout activity generation warning:', wErr?.message);
         }
     }
+    let generatedMealRec = preGeneratedMeal;
+    if (wantsMealSuggestion && !generatedWorkout && needsHistoryRecovery && memTurns.length === 0) {
+        try {
+            generatedMealRec = await mealRecommendationService_js_1.MealRecommendationService.generateMealRecommendation({
+                userId: effectiveUserId,
+                userMessage: message,
+                conversationHistory: cleanHistory,
+            });
+        }
+        catch (mErr) {
+            console.warn('[VoiceRoutes/Stream] Meal recommendation generation warning:', mErr?.message);
+        }
+    }
     let convLog = preConvLog;
-    if (shouldLogTurn && !generatedWorkout && needsHistoryRecovery && memTurns.length === 0) {
+    if (shouldLogTurn && !generatedWorkout && !generatedMealRec && needsHistoryRecovery && memTurns.length === 0) {
         try {
             convLog = await conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
                 userId: effectiveUserId,
@@ -1003,10 +1064,17 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
     const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
     const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
-    const effectiveStyleRule = customStyleRule || convLog.customStyleRule || undefined;
-    const uiCardMode = workoutForCard ? 'workout' : convLog.mealClarification ? 'meal_clarification' : undefined;
+    const { mealForCard, mealDirective, mealStyleRule } = buildMealPromptMeta(generatedMealRec);
+    const effectiveStyleRule = customStyleRule || mealStyleRule || convLog.customStyleRule || undefined;
+    const uiCardMode = workoutForCard
+        ? 'workout'
+        : mealForCard
+            ? 'meal_recommendation'
+            : convLog.mealClarification
+                ? 'meal_clarification'
+                : undefined;
     const exerciseCatalog = (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(message);
-    const extraDirective = [workoutDirective, convLog.promptDirective].filter(Boolean).join('\n') || undefined;
+    const extraDirective = [workoutDirective, mealDirective, convLog.promptDirective].filter(Boolean).join('\n') || undefined;
     const packInput = buildVoiceRouteCoachInput({
         healthContext,
         userName,
@@ -1015,6 +1083,23 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         cleanHistory,
         exerciseCatalog,
     });
+    let generatedMealChart;
+    if (!workoutForCard && !convLog.mealClarification && (0, mealChartService_js_1.isMealChartRequest)(message, cleanHistory)) {
+        try {
+            generatedMealChart = await mealChartService_js_1.MealChartService.generateMealChart({
+                userMessage: message,
+                conversationHistory: cleanHistory,
+                dietType: packInput.profile.diet_type,
+                goal: user?.knownConditions?.length ? user.knownConditions.join(', ') : undefined,
+            });
+        }
+        catch (mcErr) {
+            console.warn('[VoiceRoutes/Stream] MealChart generation warning:', mcErr?.message);
+        }
+    }
+    const chartStyleRule = generatedMealChart
+        ? `2. Meal Chart Card Mode (STRICT): A visual 7-Day Meal Chart card is attached right below your message. Output ONLY 1 short friendly intro sentence (max 20 words) introducing the "${generatedMealChart.title}" card. Do NOT list the meals in your text.`
+        : undefined;
     // 4. Construct Coach Mack System Prompt v2 with live user_context + memory
     const systemPrompt = promptFragments_js_1.PromptFragmentsBuilder.buildSharedPrompt(packInput, {
         channel: effectiveVoiceCallId ? 'voice' : 'chat',
@@ -1022,9 +1107,9 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         userMessage: message,
         openerAllowed,
         recentOpener: recentOpeners,
-        hasWorkoutCard: Boolean(workoutForCard),
+        hasWorkoutCard: Boolean(workoutForCard || mealForCard),
         uiCardMode,
-        customStyleRule: effectiveStyleRule,
+        customStyleRule: effectiveStyleRule || chartStyleRule,
         extraDirective,
         exerciseCatalog,
     });
@@ -1071,7 +1156,11 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
                     ...cleanHistory,
                     { role: 'user', content: message },
                 ],
-                maxTokens: workoutForCard || convLog.mealClarification ? 65 : isWeeklySummary ? 260 : undefined,
+                maxTokens: workoutForCard || mealForCard || convLog.mealClarification || generatedMealChart
+                    ? 65
+                    : isWeeklySummary
+                        ? 260
+                        : undefined,
                 abortSignal: abortController.signal,
                 onToken: (token) => {
                     streamFilter.push(token);
@@ -1109,7 +1198,11 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
                     ],
                     config: {
                         systemInstruction: systemPrompt,
-                        maxOutputTokens: workoutForCard || convLog.mealClarification ? 80 : isWeeklySummary ? 280 : 220,
+                        maxOutputTokens: workoutForCard || mealForCard || convLog.mealClarification || generatedMealChart
+                            ? 80
+                            : isWeeklySummary
+                                ? 280
+                                : 220,
                     },
                 });
                 for await (const chunk of geminiStream) {
@@ -1168,6 +1261,8 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
                         },
                     }
                     : {}),
+                ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
+                ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
                 ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
                 ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
                 ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
@@ -1181,6 +1276,8 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         fullText: finalCoachText,
         suggestions,
         workoutActivity: workoutForCard,
+        ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
+        ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
         ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
         ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
         ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
@@ -1405,8 +1502,10 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 .filter((h) => h.content.length > 0)
             : [];
         // Check if user requested a workout plan / exercise recommendation
+        // (Skip if the user is asking for a meal / diet / skincare nutrition chart)
+        const isMealChartReq = (0, mealChartService_js_1.isMealChartRequest)(message, cleanHistory);
         let generatedWorkout = null;
-        if (canonicalUserId && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message)) {
+        if (canonicalUserId && !isMealChartReq && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message)) {
             try {
                 generatedWorkout = await workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
                     userId: canonicalUserId,
@@ -1421,10 +1520,38 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             }
         }
         const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
+        let generatedMealChart;
+        if (!workoutForCard && isMealChartReq) {
+            try {
+                generatedMealChart = await mealChartService_js_1.MealChartService.generateMealChart({
+                    userMessage: message,
+                    conversationHistory: cleanHistory,
+                    dietType: healthContext.contextPack?.profile?.diet_type || undefined,
+                    goal: user?.knownConditions?.length ? user.knownConditions.join(', ') : undefined,
+                });
+            }
+            catch (mcErr) {
+                console.warn('[VoiceRoutes/Chat] Meal chart generation warning:', mcErr?.message);
+            }
+        }
+        let generatedMealRec = null;
+        if (canonicalUserId && !generatedWorkout && !generatedMealChart && (0, mealRecommendationService_js_1.isMealSuggestionRequest)(message)) {
+            try {
+                generatedMealRec = await mealRecommendationService_js_1.MealRecommendationService.generateMealRecommendation({
+                    userId: canonicalUserId,
+                    userMessage: message,
+                    conversationHistory: cleanHistory,
+                });
+            }
+            catch (mErr) {
+                console.warn('[VoiceRoutes/Chat] Meal recommendation generation warning:', mErr?.message);
+            }
+        }
+        const { mealForCard, mealDirective, mealStyleRule } = buildMealPromptMeta(generatedMealRec);
         let convLog = {
             promptDirective: '',
         };
-        if (canonicalUserId && !generatedWorkout) {
+        if (canonicalUserId && !generatedWorkout && !generatedMealChart && !generatedMealRec) {
             try {
                 convLog = await conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
                     userId: canonicalUserId,
@@ -1441,10 +1568,32 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         const fallbackMemorySnippet = (!healthContext.contextPack
             ? healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')
             : '') || '';
-        const extraDirective = [memoryDirective, workoutDirective, convLog.promptDirective].filter(Boolean).join('\n') || undefined;
+        const isChartReq = !generatedMealChart &&
+            !generatedMealRec &&
+            /\b(chart|plan|table|schedule|routine|diet|meal\s*plan|7\s*day|7-day|weekly|week\s*ka|next\s*\d+\s*days|agle\s*\d+\s*din)\b/i.test(lower) &&
+            /\b(meal|diet|food|khana|sabji|sabzi|skincare|skin|weight|nutrition|breakfast|lunch|dinner|eat|chart|plan)\b/i.test(lower);
+        const mealChartDirective = generatedMealChart
+            ? `[MEAL CHART CARD INSTRUCTION]: A structured 7-day meal chart card ("${generatedMealChart.title}") is already attached below your message. Reply with ONLY a warm, concise 1-2 sentence intro letting the user know their 7-day chart is ready below. Do NOT list all 7 days in text.`
+            : '';
+        const chartDirective = isChartReq
+            ? `[CHART REQUEST INSTRUCTION]: User wants a NEW forward-looking meal/diet chart. NEVER say you lack past logs. Put each day on its own line strictly as "Monday: ...", "Tuesday: ...", ..., "Sunday: ...". Do NOT write a single paragraph.`
+            : '';
+        const extraDirective = [memoryDirective, workoutDirective, mealChartDirective, mealDirective, convLog.promptDirective, chartDirective]
+            .filter(Boolean)
+            .join('\n') || undefined;
         const exerciseCatalog = (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(message);
-        const uiCardMode = workoutForCard ? 'workout' : convLog.mealClarification ? 'meal_clarification' : undefined;
-        const effectiveStyleRule = customStyleRule || convLog.customStyleRule || undefined;
+        const uiCardMode = workoutForCard
+            ? 'workout'
+            : mealForCard
+                ? 'meal_recommendation'
+                : convLog.mealClarification
+                    ? 'meal_clarification'
+                    : undefined;
+        const effectiveStyleRule = customStyleRule ||
+            mealStyleRule ||
+            (generatedMealChart ? 'Write ONLY 1-2 warm intro sentences; the 7-day meal chart card renders below.' : undefined) ||
+            convLog.customStyleRule ||
+            undefined;
         const isWeeklySummary = (0, promptFragments_js_1.isWeeklySummaryRequest)(message);
         const activitySnippet = activityContext
             ? `Today steps: ${activityContext.todaySteps || 0} / ${activityContext.stepGoal || 10000}, active calories: ${activityContext.caloriesBurned || 0} kcal`
@@ -1463,7 +1612,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 synthesizeVoice: true,
                 sessionId: sessionKey,
                 history: cleanHistory,
-                hasWorkoutCard: Boolean(workoutForCard || convLog.mealClarification),
+                hasWorkoutCard: Boolean(workoutForCard || generatedMealChart || mealForCard || convLog.mealClarification),
                 contextPack: healthContext.contextPack,
                 pastSessionNotes: healthContext.pastSessionNotes,
                 openLoops: healthContext.openLoops,
@@ -1493,6 +1642,8 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                                     },
                                 }
                                 : {}),
+                            ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
+                            ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
                             ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
                             ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
                             ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
@@ -1507,6 +1658,8 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                     audioMime: 'audio/wav',
                     provider: 'sarvam',
                     workoutActivity: workoutForCard,
+                    ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
+                    ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
                     ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
                     ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
                     ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
@@ -1532,7 +1685,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 userMessage: message,
                 openerAllowed,
                 recentOpener: recentOpeners,
-                hasWorkoutCard: Boolean(workoutForCard),
+                hasWorkoutCard: Boolean(workoutForCard || generatedMealChart || mealForCard),
                 uiCardMode,
                 customStyleRule: effectiveStyleRule,
                 extraDirective,
@@ -1624,6 +1777,8 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                             },
                         }
                         : {}),
+                    ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
+                    ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
                     ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
                     ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
                     ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
@@ -1638,6 +1793,8 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             audioBase64,
             audioMime: 'audio/wav',
             workoutActivity: workoutForCard,
+            ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
+            ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
             ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
             ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
             ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),

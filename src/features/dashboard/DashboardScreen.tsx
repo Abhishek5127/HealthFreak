@@ -29,6 +29,7 @@ import { fetchWithAuth } from '../../services/apiClient';
 import { getBackendBaseUrl } from '../../services/aiChatService';
 import { Colors } from '../../theme/colors';
 import { RemoteAssets } from '../../constants/remoteAssets';
+import { useMediaUri } from '../../services/mediaCacheService';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
 import { ScreenContainer } from '../../components/common/ScreenContainer';
@@ -41,6 +42,7 @@ import { WaterBottleWidget } from './components/WaterBottleWidget';
 import { SleepWidget } from './components/SleepWidget';
 import { WaterTargetModal } from './components/WaterTargetModal';
 import { NutritionDetailModal } from './components/NutritionDetailModal';
+import { DailyProgressHeroCard } from './components/DailyProgressHeroCard';
 import { AppAvatar } from '../../components/common/AppAvatar';
 import { GlassButton } from '../../components/common/GlassButton';
 import { CheckInMood } from '../../types';
@@ -83,6 +85,7 @@ export const DashboardScreen: React.FC = () => {
   const [showWaterTargetModal, setShowWaterTargetModal] = useState<boolean>(false);
   const [showNutritionModal, setShowNutritionModal] = useState<boolean>(false);
   const [clearancePending, setClearancePending] = useState<boolean>(false);
+  const foodScanUri = useMediaUri('food_scan.card', RemoteAssets.foodScan);
 
   useEffect(() => {
     let mounted = true;
@@ -218,6 +221,54 @@ export const DashboardScreen: React.FC = () => {
     ? Math.min(100, Math.round((todaysNutrition.fatTotal / todaysNutrition.fatTarget) * 100))
     : 0;
 
+  // Real-time Daily Progress telemetry from today's actual activity, hydration & nutrition
+  const completedMovementActivities = activities.filter(
+    (a) => a.completed && a.category === 'movement'
+  );
+  const completedWorkoutCalories = completedMovementActivities.reduce(
+    (acc, a) => acc + (a.calories || 0),
+    0
+  );
+  const completedWorkoutMinutes = completedMovementActivities.reduce((acc, a) => {
+    const m = parseInt(a.duration || '', 10);
+    return acc + (isNaN(m) ? 0 : m);
+  }, 0);
+
+  const realStepCalories = todaySteps > 0 ? (caloriesBurned ?? Math.round(todaySteps * 0.04)) : 0;
+  const dailyCaloriesBurned = realStepCalories + completedWorkoutCalories;
+  const dailyExerciseMinutes = (todaySteps > 0 ? activeMinutes : 0) + completedWorkoutMinutes;
+
+  const stepsFraction = Math.min(1, Math.max(0, todaySteps) / Math.max(1, stepGoal || 10000));
+  const hydrationFraction = Math.min(1, Math.max(0, waterLoggedMl) / Math.max(1, effectiveTargetMl));
+
+  const burnRatio = Math.min(1, dailyCaloriesBurned / 450);
+  const movementActivities = activities.filter((a) => a.category === 'movement');
+  const workoutOrBurnFraction =
+    movementActivities.length > 0
+      ? (completedMovementActivities.length / movementActivities.length) * 0.65 + burnRatio * 0.35
+      : burnRatio;
+
+  const nutritionFraction =
+    todaysNutrition.caloriesTarget > 0
+      ? Math.min(1, Math.max(0, todaysNutrition.caloriesTotal) / todaysNutrition.caloriesTarget)
+      : 0;
+  const nonMovementActivities = activities.filter((a) => a.category !== 'movement');
+  const routineOrNutritionFraction =
+    nonMovementActivities.length > 0
+      ? Math.max(
+          nutritionFraction,
+          nonMovementActivities.filter((a) => a.completed).length / nonMovementActivities.length
+        )
+      : nutritionFraction;
+
+  const dailyProgressPercent = +(
+    (stepsFraction * 0.25 +
+      workoutOrBurnFraction * 0.25 +
+      hydrationFraction * 0.25 +
+      routineOrNutritionFraction * 0.25) *
+    100
+  ).toFixed(1);
+
   // Automatic scheduled sync (syncs data silently in the background at night / periodically according to time)
   useEffect(() => {
     const triggerAutoNightSync = async () => {
@@ -300,7 +351,15 @@ export const DashboardScreen: React.FC = () => {
         </View>
       </View>
 
-      {/* 2. PERSONALIZED GOAL PROTOCOL SPOTLIGHT BANNER */}
+      {/* 2. DAILY PROGRESS HERO CARD */}
+      <DailyProgressHeroCard
+        progressPercent={dailyProgressPercent}
+        caloriesBurned={dailyCaloriesBurned}
+        exerciseMinutes={dailyExerciseMinutes}
+        onPress={() => setActiveTab('progress')}
+      />
+
+      {/* 3. PERSONALIZED GOAL PROTOCOL SPOTLIGHT BANNER */}
       <View style={[styles.protocolBannerCard, { borderColor: goalColor + '40' }]}>
         <View style={styles.protocolBannerTop}>
           <View style={[styles.protocolGoalIconCircle, { backgroundColor: goalColor + '20' }]}>
@@ -517,7 +576,7 @@ export const DashboardScreen: React.FC = () => {
             accessibilityLabel="Scan Meal"
           >
             <Image
-              source={{ uri: RemoteAssets.foodScan }}
+              source={{ uri: foodScanUri }}
               style={styles.compactFoodImage}
               resizeMode="cover"
             />

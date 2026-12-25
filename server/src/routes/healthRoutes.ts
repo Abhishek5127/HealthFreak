@@ -5,6 +5,8 @@ import { BulkSyncService } from '../services/bulkSyncService.js';
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/authMiddleware.js';
 import { verifyCoachSignature, AuthenticatedCoachRequest } from '../middleware/coachAuthMiddleware.js';
+import { MasterPlanService } from '../plans/masterPlanService.js';
+import { MasterGenerationMode } from '../plans/masterPlanPrompt.js';
 
 export const healthRouter = Router();
 
@@ -277,6 +279,63 @@ healthRouter.get('/context-pack', verifyCoachSignature as any, async (req: Reque
     res.json({ success: true, contextPack });
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Error building context pack' });
+  }
+});
+
+const VALID_PLAN_MODES: MasterGenerationMode[] = [
+  'MEAL_GENERATION',
+  'WORKOUT_GENERATION',
+  'MEAL_AND_WORKOUT',
+  'MEAL_ADAPTATION',
+  'WORKOUT_ADAPTATION',
+];
+
+/**
+ * POST /api/health/generate-plan
+ * Centralized endpoint for generating and adapting personalized meal + 3D workout plans
+ * with server-side IFCT/USDA macro verification and active 3D exercise catalog guards.
+ */
+healthRouter.post('/generate-plan', authenticateSupabaseToken as any, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as AuthenticatedRequest).userId!;
+    const rawMode = String(req.body?.mode || 'MEAL_AND_WORKOUT').toUpperCase() as MasterGenerationMode;
+    const mode: MasterGenerationMode = VALID_PLAN_MODES.includes(rawMode) ? rawMode : 'MEAL_AND_WORKOUT';
+    const requestNotes =
+      typeof req.body?.promptNotes === 'string'
+        ? req.body.promptNotes
+        : typeof req.body?.reason === 'string'
+        ? req.body.reason
+        : typeof req.body?.requestNotes === 'string'
+        ? req.body.requestNotes
+        : undefined;
+    const rawLevel = Number(req.body?.requestedLevel);
+    const requestedLevel: 1 | 2 | 3 = rawLevel === 1 || rawLevel === 3 ? rawLevel : 2;
+    const activate = req.body?.activate !== false;
+
+    const result = await MasterPlanService.generatePlan({
+      userId,
+      mode,
+      requestNotes,
+      requestedLevel,
+      activate,
+    });
+
+    res.json({
+      success: true,
+      plan: result.draftPlan,
+      masterPlan: result.masterPlan,
+      workoutActivity: result.workoutActivity,
+      exercise_clearance_required: result.exerciseClearanceRequired,
+      requiresUserApproval: result.requiresUserApproval,
+      reasons: result.reasons,
+      safetyReview: result.safetyReview,
+    });
+  } catch (err: any) {
+    console.error('[HealthRoutes/generate-plan] Error:', err?.message);
+    res.status(500).json({
+      success: false,
+      error: err?.message || 'Failed to generate personalized plan',
+    });
   }
 });
 

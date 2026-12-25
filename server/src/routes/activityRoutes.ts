@@ -121,7 +121,7 @@ activityRouter.post('/sync', async (req: Request, res: Response) => {
 
     const effectiveUserId = userId;
     const events = records.map((rec: any) => ({
-      event_type: 'daily_snapshot' as const,
+      event_type: rec.reset_water ? ('water_reset' as const) : ('daily_snapshot' as const),
       local_date: rec.activity_date,
       payload: {
         steps: rec.steps,
@@ -131,6 +131,8 @@ activityRouter.post('/sync', async (req: Request, res: Response) => {
         idle_minutes: rec.idle_minutes,
         longest_idle_minutes: rec.longest_idle_minutes,
         source: rec.source || 'device',
+        ...(rec.force_authoritative ? { force_authoritative: true } : {}),
+        ...(rec.reset_water ? { reset_water: true } : {}),
       },
     }));
 
@@ -147,10 +149,15 @@ activityRouter.post('/sync', async (req: Request, res: Response) => {
       const calories = Math.max(0, Number(rec.calories_burned) || Math.round(steps * 70 * 0.0005));
       const activeMinutes = Math.max(0, parseInt(rec.active_minutes, 10) || Math.round(steps / 105));
       const source = rec.source || 'device';
+      const forceAuthoritative = Boolean(rec.force_authoritative);
 
       const key = `${effectiveUserId}_${dateStr}`;
       const existingMem = memoryStore.dailyActivities.get(key);
-      const safeSteps = existingMem ? Math.max(existingMem.steps, steps) : steps;
+      const safeSteps = forceAuthoritative
+        ? steps
+        : existingMem
+        ? Math.max(existingMem.steps, steps)
+        : steps;
       const waterIntakeMl = rec.water_intake_ml !== undefined
         ? Math.max(0, parseInt(rec.water_intake_ml, 10))
         : (existingMem?.waterIntakeMl ?? 0);

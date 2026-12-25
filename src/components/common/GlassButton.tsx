@@ -19,7 +19,6 @@ import Animated, {
   withSpring,
   Easing,
 } from 'react-native-reanimated';
-import * as Haptics from 'expo-haptics';
 import { Typography } from '../../theme/typography';
 import {
   getGlassTheme,
@@ -88,9 +87,6 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
 
   const handlePressIn = () => {
     if (disabled || loading) return;
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {}
     scale.value = withTiming(0.965, {
       duration: 85,
       easing: Easing.out(Easing.ease),

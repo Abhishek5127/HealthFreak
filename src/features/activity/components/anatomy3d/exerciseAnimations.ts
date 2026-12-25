@@ -65,6 +65,10 @@ const vCableDir = new THREE.Vector3();
 const vShLWorld = new THREE.Vector3();
 const vShRWorld = new THREE.Vector3();
 const vHeadWorld = new THREE.Vector3();
+const vKneeLWorld = new THREE.Vector3();
+const vKneeRWorld = new THREE.Vector3();
+const vFootUpWorld = new THREE.Vector3(0, 1, 0);
+const vToeFwdWorld = new THREE.Vector3(0, 0, 1);
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -649,10 +653,62 @@ export function getExerciseKeyFrameTime(key: ExerciseAnimationKey): number {
   if (a === 'burpee') {
     return spec.tempoSec * 0.20; // Iconic jump-up overhead reach (d ~ 0.34 <= 0.45, crisp mid-jump pose)
   }
+  if (a === 'cat_cow') {
+    return (3 * Math.PI) / (2 * 2.0);
+  }
+  if (a === 'athletic_drill') {
+    if (spec.variant === 'lateral_shuffle') return Math.PI / (2 * 3.8);
+    if (spec.variant === 'butt_kicks') return Math.PI / (2 * 5.2);
+    return Math.PI / (2 * 4.4); // Peak A-skip knee drive
+  }
+  if (
+    a === 'seated_meditation' ||
+    a === 'vajrasana' ||
+    a === 'legs_up_wall' ||
+    a === 'warrior_pose' ||
+    a === 'tree_pose' ||
+    a === 'downward_dog' ||
+    a === 'childs_pose'
+  ) {
+    return spec.tempoSec * 0.45;
+  }
   if (spec.alternating) {
     return spec.tempoSec * 1.15 * 0.49; // Peak left-side contraction while right rests
   }
   return spec.tempoSec * 0.49; // Exact peak contraction / depth (d = 1)
+}
+
+/** Places the rig symmetrically cross-legged on the studio mat with zero ankle/shin clipping. */
+function poseSeatedCrossLegged(rig: AnatomicalRig, isLotus: boolean, breath = 0.5): void {
+  rig.pelvis.position.set(0, isLotus ? 0.165 : 0.155, -0.04);
+  rig.pelvis.quaternion.setFromEuler(eulerTmp.set(-0.04, 0, 0));
+  rotateFromBind(rig, rig.spine, -0.04 * breath, 0, 0);
+  rotateFromBind(rig, rig.chest, -0.06 * breath, 0, 0);
+  rotateFromBind(rig, rig.neck, 0.03, 0, 0);
+
+  if (isLotus) {
+    vWTargetL.set(-0.15, 0.185, 0.17);
+    vWTargetR.set(0.15, 0.212, 0.19);
+    vPoleL.set(0.88, -0.04, 0.46);
+    vPoleR.set(-0.88, -0.04, 0.46);
+  } else {
+    vWTargetL.set(-0.11, 0.098, 0.24);
+    vWTargetR.set(0.11, 0.122, 0.30);
+    vPoleL.set(0.82, 0.04, 0.57);
+    vPoleR.set(-0.82, 0.04, 0.57);
+  }
+  solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+  solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+  rotateFromBind(rig, rig.left.ankle, -0.55, 0, -0.25);
+  rotateFromBind(rig, rig.right.ankle, -0.55, 0, 0.25);
+  rig.pelvis.updateMatrixWorld(true);
+  rig.left.ankle.getWorldPosition(vDir1);
+  rig.right.ankle.getWorldPosition(vDir2);
+  const minAnkY = Math.min(vDir1.y, vDir2.y);
+  if (minAnkY < 0.088) {
+    rig.pelvis.position.y += 0.088 - minAnkY;
+    rig.pelvis.updateMatrixWorld(true);
+  }
 }
 
 export function getExerciseCameraPreset(key: ExerciseAnimationKey): CameraPreset {
@@ -761,6 +817,46 @@ export function getExerciseCameraPreset(key: ExerciseAnimationKey): CameraPreset
     case 'wrist_curl':
     case 'neck_stretch':
       return { azimuth: 0.56, polar: 1.22, distance: 3.22, target: [0, 0.96, 0] };
+    case 'downward_dog':
+      return { azimuth: 1.04, polar: 1.12, distance: 3.12, target: [0, 0.42, 0.0] };
+    case 'cat_cow':
+    case 'thread_needle':
+      return { azimuth: 0.96, polar: 1.08, distance: 2.98, target: [0, 0.38, -0.04] };
+    case 'childs_pose':
+    case 'pigeon_pose':
+      return { azimuth: 0.98, polar: 1.06, distance: 2.92, target: [0, 0.30, 0.04] };
+    case 'seated_meditation':
+    case 'seated_twist':
+    case 'butterfly_stretch':
+    case 'vajrasana':
+    case 'garland_squat':
+      return { azimuth: 0.48, polar: 1.14, distance: 2.62, target: [0, 0.46, 0.06] };
+    case 'legs_up_wall':
+    case 'knee_to_chest':
+      return { azimuth: 1.04, polar: 1.12, distance: 3.10, target: [0, 0.44, 0.06] };
+    case 'forward_fold':
+      return spec.seated
+        ? { azimuth: 1.04, polar: 1.12, distance: 2.86, target: [0, 0.36, 0.16] }
+        : { azimuth: 0.96, polar: 1.18, distance: 3.18, target: [0, 0.68, 0.05] };
+    case 'warrior_pose':
+      return spec.variant === 'warrior_2'
+        ? { azimuth: 0.22, polar: 1.18, distance: 3.35, target: [0, 0.88, 0] }
+        : { azimuth: 0.92, polar: 1.18, distance: 3.35, target: [0, 0.92, 0] };
+    case 'crescent_lunge':
+      return { azimuth: 0.96, polar: 1.16, distance: 3.52, target: [0, 0.80, 0.0] };
+    case 'worlds_greatest_stretch':
+      return { azimuth: 0.96, polar: 1.14, distance: 3.28, target: [0, 0.64, 0.02] };
+    case 'tree_pose':
+      return { azimuth: 0.24, polar: 1.18, distance: 3.50, target: [0, 0.96, 0] };
+    case 'triangle_pose':
+      return { azimuth: 0.24, polar: 1.18, distance: 3.64, target: [0.04, 1.00, 0] };
+    case 'chest_opener':
+      return { azimuth: 2.42, polar: 1.18, distance: 3.15, target: [0, 0.96, -0.04] };
+    case 'quad_stretch':
+    case 'balance_reach':
+      return { azimuth: 1.12, polar: 1.18, distance: 3.22, target: [0, 0.90, 0] };
+    case 'athletic_drill':
+      return { azimuth: 0.66, polar: 1.20, distance: 3.32, target: [0, 0.92, 0] };
     default:
       if (spec.variant === 'overhead') {
         return { azimuth: 0.68, polar: 1.20, distance: 3.48, target: [0, 1.04, 0] };
@@ -3697,6 +3793,632 @@ export function evaluateExerciseAnimation(
     vPoleR.set(-0.45, 0.1, -0.82);
     solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
     solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+    return;
+  }
+
+  // === YOGA, MEDITATION, STRETCHING & ATHLETIC DRILLS ===
+  if (a === 'downward_dog') {
+    const pedal = Math.sin(activeTime * 2.2) * 0.035;
+    rig.pelvis.position.set(0, 0.84, -0.10);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(2.08, 0, 0));
+    rotateFromBind(rig, rig.spine, 0.03, 0, 0);
+    rotateFromBind(rig, rig.chest, 0.03, 0, 0);
+    rotateFromBind(rig, rig.neck, 0.14, 0, 0);
+    vWTargetL.set(0.14, 0.094 + Math.max(0, pedal), -0.58);
+    vWTargetR.set(-0.14, 0.094 + Math.max(0, -pedal), -0.58);
+    vPoleL.set(0.08, 0.25, 0.96);
+    vPoleR.set(-0.08, 0.25, 0.96);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vToeFwdWorld);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vToeFwdWorld);
+    vWTargetL.set(0.22, 0.062, 0.56);
+    vWTargetR.set(-0.22, 0.062, 0.56);
+    vPoleL.set(0.35, 0.45, -0.78);
+    vPoleR.set(-0.35, 0.45, -0.78);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vPushFwd, vPushDown);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vPushFwd, vPushDown);
+    return;
+  }
+
+  if (a === 'cat_cow') {
+    const wave = Math.sin(activeTime * 2.0);
+    rig.pelvis.position.set(0, 0.515, -0.32);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(Math.PI / 2 + 0.16 * wave, 0, 0));
+    rotateFromBind(rig, rig.spine, 0.26 * wave, 0, 0);
+    rotateFromBind(rig, rig.chest, 0.28 * wave, 0, 0);
+    rotateFromBind(rig, rig.neck, 0.24 * wave - 0.12, 0, 0);
+    vWTargetL.set(0.13, 0.088, -0.73);
+    vWTargetR.set(-0.13, 0.088, -0.73);
+    vPoleL.set(0.05, -0.58, 0.81);
+    vPoleR.set(-0.05, -0.58, 0.81);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+    rotateFromBind(rig, rig.left.ankle, -1.22, 0, 0);
+    rotateFromBind(rig, rig.right.ankle, -1.22, 0, 0);
+    vWTargetL.set(0.21, 0.060, 0.26);
+    vWTargetR.set(-0.21, 0.060, 0.26);
+    vPoleL.set(0.28, 0.20, -0.94);
+    vPoleR.set(-0.28, 0.20, -0.94);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vPushFwd, vPushDown);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vPushFwd, vPushDown);
+    return;
+  }
+
+  if (a === 'childs_pose') {
+    const breath = 0.5 - 0.5 * Math.cos(activeTime * 1.6);
+    rig.pelvis.position.set(0, 0.305 + 0.015 * breath, -0.34);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(1.50, 0, 0));
+    rotateFromBind(rig, rig.spine, 0.14, 0, 0);
+    rotateFromBind(rig, rig.chest, 0.14 - 0.04 * breath, 0, 0);
+    rotateFromBind(rig, rig.neck, 0.12, 0, 0);
+    vWTargetL.set(0.09, 0.094, -0.52);
+    vWTargetR.set(-0.09, 0.094, -0.52);
+    vPoleL.set(0.62, 0.04, 0.78);
+    vPoleR.set(-0.62, 0.04, 0.78);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+    rotateFromBind(rig, rig.left.ankle, -1.18, 0, 0);
+    rotateFromBind(rig, rig.right.ankle, -1.18, 0, 0);
+    vWTargetL.set(0.19, 0.062, 0.58);
+    vWTargetR.set(-0.19, 0.062, 0.58);
+    vPoleL.set(0.35, 0.35, -0.85);
+    vPoleR.set(-0.35, 0.35, -0.85);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vPushFwd, vPushDown);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vPushFwd, vPushDown);
+    return;
+  }
+
+  if (a === 'warrior_pose') {
+    const breath = 0.5 - 0.5 * Math.cos(activeTime * 1.8);
+    if (spec.variant === 'warrior_2') {
+      rig.pelvis.position.set(0.02, 0.68 - 0.03 * breath, 0);
+      rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.04, 0, 0));
+      rotateFromBind(rig, rig.neck, 0, 0.68, 0);
+      rotateFromBind(rig, rig.head, 0, 0.45, 0);
+      vWTargetL.set(0.46, 0.094, 0.04);
+      vWTargetR.set(-0.52, 0.094, 0.0);
+      vPoleL.set(0.42, 0.25, 0.86);
+      vPoleR.set(-0.35, 0.15, 0.92);
+      solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vDir1.set(1, 0, 0.15));
+      solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vToeFwdWorld);
+      vWTargetL.set(0.70, 1.16 + 0.02 * breath, 0.02);
+      vWTargetR.set(-0.70, 1.16 + 0.02 * breath, 0.02);
+      vPoleL.set(0, 0.15, -0.98);
+      vPoleR.set(0, 0.15, -0.98);
+      solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vDir1.set(1, 0, 0), vPushDown);
+      solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vDir2.set(-1, 0, 0), vPushDown);
+      return;
+    }
+    rig.pelvis.position.set(0, 0.72 - 0.03 * breath, 0.02);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.04, 0, 0));
+    rotateFromBind(rig, rig.spine, -0.06 - 0.04 * breath, 0, 0);
+    rotateFromBind(rig, rig.chest, -0.06 - 0.04 * breath, 0, 0);
+    vWTargetL.set(0.14, 0.094, 0.36);
+    vWTargetR.set(-0.14, 0.094, -0.48);
+    vPoleL.set(0.12, 0.25, 0.96);
+    vPoleR.set(-0.12, 0.25, 0.96);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vToeFwdWorld);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vDir1.set(-0.42, 0, 0.91));
+    vWTargetL.set(0.14, 1.72 + 0.05 * breath, 0.04);
+    vWTargetR.set(-0.14, 1.72 + 0.05 * breath, 0.04);
+    vPoleL.set(0.28, -0.15, 0.94);
+    vPoleR.set(-0.28, -0.15, 0.94);
+    vFingerL.set(0, 1, 0);
+    vPalmDirL.set(-1, 0, 0);
+    vPalmDirR.set(1, 0, 0);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vFingerL, vPalmDirL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vFingerL, vPalmDirR);
+    return;
+  }
+
+  if (a === 'tree_pose') {
+    const breath = 0.5 - 0.5 * Math.cos(activeTime * 1.7);
+    rig.pelvis.position.set(-0.04, 0.915, 0);
+    vWTargetR.set(-0.06, 0.092, 0.02);
+    vPoleR.set(-0.04, 0.1, 0.99);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vToeFwdWorld);
+    vWTargetL.set(0.01, 0.43, 0.025);
+    vPoleL.set(0.92, 0.05, 0.38);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+    const prayerY = 1.28 + 0.50 * breath;
+    const prayerZ = 0.19 - 0.16 * breath;
+    vWTargetL.set(0.022 + 0.06 * breath, prayerY, prayerZ);
+    vWTargetR.set(-0.022 - 0.06 * breath, prayerY, prayerZ);
+    vPoleL.set(0.75, -0.25, 0.55);
+    vPoleR.set(-0.75, -0.25, 0.55);
+    vFingerL.set(0, 1, 0);
+    vPalmDirL.set(-1, 0, 0);
+    vPalmDirR.set(1, 0, 0);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vFingerL, vPalmDirL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vFingerL, vPalmDirR);
+    return;
+  }
+
+  if (a === 'triangle_pose') {
+    const fold = 0.45 + 0.55 * d;
+    rig.pelvis.position.set(0.06, 0.80, 0);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.05, 0, -0.38 * fold));
+    rotateFromBind(rig, rig.spine, 0, 0, -0.26 * fold);
+    rotateFromBind(rig, rig.chest, 0, 0, -0.24 * fold);
+    rotateFromBind(rig, rig.neck, 0, -0.38 * fold, 0.12 * fold);
+    vWTargetL.set(0.44, 0.092, 0.02);
+    vWTargetR.set(-0.44, 0.092, 0.02);
+    vPoleL.set(0.2, 0.15, 0.96);
+    vPoleR.set(-0.2, 0.15, 0.96);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vDir1.set(0.85, 0, 0.52));
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vToeFwdWorld);
+    vWTargetL.set(0.42, 0.46 + 0.16 * (1 - fold), 0.04);
+    vWTargetR.set(0.08 * fold, 1.76 + 0.06 * fold, 0.02);
+    vPoleL.set(0.15, 0.2, -0.95);
+    vPoleR.set(-0.08, 0.05, -0.99);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vPushDown, vPushFwd);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vDir1.set(0, 1, 0), vPushFwd);
+    return;
+  }
+
+  if (a === 'crescent_lunge') {
+    const breath = 0.5 - 0.5 * Math.cos(activeTime * 1.8);
+    rig.pelvis.position.set(0, 0.44, 0.04);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.02, 0, 0));
+    rotateFromBind(rig, rig.spine, -0.10 - 0.08 * breath, 0, 0);
+    rotateFromBind(rig, rig.chest, -0.12 - 0.08 * breath, 0, 0);
+    vWTargetL.set(0.14, 0.092, 0.44);
+    vPoleL.set(0.14, 0.25, 0.95);
+    vWTargetR.set(-0.14, 0.088, -0.62);
+    vPoleR.set(-0.14, -0.88, 0.46);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vToeFwdWorld);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+    rotateFromBind(rig, rig.right.ankle, -1.18, 0, 0);
+    vWTargetL.set(0.17, 1.46 + 0.08 * breath, 0.02 - 0.06 * breath);
+    vWTargetR.set(-0.17, 1.46 + 0.08 * breath, 0.02 - 0.06 * breath);
+    vPoleL.set(0.30, -0.15, 0.94);
+    vPoleR.set(-0.30, -0.15, 0.94);
+    vFingerL.set(0, 1, 0);
+    vPalmDirL.set(-1, 0, 0);
+    vPalmDirR.set(1, 0, 0);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vFingerL, vPalmDirL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vFingerL, vPalmDirR);
+    return;
+  }
+
+  if (a === 'seated_twist') {
+    const tw = 0.45 + 0.55 * d;
+    rig.pelvis.position.set(0, 0.154, -0.04);
+    rotateFromBind(rig, rig.spine, -0.02, -0.35 * tw, 0);
+    rotateFromBind(rig, rig.chest, -0.03, -0.45 * tw, 0);
+    rotateFromBind(rig, rig.neck, 0, -0.25 * tw, 0);
+    vWTargetL.set(-0.18, 0.092, 0.16);
+    vPoleL.set(0.86, 0.06, 0.50);
+    vWTargetR.set(0.15, 0.092, 0.28);
+    vPoleR.set(0.06, 0.88, 0.47);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vToeFwdWorld);
+    rig.pelvis.updateMatrixWorld(true);
+    rig.right.knee.getWorldPosition(vKneeRWorld);
+    vWTargetL.set(vKneeRWorld.x - 0.05, Math.max(0.28, vKneeRWorld.y - 0.04), vKneeRWorld.z + 0.06);
+    vWTargetR.set(-0.20, 0.062, -0.24);
+    vPoleL.set(0.45, -0.20, 0.86);
+    vPoleR.set(-0.45, 0.20, -0.86);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vDir1.set(0, 0, -1), vPushDown);
+    return;
+  }
+
+  if (a === 'pigeon_pose') {
+    const fold = d;
+    rig.pelvis.position.set(0, 0.215, -0.02);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.10 + 0.22 * fold, 0, 0));
+    rotateFromBind(rig, rig.spine, -0.08 * (1 - fold) + 0.16 * fold, 0, 0);
+    rotateFromBind(rig, rig.chest, -0.08 * (1 - fold) + 0.18 * fold, 0, 0);
+    vWTargetL.set(-0.08, 0.095, 0.28);
+    vPoleL.set(0.78, 0.10, 0.62);
+    vWTargetR.set(-0.12, 0.096, -0.78);
+    vPoleR.set(-0.12, 0.14, 0.98);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+    rotateFromBind(rig, rig.right.ankle, -1.16, 0, 0);
+    vWTargetL.set(0.20, 0.062, 0.42 + 0.12 * fold);
+    vWTargetR.set(-0.20, 0.062, 0.42 + 0.12 * fold);
+    vPoleL.set(0.42, 0.35, -0.82);
+    vPoleR.set(-0.42, 0.35, -0.82);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vPushFwd, vPushDown);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vPushFwd, vPushDown);
+    return;
+  }
+
+  if (a === 'garland_squat') {
+    const sink = 0.04 * d;
+    rig.pelvis.position.set(0, 0.28 - sink, -0.08);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.22, 0, 0));
+    rotateFromBind(rig, rig.spine, -0.06, 0, 0);
+    rotateFromBind(rig, rig.chest, -0.06, 0, 0);
+    rotateFromBind(rig, rig.neck, -0.14, 0, 0);
+    vWTargetL.set(0.24, 0.092, 0.16);
+    vWTargetR.set(-0.24, 0.092, 0.16);
+    vPoleL.set(0.72, 0.28, 0.64);
+    vPoleR.set(-0.72, 0.28, 0.64);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vDir1.set(0.42, 0, 0.91));
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vDir2.set(-0.42, 0, 0.91));
+    vWTargetL.set(0.018, 0.59 - sink, 0.26);
+    vWTargetR.set(-0.018, 0.59 - sink, 0.26);
+    vPoleL.set(0.68, -0.45, -0.45);
+    vPoleR.set(-0.68, -0.45, -0.45);
+    vFingerL.set(0, 1, 0);
+    vPalmDirL.set(-1, 0, 0);
+    vPalmDirR.set(1, 0, 0);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vFingerL, vPalmDirL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vFingerL, vPalmDirR);
+    return;
+  }
+
+  if (a === 'vajrasana') {
+    const breath = 0.5 - 0.5 * Math.cos(activeTime * 1.6);
+    rig.pelvis.position.set(0, 0.375, -0.10);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.04, 0, 0));
+    rotateFromBind(rig, rig.spine, -0.04 * breath, 0, 0);
+    rotateFromBind(rig, rig.chest, -0.06 * breath, 0, 0);
+    vWTargetL.set(0.10, 0.096, -0.22);
+    vWTargetR.set(-0.10, 0.096, -0.22);
+    vPoleL.set(0.12, -0.18, 0.97);
+    vPoleR.set(-0.12, -0.18, 0.97);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+    rotateFromBind(rig, rig.left.ankle, -1.25, 0, 0);
+    rotateFromBind(rig, rig.right.ankle, -1.25, 0, 0);
+    rig.pelvis.updateMatrixWorld(true);
+    rig.left.knee.getWorldPosition(vKneeLWorld);
+    rig.right.knee.getWorldPosition(vKneeRWorld);
+    vWTargetL.set(vKneeLWorld.x, vKneeLWorld.y + 0.14, vKneeLWorld.z - 0.12);
+    vWTargetR.set(vKneeRWorld.x, vKneeRWorld.y + 0.14, vKneeRWorld.z - 0.12);
+    vPoleL.set(0.35, -0.25, -0.90);
+    vPoleR.set(-0.35, -0.25, -0.90);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vPushFwd, vPushDown);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vPushFwd, vPushDown);
+    return;
+  }
+
+  if (a === 'seated_meditation') {
+    const breath = 0.5 - 0.5 * Math.cos(activeTime * 1.5);
+    poseSeatedCrossLegged(rig, spec.variant === 'padmasana', breath);
+    rig.left.knee.getWorldPosition(vKneeLWorld);
+    rig.right.knee.getWorldPosition(vKneeRWorld);
+    rig.chest.getWorldPosition(vShLWorld);
+    rig.spine.getWorldPosition(vShRWorld);
+    rig.head.getWorldPosition(vHeadWorld);
+
+    if (spec.variant === 'anulom_vilom') {
+      vWTargetL.set(vKneeLWorld.x * 0.92, vKneeLWorld.y + 0.055, vKneeLWorld.z - 0.03);
+      const nostrilSide = Math.sin(activeTime * 1.4) >= 0 ? -0.015 : 0.015;
+      vWTargetR.set(vHeadWorld.x + nostrilSide, vHeadWorld.y - 0.015, vHeadWorld.z + 0.135);
+      vPoleL.set(0.42, -0.25, -0.86);
+      vPoleR.set(-0.36, -0.55, 0.72);
+      vFingerL.set(0.15, -0.42, 0.89);
+      vPalmDirL.set(0, 0.89, 0.42);
+      vFingerR.set(0, 0.92, -0.38);
+      vPalmDirR.set(0, -0.38, -0.92);
+      solveArmIKForPalm(rig, rig.left, vWTargetL, vPoleL, vFingerL, vPalmDirL, 0.35);
+      solveArmIKForPalm(rig, rig.right, vWTargetR, vPoleR, vFingerR, vPalmDirR, 0.45);
+      return;
+    }
+
+    if (spec.variant === 'box_breathing') {
+      vWTargetL.set(0.03, vShLWorld.y + 0.08 + 0.015 * breath, vShLWorld.z + 0.152 + 0.015 * breath);
+      vWTargetR.set(-0.02, vShRWorld.y + 0.01, vShRWorld.z + 0.160 + 0.02 * breath);
+      vPoleL.set(0.45, -0.25, -0.85);
+      vPoleR.set(-0.45, -0.25, -0.85);
+      vFingerL.set(-0.85, 0.35, -0.38);
+      vPalmDirL.set(0.25, 0.15, -0.95);
+      vFingerR.set(0.88, -0.22, -0.40);
+      vPalmDirR.set(-0.20, 0.15, -0.96);
+      solveArmIKForPalm(rig, rig.left, vWTargetL, vPoleL, vFingerL, vPalmDirL, 0.15);
+      solveArmIKForPalm(rig, rig.right, vWTargetR, vPoleR, vFingerR, vPalmDirR, 0.15);
+      return;
+    }
+
+    if (spec.variant === 'anjali_mudra') {
+      vWTargetL.set(0.022, vShLWorld.y + 0.06 + 0.015 * breath, vShLWorld.z + 0.185);
+      vWTargetR.set(-0.022, vShLWorld.y + 0.06 + 0.015 * breath, vShLWorld.z + 0.185);
+      vPoleL.set(0.65, -0.45, 0.55);
+      vPoleR.set(-0.65, -0.45, 0.55);
+      vFingerL.set(0, 1, 0);
+      vPalmDirL.set(-1, 0, 0);
+      vPalmDirR.set(1, 0, 0);
+      solveArmIKForPalm(rig, rig.left, vWTargetL, vPoleL, vFingerL, vPalmDirL, 0.05);
+      solveArmIKForPalm(rig, rig.right, vWTargetR, vPoleR, vFingerL, vPalmDirR, 0.05);
+      return;
+    }
+
+    vWTargetL.set(vKneeLWorld.x * 0.92, vKneeLWorld.y + 0.055, vKneeLWorld.z - 0.03);
+    vWTargetR.set(vKneeRWorld.x * 0.92, vKneeRWorld.y + 0.055, vKneeRWorld.z - 0.03);
+    vPoleL.set(0.42, -0.25, -0.86);
+    vPoleR.set(-0.42, -0.25, -0.86);
+    vFingerL.set(0.18, -0.42, 0.89);
+    vFingerR.set(-0.18, -0.42, 0.89);
+    vPalmDirL.set(0, 0.89, 0.42);
+    vPalmDirR.set(0, 0.89, 0.42);
+    solveArmIKForPalm(rig, rig.left, vWTargetL, vPoleL, vFingerL, vPalmDirL, 0.30);
+    solveArmIKForPalm(rig, rig.right, vWTargetR, vPoleR, vFingerR, vPalmDirR, 0.30);
+    return;
+  }
+
+  if (a === 'legs_up_wall') {
+    const breath = 0.5 - 0.5 * Math.cos(activeTime * 1.5);
+    rig.pelvis.position.set(0, 0.155, 0.24);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(-Math.PI / 2, 0, 0));
+    rotateFromBind(rig, rig.chest, -0.04 * breath, 0, 0);
+    vWTargetL.set(0.11, 0.95, 0.18);
+    vWTargetR.set(-0.11, 0.95, 0.18);
+    vPoleL.set(0.05, 0.2, 0.98);
+    vPoleR.set(-0.05, 0.2, 0.98);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+    vWTargetL.set(0.42, 0.068, 0.08);
+    vWTargetR.set(-0.42, 0.068, 0.08);
+    vPoleL.set(0.35, -0.35, -0.85);
+    vPoleR.set(-0.35, -0.35, -0.85);
+    solveArmIKForPalm(rig, rig.left, vWTargetL, vPoleL, vDir1.set(0.45, 0, -0.89), vFootUpWorld, 0.15);
+    solveArmIKForPalm(rig, rig.right, vWTargetR, vPoleR, vDir2.set(-0.45, 0, -0.89), vFootUpWorld, 0.15);
+    return;
+  }
+
+  if (a === 'forward_fold') {
+    const fold = 0.30 + 0.70 * d;
+    if (spec.seated) {
+      rig.pelvis.position.set(0, 0.148, -0.22);
+      rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.55 * fold, 0, 0));
+      rotateFromBind(rig, rig.spine, 0.32 * fold, 0, 0);
+      rotateFromBind(rig, rig.chest, 0.30 * fold, 0, 0);
+      rotateFromBind(rig, rig.neck, 0.15 * fold, 0, 0);
+      vWTargetL.set(0.11, 0.094, 0.60);
+      vWTargetR.set(-0.11, 0.094, 0.60);
+      vPoleL.set(0.05, 0.4, 0.91);
+      vPoleR.set(-0.05, 0.4, 0.91);
+      solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+      solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+      vWTargetL.set(0.13, 0.19, 0.38 + 0.22 * fold);
+      vWTargetR.set(-0.13, 0.19, 0.38 + 0.22 * fold);
+      vPoleL.set(0.35, -0.15, 0.92);
+      vPoleR.set(-0.35, -0.15, 0.92);
+      solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+      solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+      return;
+    }
+    rig.pelvis.position.set(0, 0.90, -0.02);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(1.42 * fold, 0, 0));
+    rotateFromBind(rig, rig.spine, 0.34 * fold, 0, 0);
+    rotateFromBind(rig, rig.chest, 0.28 * fold, 0, 0);
+    rotateFromBind(rig, rig.neck, 0.14 * fold, 0, 0);
+    vWTargetL.set(0.12, 0.092, 0.02);
+    vWTargetR.set(-0.12, 0.092, 0.02);
+    vPoleL.set(0.05, 0.08, 0.99);
+    vPoleR.set(-0.05, 0.08, 0.99);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vToeFwdWorld);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vToeFwdWorld);
+    vWTargetL.set(0.14, 0.16 + 0.32 * (1 - fold), 0.14);
+    vWTargetR.set(-0.14, 0.16 + 0.32 * (1 - fold), 0.14);
+    vPoleL.set(0.32, 0.10, -0.92);
+    vPoleR.set(-0.32, 0.10, -0.92);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+    return;
+  }
+
+  if (a === 'butterfly_stretch') {
+    const flutter = 0.5 - 0.5 * Math.cos(activeTime * 3.0);
+    rig.pelvis.position.set(0, 0.152, -0.16);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.08, 0, 0));
+    vWTargetL.set(0.095, 0.096, 0.25);
+    vWTargetR.set(-0.095, 0.096, 0.25);
+    vPoleL.set(0.95, 0.04 + 0.18 * flutter, 0.26);
+    vPoleR.set(-0.95, 0.04 + 0.18 * flutter, 0.26);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+    rotateFromBind(rig, rig.left.ankle, -0.45, 0, -0.45);
+    rotateFromBind(rig, rig.right.ankle, -0.45, 0, 0.45);
+    vWTargetL.set(0.11, 0.18, 0.22);
+    vWTargetR.set(-0.11, 0.18, 0.22);
+    vPoleL.set(0.45, -0.25, -0.85);
+    vPoleR.set(-0.45, -0.25, -0.85);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+    return;
+  }
+
+  if (a === 'knee_to_chest') {
+    const hugL = dL;
+    const hugR = dR;
+    rig.pelvis.position.set(0, 0.145, 0.12);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(-Math.PI / 2, 0, 0));
+    rotateFromBind(rig, rig.left.hip, -0.05 - 1.85 * hugL, 0.05, 0);
+    rotateFromBind(rig, rig.left.knee, 0.05 + 1.90 * hugL, 0, 0);
+    rotateFromBind(rig, rig.right.hip, -0.05 - 1.85 * hugR, -0.05, 0);
+    rotateFromBind(rig, rig.right.knee, 0.05 + 1.90 * hugR, 0, 0);
+    rig.pelvis.updateMatrixWorld(true);
+    if (hugL >= hugR) {
+      rig.left.knee.getWorldPosition(vKneeLWorld);
+      vWTargetL.set(vKneeLWorld.x + 0.065, vKneeLWorld.y - 0.05, vKneeLWorld.z + 0.04);
+      vWTargetR.set(vKneeLWorld.x - 0.065, vKneeLWorld.y - 0.05, vKneeLWorld.z + 0.04);
+    } else {
+      rig.right.knee.getWorldPosition(vKneeRWorld);
+      vWTargetL.set(vKneeRWorld.x + 0.065, vKneeRWorld.y - 0.05, vKneeRWorld.z + 0.04);
+      vWTargetR.set(vKneeRWorld.x - 0.065, vKneeRWorld.y - 0.05, vKneeRWorld.z + 0.04);
+    }
+    vPoleL.set(0.55, -0.30, 0.78);
+    vPoleR.set(-0.55, -0.30, 0.78);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+    return;
+  }
+
+  if (a === 'chest_opener') {
+    const open = 0.45 + 0.55 * d;
+    rig.pelvis.position.set(0, 0.915, 0);
+    rotateFromBind(rig, rig.spine, -0.08 * open, 0, 0);
+    rotateFromBind(rig, rig.chest, -0.16 * open, 0, 0);
+    rotateFromBind(rig, rig.neck, -0.06 * open, 0, 0);
+    vWTargetL.set(0.035, 0.80 - 0.05 * open, -0.22 - 0.14 * open);
+    vWTargetR.set(-0.035, 0.80 - 0.05 * open, -0.22 - 0.14 * open);
+    vPoleL.set(0.28, -0.10, -0.95);
+    vPoleR.set(-0.28, -0.10, -0.95);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+    return;
+  }
+
+  if (a === 'thread_needle') {
+    const rot = 0.35 + 0.65 * d;
+    rig.pelvis.position.set(0, 0.52 - 0.02 * rot, -0.32);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(Math.PI / 2 + 0.22 * rot, 0, 0));
+    rotateFromBind(rig, rig.spine, 0.14 * rot, 0.44 * rot, 0);
+    rotateFromBind(rig, rig.chest, 0.16 * rot, 0.58 * rot, 0);
+    rotateFromBind(rig, rig.neck, -0.10, 0.26 * rot, 0);
+    vWTargetL.set(0.14, 0.094, -0.72);
+    vWTargetR.set(-0.14, 0.094, -0.72);
+    vPoleL.set(0.05, -0.24, 0.96);
+    vPoleR.set(-0.05, -0.24, 0.96);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR);
+    rotateFromBind(rig, rig.left.ankle, -1.24, 0, 0);
+    rotateFromBind(rig, rig.right.ankle, -1.24, 0, 0);
+    vWTargetL.set(0.22, 0.062, 0.44);
+    vWTargetR.set(0.14 + 0.44 * rot, 0.075, 0.14);
+    vPoleL.set(0.45, 0.35, -0.80);
+    vPoleR.set(-0.15, 0.22, -0.96);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL, vPushFwd, vPushDown);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+    return;
+  }
+
+  if (a === 'quad_stretch') {
+    const pull = 0.55 + 0.45 * d;
+    rig.pelvis.position.set(0.04, 0.915, 0);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.08 * pull, 0, 0));
+    vWTargetL.set(0.07, 0.092, 0.02);
+    vPoleL.set(0.04, 0.1, 0.99);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vToeFwdWorld);
+    rotateFromBind(rig, rig.spine, 0.05 * pull, -0.14 * pull, 0);
+    rotateFromBind(rig, rig.chest, 0.04 * pull, -0.14 * pull, 0);
+    rotateFromBind(rig, rig.right.hip, 0.42 * pull, 0, 0);
+    rotateFromBind(rig, rig.right.knee, 2.34 * pull, 0, 0);
+    rotateFromBind(rig, rig.right.ankle, -0.45 * pull, 0, 0);
+    rig.pelvis.updateMatrixWorld(true);
+    rig.right.ankle.getWorldPosition(vDir2);
+    vWTargetR.set(vDir2.x, vDir2.y, vDir2.z);
+    vWTargetL.set(0.28, 1.24, 0.30);
+    vPoleL.set(0.45, -0.25, -0.85);
+    vPoleR.set(-0.22, -0.22, -0.94);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+    return;
+  }
+
+  if (a === 'athletic_drill') {
+    if (spec.variant === 'lateral_shuffle') {
+      const cyc = Math.sin(activeTime * 3.8);
+      const stepW = Math.abs(cyc);
+      rig.pelvis.position.set(cyc * 0.24, 0.72 - 0.04 * stepW, -0.02);
+      rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.20, 0, -cyc * 0.08));
+      vWTargetL.set(cyc * 0.24 + 0.28 + 0.16 * stepW, 0.092 + 0.04 * Math.max(0, cyc), 0.02);
+      vWTargetR.set(cyc * 0.24 - 0.28 - 0.16 * stepW, 0.092 + 0.04 * Math.max(0, -cyc), 0.02);
+      vPoleL.set(0.35, 0.25, 0.90);
+      vPoleR.set(-0.35, 0.25, 0.90);
+      solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vToeFwdWorld);
+      solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vToeFwdWorld);
+      vWTargetL.set(cyc * 0.24 + 0.20, 1.06, 0.28);
+      vWTargetR.set(cyc * 0.24 - 0.20, 1.06, 0.28);
+      vPoleL.set(0.45, -0.25, -0.85);
+      vPoleR.set(-0.45, -0.25, -0.85);
+      solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+      solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+      return;
+    }
+
+    if (spec.variant === 'butt_kicks') {
+      const cyc = Math.sin(activeTime * 5.2);
+      const kickL = Math.max(0, cyc);
+      const kickR = Math.max(0, -cyc);
+      rig.pelvis.position.set(0, 0.915 + 0.05 * Math.abs(cyc), 0);
+      rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.10, 0, 0));
+      rotateFromBind(rig, rig.left.hip, -0.28 * kickR + 0.34 * kickL, 0, 0);
+      rotateFromBind(rig, rig.left.knee, 2.15 * kickL + 0.16 * kickR, 0, 0);
+      rotateFromBind(rig, rig.right.hip, -0.28 * kickL + 0.34 * kickR, 0, 0);
+      rotateFromBind(rig, rig.right.knee, 2.15 * kickR + 0.16 * kickL, 0, 0);
+      rig.pelvis.updateMatrixWorld(true);
+      rig.left.ankle.getWorldPosition(vDir1);
+      rig.right.ankle.getWorldPosition(vDir2);
+      rig.pelvis.position.y += 0.094 - Math.min(vDir1.y, vDir2.y);
+      vWTargetL.set(0.24, 1.12 + 0.14 * kickL, 0.14 + 0.22 * cyc);
+      vWTargetR.set(-0.24, 1.12 + 0.14 * kickR, 0.14 - 0.22 * cyc);
+      vPoleL.set(0.35, -0.15, -0.92);
+      vPoleR.set(-0.35, -0.15, -0.92);
+      solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+      solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+      return;
+    }
+
+    const cyc = Math.sin(activeTime * 4.4);
+    const lDrive = Math.max(0, cyc);
+    const rDrive = Math.max(0, -cyc);
+    rig.pelvis.position.set(0, 0.915 + 0.08 * Math.abs(cyc), 0);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.06, 0, 0));
+    rotateFromBind(rig, rig.left.hip, -1.52 * lDrive + 0.15 * rDrive, 0, 0);
+    rotateFromBind(rig, rig.left.knee, 1.62 * lDrive + 0.10 * rDrive, 0, 0);
+    rotateFromBind(rig, rig.left.ankle, -0.24 * lDrive, 0, 0);
+    rotateFromBind(rig, rig.right.hip, -1.52 * rDrive + 0.15 * lDrive, 0, 0);
+    rotateFromBind(rig, rig.right.knee, 1.62 * rDrive + 0.10 * lDrive, 0, 0);
+    rotateFromBind(rig, rig.right.ankle, -0.24 * rDrive, 0, 0);
+    rig.pelvis.updateMatrixWorld(true);
+    rig.left.ankle.getWorldPosition(vDir1);
+    rig.right.ankle.getWorldPosition(vDir2);
+    rig.pelvis.position.y += 0.094 - Math.min(vDir1.y, vDir2.y);
+    vWTargetL.set(0.24, 1.12 + 0.18 * rDrive, 0.12 + 0.24 * rDrive - 0.16 * lDrive);
+    vWTargetR.set(-0.24, 1.12 + 0.18 * lDrive, 0.12 + 0.24 * lDrive - 0.16 * rDrive);
+    vPoleL.set(0.35, -0.15, -0.92);
+    vPoleR.set(-0.35, -0.15, -0.92);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+    return;
+  }
+
+  if (a === 'balance_reach') {
+    const hinge = 0.25 + 0.75 * d;
+    rig.pelvis.position.set(0.04, 0.90, 0);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(1.28 * hinge, 0, 0));
+    rotateFromBind(rig, rig.spine, -0.05, 0, 0);
+    rotateFromBind(rig, rig.chest, -0.05, 0, 0);
+    rotateFromBind(rig, rig.neck, -0.22 * hinge, 0, 0);
+    vWTargetL.set(0.07, 0.092, 0.02);
+    vPoleL.set(0.04, 0.1, 0.99);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vToeFwdWorld);
+    rotateFromBind(rig, rig.right.hip, 0.18 * hinge, 0, 0);
+    rotateFromBind(rig, rig.right.knee, 0.06, 0, 0);
+    vWTargetL.set(0.56, 0.88 + 0.10 * hinge, 0.20 * hinge);
+    vWTargetR.set(-0.56, 0.88 + 0.10 * hinge, 0.20 * hinge);
+    vPoleL.set(0.15, 0.3, -0.92);
+    vPoleR.set(-0.15, 0.3, -0.92);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR);
+    return;
+  }
+
+  if (a === 'worlds_greatest_stretch') {
+    const reach = 0.25 + 0.75 * d;
+    rig.pelvis.position.set(0, 0.36, 0.04);
+    rig.pelvis.quaternion.setFromEuler(eulerTmp.set(0.92, 0, 0));
+    rotateFromBind(rig, rig.spine, 0.06, 0.36 * reach, 0);
+    rotateFromBind(rig, rig.chest, 0.06, 0.44 * reach, 0);
+    rotateFromBind(rig, rig.neck, -0.15, 0.22 * reach, 0);
+    vWTargetL.set(0.18, 0.092, 0.44);
+    vPoleL.set(0.18, 0.25, 0.95);
+    vWTargetR.set(-0.16, 0.094, -0.58);
+    vPoleR.set(-0.16, 0.22, 0.95);
+    solveLegIK(rig.left.hip, rig.left.knee, rig.left.ankle, vWTargetL, vPoleL, vFootUpWorld, vToeFwdWorld);
+    solveLegIK(rig.right.hip, rig.right.knee, rig.right.ankle, vWTargetR, vPoleR, vFootUpWorld, vToeFwdWorld);
+    vWTargetR.set(-0.04, 0.062, 0.36);
+    vPoleR.set(-0.35, 0.35, -0.85);
+    solveArmIK(rig.right.shoulder, rig.right.elbow, rig.right.wrist, vWTargetR, vPoleR, vPushFwd, vPushDown);
+    vWTargetL.set(0.32 * reach + 0.14 * (1 - reach), 0.72 + 0.42 * reach, 0.24);
+    vPoleL.set(0.35, 0.10, -0.92);
+    solveArmIK(rig.left.shoulder, rig.left.elbow, rig.left.wrist, vWTargetL, vPoleL);
     return;
   }
 

@@ -9,6 +9,7 @@ const aiCallScheduler_js_1 = require("../queue/aiCallScheduler.js");
 const index_js_2 = require("../config/index.js");
 const sarvamService_js_1 = require("../services/sarvamService.js");
 const callService_js_1 = require("../services/callService.js");
+const postCallPlanService_js_1 = require("../coach/postCallPlanService.js");
 const healthMemoryEngine_js_1 = require("../services/healthMemoryEngine.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
@@ -398,13 +399,16 @@ exports.aiCallRouter.post('/:id/end', async (req, res) => {
         aiCallScheduler_js_1.AICallScheduler.clearRinging(callId);
         openaiRealtimeBridge_js_1.OpenAIRealtimeBridge.closeSession(callId);
         const session = index_js_1.db.getCallSession(callId);
+        const bodyUserId = typeof req.body?.userId === 'string' ? req.body.userId : undefined;
+        const resolvedUserId = session?.userId || bodyUserId || req.userId || '';
         await callService_js_1.CallService.endCall({
             callId,
-            userId: session?.userId,
+            userId: resolvedUserId || undefined,
             reason: 'client_ended',
         });
+        const postCallPlanJob = await postCallPlanService_js_1.PostCallPlanService.preScanAndTrigger(callId, resolvedUserId || undefined).catch(() => null);
         if (!session) {
-            res.json({ success: true, message: 'Call ended cleanly' });
+            res.json({ success: true, message: 'Call ended cleanly', postCallPlanJob });
             return;
         }
         const endedAt = new Date().toISOString();
@@ -421,6 +425,7 @@ exports.aiCallRouter.post('/:id/end', async (req, res) => {
             success: true,
             message: 'Call ended successfully',
             call: updated,
+            postCallPlanJob,
         });
     }
     catch (err) {

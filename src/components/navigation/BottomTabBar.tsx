@@ -3,7 +3,6 @@ import { View, StyleSheet, Pressable, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
-import * as Haptics from 'expo-haptics';
 import {
   Home,
   Calendar,
@@ -48,9 +47,6 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   const bottomPadding = Math.max(insets.bottom, 12);
 
   const handleTabSelect = (tabId: TabType) => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {}
     onTabPress(tabId);
   };
 

@@ -104,6 +104,9 @@ export class SleepService {
   }
 
   public getState(): SleepState {
+    if (this.rolloverStaleDayIfNeeded()) {
+      this.persist().catch(() => {});
+    }
     return {
       currentSession: { ...this.state.currentSession },
       history: this.getWeeklySleepData(),
@@ -112,6 +115,9 @@ export class SleepService {
   }
 
   public getSession(): SleepSession {
+    if (this.rolloverStaleDayIfNeeded()) {
+      this.persist().catch(() => {});
+    }
     return { ...this.state.currentSession };
   }
 
@@ -211,6 +217,7 @@ export class SleepService {
         }
       }
       await this.resolveStaleSleepingSessionIfNeeded();
+      this.rolloverStaleDayIfNeeded();
       await this.persist();
       NativeStepCounter.setSleepingState(Boolean(this.state.currentSession.isSleeping)).catch(() => {});
 
@@ -304,7 +311,7 @@ export class SleepService {
                     qualityRating,
                   },
                   getLocalDateStr(wakeDate)
-                ).catch(() => {});
+                ).then(() => syncService.flush()).catch(() => {});
               }
 
               this.notify();
@@ -315,6 +322,10 @@ export class SleepService {
         }
 
         await this.resolveStaleSleepingSessionIfNeeded();
+        if (this.rolloverStaleDayIfNeeded()) {
+          await this.persist();
+          this.notify();
+        }
         await this.checkForInactivitySleep();
         try {
           await expoSecureStoreAdapter.setItem(STORAGE_LAST_ACTIVE_KEY, now.toString());
@@ -334,15 +345,20 @@ export class SleepService {
       const now = new Date();
       const todayStr = getLocalDateStr(now);
 
-      // 1. If sleep is already recorded for today or user is currently sleeping, DO NOT prompt
-      if (this.state.currentSession.isSleeping || this.state.currentSession.durationMinutes > 0) {
+      if (this.rolloverStaleDayIfNeeded()) {
+        await this.persist();
+        this.notify();
+      }
+
+      // 1. If a meaningful sleep (>= 30m) is already recorded for today or user is currently sleeping, DO NOT prompt
+      if (this.state.currentSession.isSleeping || this.state.currentSession.durationMinutes >= 30) {
         this.state.autoSleepPrompt = null;
         return;
       }
 
-      // Check if today already has a logged sleep session in history
+      // Check if today already has a logged sleep session (>= 30m) in history
       const alreadyLoggedToday = this.state.history.some(
-        (h) => h.date === todayStr && h.durationMinutes > 0
+        (h) => h.date === todayStr && h.durationMinutes >= 30
       );
       if (alreadyLoggedToday) {
         this.state.autoSleepPrompt = null;
@@ -362,12 +378,12 @@ export class SleepService {
 
       // 3A. Primary signal (Android): native 24/7 background service tracking screen-off + 0-step idleness
       const nativeDetected = await NativeStepCounter.getDetectedNightSleep();
-      if (nativeDetected && nativeDetected.durationMinutes >= 240 && nativeDetected.durationMinutes <= 840) {
+      if (nativeDetected && nativeDetected.durationMinutes >= 210 && nativeDetected.durationMinutes <= 840) {
         bedtime = new Date(nativeDetected.bedtimeMs);
         wakeTime = new Date(nativeDetected.wakeTimeMs);
         durationMinutes = Math.round(nativeDetected.durationMinutes);
       } else {
-        // 3B. Fallback signal: app inactivity timestamp (iOS / newly granted permissions)
+        // 3B. Fallback signal: app inactivity timestamp (iOS / newly granted permissions / late morning rest)
         const lastActiveRaw = await expoSecureStoreAdapter.getItem(STORAGE_LAST_ACTIVE_KEY);
         if (!lastActiveRaw) {
           await expoSecureStoreAdapter.setItem(STORAGE_LAST_ACTIVE_KEY, now.getTime().toString());
@@ -379,13 +395,13 @@ export class SleepService {
         const gapMs = now.getTime() - lastActiveTime;
         const gapMinutes = Math.round(gapMs / (1000 * 60));
 
-        if (gapMinutes >= 240 && gapMinutes <= 840) {
+        if (gapMinutes >= 210 && gapMinutes <= 840) {
           const candidateBed = new Date(lastActiveTime);
           const candidateWake = now;
           const bedHour = candidateBed.getHours();
           const wakeHour = candidateWake.getHours();
-          const isNightBedtime = bedHour >= 20 || bedHour <= 5;
-          const isMorningWake = wakeHour >= 4 && wakeHour <= 14;
+          const isNightBedtime = bedHour >= 20 || bedHour <= 7;
+          const isMorningWake = wakeHour >= 4 && wakeHour <= 16;
           if (isNightBedtime && isMorningWake) {
             bedtime = candidateBed;
             wakeTime = candidateWake;
@@ -394,7 +410,7 @@ export class SleepService {
         }
       }
 
-      if (!bedtime || !wakeTime || durationMinutes < 240) {
+      if (!bedtime || !wakeTime || durationMinutes < 210) {
         this.state.autoSleepPrompt = null;
         return;
       }
@@ -767,9 +783,62 @@ export class SleepService {
         qualityRating: recoveryScore > 0 ? Math.max(1, Math.min(5, Math.round(recoveryScore / 20))) : undefined,
       },
       wakeDateStr
-    ).catch(() => {});
+    ).then(() => syncService.flush()).catch(() => {});
     this.notify();
     return { session: updatedSession, summaryText };
+  }
+
+  /**
+   * Archives and resets a completed sleep session if it belongs to a previous calendar day,
+   * so today starts cleanly at 0h 0m and auto-sleep detection is never blocked by yesterday.
+   */
+  private rolloverStaleDayIfNeeded(): boolean {
+    const s = this.state.currentSession;
+    if (s.isSleeping) return false;
+
+    const refIso = s.wakeTimeIso || s.bedtimeIso;
+    if (!refIso && s.durationMinutes === 0) return false;
+
+    const todayStr = getLocalDateStr(new Date());
+    const sessionDateStr = refIso ? getLocalDateStr(new Date(refIso)) : null;
+
+    if (!sessionDateStr || sessionDateStr === todayStr) {
+      return false;
+    }
+
+    if (s.durationMinutes > 0) {
+      const existing = this.state.history.find((h) => h.date === sessionDateStr);
+      if (!existing || s.durationMinutes > existing.durationMinutes) {
+        const refDate = new Date(refIso!);
+        this.addOrUpdateTodayHistory({
+          id: existing?.id || `sleep_roll_${sessionDateStr}`,
+          date: sessionDateStr,
+          dayLabel: DAY_NAMES[isNaN(refDate.getDay()) ? 0 : refDate.getDay()],
+          bedtimeIso: s.bedtimeIso || '',
+          wakeTimeIso: s.wakeTimeIso || '',
+          durationMinutes: s.durationMinutes,
+          recoveryScore: s.recoveryScore,
+          qualityLabel: s.qualityLabel,
+          deepSleepMinutes: s.deepSleepMinutes,
+          remSleepMinutes: s.remSleepMinutes,
+          lightSleepMinutes: s.lightSleepMinutes,
+          source: existing?.source || 'manual',
+        });
+      }
+    }
+
+    this.state.currentSession = {
+      isSleeping: false,
+      bedtimeIso: null,
+      wakeTimeIso: null,
+      durationMinutes: 0,
+      recoveryScore: 0,
+      qualityLabel: 'No sleep logged',
+      deepSleepMinutes: 0,
+      remSleepMinutes: 0,
+      lightSleepMinutes: 0,
+    };
+    return true;
   }
 
   private addOrUpdateTodayHistory(item: SleepHistoryItem): void {
@@ -790,13 +859,24 @@ export class SleepService {
   }
 
   /**
-   * Hydrates sleep session and 7-day history from PostgreSQL `sleep_logs` rows on login/rebuild.
+   * Hydrates sleep session and 7-day history from PostgreSQL `sleep_logs` rows on login/rebuild/refresh.
    */
   public async hydrateFromRemote(remoteLogs: any[]): Promise<void> {
     if (!Array.isArray(remoteLogs) || remoteLogs.length === 0) return;
 
     const todayStr = getLocalDateStr(new Date());
-    let changed = false;
+    let changed = this.rolloverStaleDayIfNeeded();
+
+    const bestByDate = new Map<
+      string,
+      {
+        id: string;
+        durationMin: number;
+        bedtimeIso: string;
+        wakeTimeIso: string;
+        wakeDateObj: Date;
+      }
+    >();
 
     for (const row of remoteLogs) {
       const dateStr =
@@ -814,20 +894,48 @@ export class SleepService {
       const bedtimeIso = row.bed_time ? new Date(row.bed_time).toISOString() : '';
       const wakeTimeIso = row.wake_time ? new Date(row.wake_time).toISOString() : '';
       const wakeDateObj = row.wake_time ? new Date(row.wake_time) : new Date(`${dateStr}T07:00:00`);
-      const { recoveryScore, qualityLabel } = this.calculateRecoveryScore(durationMin);
-      const deepSleepMinutes = durationMin >= 30 ? Math.round(durationMin * 0.25) : 0;
-      const remSleepMinutes = durationMin >= 30 ? Math.round(durationMin * 0.22) : 0;
-      const lightSleepMinutes = Math.max(0, durationMin - deepSleepMinutes - remSleepMinutes);
+      const id = String(row.id || `sleep_cloud_${dateStr}`);
 
-      const exists = this.state.history.some((h) => h.date === dateStr);
-      if (!exists) {
+      const prev = bestByDate.get(dateStr);
+      if (!prev) {
+        bestByDate.set(dateStr, { id, durationMin, bedtimeIso, wakeTimeIso, wakeDateObj });
+      } else {
+        const prevValid = prev.durationMin >= 30;
+        const nextValid = durationMin >= 30;
+        const takeNext =
+          (!prevValid && nextValid) ||
+          (prevValid === nextValid &&
+            (durationMin > prev.durationMin ||
+              (durationMin === prev.durationMin && wakeTimeIso > prev.wakeTimeIso)));
+        if (takeNext) {
+          bestByDate.set(dateStr, { id, durationMin, bedtimeIso, wakeTimeIso, wakeDateObj });
+        }
+      }
+    }
+
+    for (const [dateStr, best] of bestByDate.entries()) {
+      const { recoveryScore, qualityLabel } = this.calculateRecoveryScore(best.durationMin);
+      const deepSleepMinutes = best.durationMin >= 30 ? Math.round(best.durationMin * 0.25) : 0;
+      const remSleepMinutes = best.durationMin >= 30 ? Math.round(best.durationMin * 0.22) : 0;
+      const lightSleepMinutes = Math.max(0, best.durationMin - deepSleepMinutes - remSleepMinutes);
+
+      const existing = this.state.history.find((h) => h.date === dateStr);
+      const shouldUpdateHistory =
+        !existing ||
+        (best.durationMin >= 30 && existing.durationMinutes < 30) ||
+        best.durationMin > existing.durationMinutes ||
+        (best.durationMin >= 30 &&
+          Boolean(best.wakeTimeIso) &&
+          best.wakeTimeIso > (existing.wakeTimeIso || ''));
+
+      if (shouldUpdateHistory) {
         this.addOrUpdateTodayHistory({
-          id: String(row.id || `sleep_cloud_${dateStr}`),
+          id: best.id,
           date: dateStr,
-          dayLabel: DAY_NAMES[isNaN(wakeDateObj.getDay()) ? 0 : wakeDateObj.getDay()],
-          bedtimeIso,
-          wakeTimeIso,
-          durationMinutes: durationMin,
+          dayLabel: DAY_NAMES[isNaN(best.wakeDateObj.getDay()) ? 0 : best.wakeDateObj.getDay()],
+          bedtimeIso: best.bedtimeIso,
+          wakeTimeIso: best.wakeTimeIso,
+          durationMinutes: best.durationMin,
           recoveryScore,
           qualityLabel,
           deepSleepMinutes,
@@ -838,26 +946,34 @@ export class SleepService {
         changed = true;
       }
 
-      if (
-        dateStr === todayStr &&
-        !this.state.currentSession.isSleeping &&
-        this.state.currentSession.durationMinutes === 0
-      ) {
-        this.state.currentSession = {
-          isSleeping: false,
-          bedtimeIso: bedtimeIso || null,
-          wakeTimeIso: wakeTimeIso || null,
-          durationMinutes: durationMin,
-          recoveryScore,
-          qualityLabel,
-          deepSleepMinutes,
-          remSleepMinutes,
-          lightSleepMinutes,
-        };
-        if (durationMin > 0) {
-          this.state.autoSleepPrompt = null;
+      if (dateStr === todayStr && !this.state.currentSession.isSleeping) {
+        const cur = this.state.currentSession;
+        const shouldUpdateSession =
+          cur.durationMinutes === 0 ||
+          (best.durationMin >= 30 && cur.durationMinutes < 30) ||
+          best.durationMin > cur.durationMinutes ||
+          (best.durationMin >= 30 &&
+            Boolean(best.wakeTimeIso) &&
+            cur.wakeTimeIso !== best.wakeTimeIso &&
+            best.wakeTimeIso > (cur.wakeTimeIso || ''));
+
+        if (shouldUpdateSession) {
+          this.state.currentSession = {
+            isSleeping: false,
+            bedtimeIso: best.bedtimeIso || null,
+            wakeTimeIso: best.wakeTimeIso || null,
+            durationMinutes: best.durationMin,
+            recoveryScore,
+            qualityLabel,
+            deepSleepMinutes,
+            remSleepMinutes,
+            lightSleepMinutes,
+          };
+          if (best.durationMin >= 30) {
+            this.state.autoSleepPrompt = null;
+          }
+          changed = true;
         }
-        changed = true;
       }
     }
 

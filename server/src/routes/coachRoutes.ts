@@ -19,6 +19,8 @@ import {
 import { getSuggestedExercises } from '../coach/exerciseCatalog.js';
 import { WorkoutPlanService } from '../exercises/workoutPlanService.js';
 import { PlanGenerationService } from '../plans/planGenerationService.js';
+import { MasterPlanService } from '../plans/masterPlanService.js';
+import { MasterGenerationMode } from '../plans/masterPlanPrompt.js';
 import { MemoryPurgeService } from '../coach/memory/purgeService.js';
 import { PendingOpsManager } from '../coach/memory/pendingOpsManager.js';
 import { OnboardingAgentTools } from '../onboarding/onboardingCoach.js';
@@ -85,6 +87,16 @@ coachRouter.post('/log-meal', async (req: Request, res: Response): Promise<void>
       mealCategory: typeof meal_type === 'string' ? meal_type : undefined,
       notes: `Logged by Coach during call ${coachReq.coachCallId || 'live'}`,
     });
+
+    if (result.rejectedReason) {
+      res.status(400).json({
+        success: false,
+        rejected: true,
+        error: result.rejectedReason,
+        message: result.rejectedReason,
+      });
+      return;
+    }
 
     if (result.needsClarification) {
       res.json({
@@ -646,39 +658,45 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
 
 /**
  * POST /api/coach/create-plan-draft
- * Generates a persisted plan draft AND playable workout activity right away when workouts are cleared.
+ * Generates a persisted plan draft AND playable workout activity right away via MasterPlanService.
  */
 coachRouter.post('/create-plan-draft', async (req: Request, res: Response): Promise<void> => {
   try {
     const coachReq = req as AuthenticatedCoachRequest;
     const userId = coachReq.coachUserId!;
-    const { requestedLevel = 2, reason = 'Voice coach generated draft routine' } = req.body;
+    const {
+      requestedLevel = 2,
+      reason = 'Voice coach generated draft routine',
+      mode: rawMode = 'MEAL_AND_WORKOUT',
+    } = req.body;
 
-    const healthProfile = await OnboardingSessionService.getHealthProfile(userId);
-    const clearancePending = isExerciseClearancePending(healthProfile);
-    const [result, workoutActivity] = await Promise.all([
-      PlanGenerationService.generatePersonalizedPlanDraft({
-        userId,
-        requestedLevel,
-        triggerReason: reason,
-      }),
-      !clearancePending && SupabaseDb.getPool()
-        ? WorkoutPlanService.generateAndSaveWorkoutActivity({
-            userId,
-            userMessage: reason,
-            source: 'voice_coach',
-          }).catch(() => null)
-        : Promise.resolve(null),
-    ]);
+    const allowedModes: MasterGenerationMode[] = [
+      'MEAL_GENERATION',
+      'WORKOUT_GENERATION',
+      'MEAL_AND_WORKOUT',
+      'MEAL_ADAPTATION',
+      'WORKOUT_ADAPTATION',
+    ];
+    const upperMode = String(rawMode || 'MEAL_AND_WORKOUT').toUpperCase() as MasterGenerationMode;
+    const mode: MasterGenerationMode = allowedModes.includes(upperMode) ? upperMode : 'MEAL_AND_WORKOUT';
+
+    const result = await MasterPlanService.generatePlan({
+      userId,
+      mode,
+      requestNotes: reason,
+      requestedLevel,
+      activate: false,
+    });
 
     res.json({
       success: true,
-      message: clearancePending
+      message: result.exerciseClearanceRequired
         ? 'Meal plan draft saved; workouts withheld pending doctor clearance.'
         : 'draft saved, approve it in the app',
-      exercise_clearance_required: clearancePending,
+      exercise_clearance_required: result.exerciseClearanceRequired,
       draft: result,
-      workoutActivity,
+      masterPlan: result.masterPlan,
+      workoutActivity: result.workoutActivity,
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to generate plan draft' });

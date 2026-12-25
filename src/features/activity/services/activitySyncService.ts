@@ -58,6 +58,7 @@ export class ActivitySyncService {
               water_intake_ml: p.waterIntakeMl,
               water_target_ml: p.waterTargetMl,
               source: p.source,
+              ...(p.forceAuthoritative ? { force_authoritative: true } : {}),
             })),
           }),
           signal: controller.signal,
@@ -101,7 +102,15 @@ export class ActivitySyncService {
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.records)) {
+          const todayStr = getLocalDateStr();
           for (const item of data.records) {
+            // Never overwrite today's live hardware device count with potentially stale cloud history
+            if (item.activity_date === todayStr) {
+              const existingLocal = await StepPersistenceService.getDailySummary(todayStr);
+              if (existingLocal && existingLocal.source === 'device') {
+                continue;
+              }
+            }
             await StepPersistenceService.saveDailySummary({
               date: item.activity_date,
               steps: item.steps,
@@ -149,6 +158,7 @@ export class ActivitySyncService {
               activity_date: date,
               water_intake_ml: waterLoggedMl,
               water_target_ml: waterTargetMl,
+              ...(waterLoggedMl === 0 ? { reset_water: true } : {}),
             },
           ],
         }),

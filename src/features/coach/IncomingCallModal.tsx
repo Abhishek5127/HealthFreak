@@ -99,9 +99,6 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
   const handleAcceptPress = async () => {
     if (isAccepting) return;
     setIsAccepting(true);
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    } catch {}
     await ringtoneService.stop();
     try {
       await onAccept(call);
@@ -112,9 +109,6 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
 
   const handleDeclinePress = async () => {
     if (isAccepting) return;
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {}
     await ringtoneService.stop();
     onDecline(call.id);
   };

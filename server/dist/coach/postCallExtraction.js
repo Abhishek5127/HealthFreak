@@ -10,6 +10,7 @@ const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
 const healthMemoryEngine_js_1 = require("../services/healthMemoryEngine.js");
 const coachContextService_js_1 = require("../services/coachContextService.js");
 const retentionJob_js_1 = require("./memory/retentionJob.js");
+const postCallPlanService_js_1 = require("./postCallPlanService.js");
 // In-memory caches for low-latency retrieval & fallback
 const inMemoryTurns = new Map();
 const inMemoryJobs = new Map();
@@ -368,6 +369,10 @@ async function processCallExtraction(callId, userId) {
                 console.warn(`[postCallExtraction] Event-driven retention notice:`, retErr?.message || retErr);
             }
         }
+        // Trigger post-call workout/diet plan delivery to Coach Chat asynchronously
+        await postCallPlanService_js_1.PostCallPlanService.preScanAndTrigger(callId, userId).catch((pErr) => {
+            console.warn(`[postCallExtraction] Post-call plan trigger notice:`, pErr?.message || pErr);
+        });
         return { job, result };
     }
     catch (err) {

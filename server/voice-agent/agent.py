@@ -172,8 +172,9 @@ def _build_instructions(context_pack: Optional[ContextPack] = None, is_anonymous
         "Language: match user script/language (Hindi/Devanagari, Roman Hinglish, English); use 'आप'. Respect user's diet (e.g. vegetarian).\n"
         "Coaching rules: Give 1 specific concrete action; at most 1 follow-up question when needed. "
         "Follow up on Open Issues only (never mention Resolved issues). Never invent memory or restart onboarding.\n"
-        "Workouts: NEVER invent exercise plans verbally; call `suggest_workout` whenever user asks for a workout or workout plan, then tell them the guided card is ready in the app without listing sets or reps.\n"
-        "Tools: `log_meal` (pass full spoken foods; if it returns NEEDS_CLARIFICATION ask that exact short question), "
+        "Workouts: NEVER invent exercise plans verbally; call `suggest_workout` whenever user asks for a workout right now, or confirm briefly that you will send their workout/diet plan in Coach Chat right after the call.\n"
+        "Meals & Diet Plans: If the user asks for a diet chart, meal suggestions, or workout plan to be sent after/during the call ('chat me bhej dena', 'send me a diet plan'), warmly confirm in 1 short sentence that you will prepare and send their personalized plan in chat right after the call ends, factoring in their situation and recent intake — NEVER recite long food lists or repetitive dal-chawal plans aloud, and NEVER call `log_meal` for suggested or future meals.\n"
+        "Tools: `log_meal` (ONLY when the user explicitly says they ALREADY ATE/DRANK food; NEVER log un-eaten or recommended meals; if it returns NEEDS_CLARIFICATION ask that exact short question), "
         "`log_sleep` (all sleep times/hours — NEVER call log_workout for sleep), `log_water`, `log_workout` (exercise only), "
         "`suggest_workout` (immediate workout routines & body-part plans), `create_plan_draft` (full multi-week routine draft), "
         "`resolve_issue`, `record_issue`, `end_call` (when user wants to hang up or says goodbye).\n"
@@ -335,6 +336,35 @@ async def _shutdown_agent_room(context: RunContext, coach_state: CoachState, rea
     except Exception:
         pass
 
+_pending_turn_tasks: Dict[str, List[asyncio.Task]] = {}
+
+
+def _track_turn_task(call_id: Optional[str], task: asyncio.Task) -> None:
+    if not call_id:
+        return
+    bucket = _pending_turn_tasks.setdefault(call_id, [])
+    bucket.append(task)
+
+    def _cleanup(_t: asyncio.Task) -> None:
+        try:
+            bucket.remove(_t)
+        except ValueError:
+            pass
+
+    task.add_done_callback(_cleanup)
+
+
+async def _flush_pending_turn_tasks(call_id: str, timeout_s: float = 2.5) -> None:
+    tasks = list(_pending_turn_tasks.get(call_id) or [])
+    if not tasks:
+        return
+    try:
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=timeout_s)
+    except Exception:
+        pass
+    _pending_turn_tasks.pop(call_id, None)
+
+
 def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str | None = None, coach_state: Optional[CoachState] = None) -> None:
     last_user_turn: Dict[str, Any] = {
         "transcript": "",
@@ -490,7 +520,8 @@ def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str |
             turn_idx = turn_counter["index"]
             turn_counter["index"] += 1
             try:
-                asyncio.create_task(_send_transcript_turn(turn_idx, "user", transcript_text))
+                t = asyncio.create_task(_send_transcript_turn(turn_idx, "user", transcript_text))
+                _track_turn_task(call_id, t)
             except Exception as err:
                 logger.warning(f"Failed to schedule user turn persistence: {err}")
 
@@ -575,7 +606,8 @@ def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str |
                 turn_idx = turn_counter["index"]
                 turn_counter["index"] += 1
                 try:
-                    asyncio.create_task(_send_transcript_turn(turn_idx, "agent", reply_text))
+                    t = asyncio.create_task(_send_transcript_turn(turn_idx, "agent", reply_text))
+                    _track_turn_task(call_id, t)
                 except Exception as err:
                     logger.warning(f"Failed to schedule agent turn persistence: {err}")
 
@@ -1477,7 +1509,7 @@ class NormalCoachAgent(_BaseCoachAgent):
         food_text: Annotated[str, Field(description="Full spoken description of everything the user ate/drank in Hindi, Hinglish, or English (e.g. '2 makke ki roti, aloo matar sabzi, thoda dahi' or 'pizza and burger')")],
         meal_type: Annotated[str, Field(description="breakfast, lunch, dinner, or snack")] = "snack",
     ) -> str:
-        """Logs consumed food/drink to the user's Food Diary & Postgres daily macros. Asks clarifying count if a countable staple lacks a number."""
+        """Logs ONLY food/drink the user explicitly says they ALREADY ATE or DRANK. NEVER call this for suggested, planned, generated, or future meals."""
         call_id = self.coach_state.call_id
         if not call_id:
             logger.error("Cannot log meal: call_id missing in coach_state")
@@ -1517,6 +1549,10 @@ class NormalCoachAgent(_BaseCoachAgent):
                             logger.info(f"Successfully logged meal: {meal.get('mealName')} ({cal} kcal)")
                             asyncio.create_task(_publish_ui_event(self.coach_state, "logged_meal", {"loggedMeal": meal}))
                             return f"Saved '{meal.get('mealName', food_text)}' ({cal} kcal, {prot}g protein) to Food Diary and updated today's macros. Confirm briefly in 1 sentence."
+                    if resp.status == 400:
+                        err_data = await resp.json(content_type=None)
+                        if isinstance(err_data, dict) and err_data.get("rejected"):
+                            return f"NOT_LOGGED: {err_data.get('message', 'User has not eaten this meal yet.')} Confirm you did NOT add it to the food diary and only suggest/send the plan."
                     error_text = await resp.text()
                     logger.error(f"Failed to log meal (status {resp.status}): {error_text}")
                     return f"माफ़ कीजिए, meal save करने में server error आया (code {resp.status})।"
@@ -1835,9 +1871,10 @@ class NormalCoachAgent(_BaseCoachAgent):
     async def create_plan_draft(
         self,
         context: RunContext,
-        reason: Annotated[str, Field(description="Reason for creating draft plan")] = "Voice coach draft routine",
+        reason: Annotated[str, Field(description="User request or reason for creating/adapting the plan")] = "Voice coach draft routine",
+        mode: Annotated[str, Field(description="One of MEAL_AND_WORKOUT, MEAL_GENERATION, WORKOUT_GENERATION, MEAL_ADAPTATION, WORKOUT_ADAPTATION")] = "MEAL_AND_WORKOUT",
     ) -> str:
-        """Generates a personalized draft plan and saves it in Postgres for the user to use immediately."""
+        """Generates a personalized meal and/or 3D workout plan via the centralized master engine and saves it in Postgres."""
         call_id = self.coach_state.call_id
         if not call_id:
             return "Error: Call session ID missing."
@@ -1848,13 +1885,14 @@ class NormalCoachAgent(_BaseCoachAgent):
         body_dict = {
             "requestedLevel": 2,
             "reason": reason,
+            "mode": mode,
         }
         body_bytes = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
         headers = sign_coach_request("POST", path, call_id, body_bytes)
         headers["Content-Type"] = "application/json"
 
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12.0)) as http_session:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25.0)) as http_session:
                 async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
                     if resp.status == 200:
                         data = await resp.json()
@@ -2163,6 +2201,7 @@ async def entrypoint(ctx: JobContext) -> None:
                     logger.error(
                         f"OnboardingSaveQueue finished with {len(coach_state.save_queue.failed_writes)} failures for {call_id}"
                     )
+            await _flush_pending_turn_tasks(call_id)
             await _notify_call_ended(call_id, reason=getattr(coach_state, "stop_reason", "completed"))
             await _close_loop_http_session()
         ctx.add_shutdown_callback(_handle_shutdown)

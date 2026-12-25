@@ -133,23 +133,32 @@ export class SyncService {
     stepGoal?: number,
     localDate?: string,
     idleMinutes?: number,
-    longestIdleMinutes?: number
+    longestIdleMinutes?: number,
+    options?: { forceAuthoritative?: boolean; activeMinutes?: number }
   ): Promise<void> {
     const date = localDate || getTodayLocalDate();
+    const forceAuthoritative = Boolean(options?.forceAuthoritative);
+    const activeMinutes =
+      typeof options?.activeMinutes === 'number' ? options.activeMinutes : undefined;
+
     this.updateImmediateState({
       steps,
       step_goal: stepGoal,
+      ...(typeof activeMinutes === 'number' ? { active_minutes: activeMinutes } : {}),
       ...(typeof idleMinutes === 'number' ? { idle_minutes: idleMinutes } : {}),
       ...(typeof longestIdleMinutes === 'number' ? { longest_idle_minutes: longestIdleMinutes } : {}),
+      ...(forceAuthoritative ? { force_authoritative: true } : {}),
     });
     await SyncQueue.enqueue('daily_snapshot', date, {
       steps,
       step_goal: stepGoal,
+      ...(typeof activeMinutes === 'number' ? { active_minutes: activeMinutes } : {}),
       ...(typeof idleMinutes === 'number' ? { idle_minutes: idleMinutes } : {}),
       ...(typeof longestIdleMinutes === 'number' ? { longest_idle_minutes: longestIdleMinutes } : {}),
+      ...(forceAuthoritative ? { force_authoritative: true } : {}),
       source: 'device',
     });
-    this.triggerDebouncedFlush();
+    this.triggerDebouncedFlush(forceAuthoritative ? 1200 : DEBOUNCE_DELAY_MS);
   }
 
   /**
@@ -157,14 +166,28 @@ export class SyncService {
    */
   public async recordWaterDelta(amountMl: number, totalWaterMl?: number, localDate?: string): Promise<void> {
     const date = localDate || getTodayLocalDate();
-    if (totalWaterMl !== undefined) {
-      this.updateImmediateState({ water_ml: totalWaterMl });
-    }
+    this.updateImmediateState({
+      ...(totalWaterMl !== undefined ? { water_ml: totalWaterMl } : {}),
+      water_reset: false,
+    });
     await SyncQueue.enqueue('water_delta', date, {
       amount_ml: amountMl,
       logged_at: new Date().toISOString(),
     });
-    this.triggerDebouncedFlush();
+    this.triggerDebouncedFlush(1200);
+  }
+
+  /**
+   * Records an explicit reset of today's water intake to 0 ml and queues for sync.
+   */
+  public async recordWaterReset(localDate?: string): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    this.updateImmediateState({ water_ml: 0, water_reset: true });
+    await SyncQueue.enqueue('water_reset', date, {
+      reset_water: true,
+      logged_at: new Date().toISOString(),
+    });
+    this.triggerDebouncedFlush(600);
   }
 
   /**
@@ -221,7 +244,7 @@ export class SyncService {
       durationHours: sleep.durationHours,
       qualityRating: sleep.qualityRating,
     });
-    this.triggerDebouncedFlush();
+    this.triggerDebouncedFlush(1200);
   }
 
   /**
@@ -304,6 +327,8 @@ export class SyncService {
         // Success: remove acknowledged events from outbox
         const ids = events.map((e) => e.id);
         await SyncQueue.remove(ids);
+        this.immediateState.force_authoritative = false;
+        this.immediateState.water_reset = false;
 
         const nowIso = new Date().toISOString();
         this.lastSyncedAt = nowIso;

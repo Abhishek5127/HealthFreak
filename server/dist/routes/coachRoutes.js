@@ -11,7 +11,7 @@ const coachContextService_js_1 = require("../services/coachContextService.js");
 const postCallExtraction_js_1 = require("../coach/postCallExtraction.js");
 const exerciseCatalog_js_1 = require("../coach/exerciseCatalog.js");
 const workoutPlanService_js_1 = require("../exercises/workoutPlanService.js");
-const planGenerationService_js_1 = require("../plans/planGenerationService.js");
+const masterPlanService_js_1 = require("../plans/masterPlanService.js");
 const purgeService_js_1 = require("../coach/memory/purgeService.js");
 const pendingOpsManager_js_1 = require("../coach/memory/pendingOpsManager.js");
 const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
@@ -71,6 +71,15 @@ exports.coachRouter.post('/log-meal', async (req, res) => {
             mealCategory: typeof meal_type === 'string' ? meal_type : undefined,
             notes: `Logged by Coach during call ${coachReq.coachCallId || 'live'}`,
         });
+        if (result.rejectedReason) {
+            res.status(400).json({
+                success: false,
+                rejected: true,
+                error: result.rejectedReason,
+                message: result.rejectedReason,
+            });
+            return;
+        }
         if (result.needsClarification) {
             res.json({
                 success: true,
@@ -561,37 +570,38 @@ exports.coachRouter.post('/suggest-workout', async (req, res) => {
 });
 /**
  * POST /api/coach/create-plan-draft
- * Generates a persisted plan draft AND playable workout activity right away when workouts are cleared.
+ * Generates a persisted plan draft AND playable workout activity right away via MasterPlanService.
  */
 exports.coachRouter.post('/create-plan-draft', async (req, res) => {
     try {
         const coachReq = req;
         const userId = coachReq.coachUserId;
-        const { requestedLevel = 2, reason = 'Voice coach generated draft routine' } = req.body;
-        const healthProfile = await sessionService_js_1.OnboardingSessionService.getHealthProfile(userId);
-        const clearancePending = (0, sessionService_js_1.isExerciseClearancePending)(healthProfile);
-        const [result, workoutActivity] = await Promise.all([
-            planGenerationService_js_1.PlanGenerationService.generatePersonalizedPlanDraft({
-                userId,
-                requestedLevel,
-                triggerReason: reason,
-            }),
-            !clearancePending && supabaseClient_js_1.SupabaseDb.getPool()
-                ? workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
-                    userId,
-                    userMessage: reason,
-                    source: 'voice_coach',
-                }).catch(() => null)
-                : Promise.resolve(null),
-        ]);
+        const { requestedLevel = 2, reason = 'Voice coach generated draft routine', mode: rawMode = 'MEAL_AND_WORKOUT', } = req.body;
+        const allowedModes = [
+            'MEAL_GENERATION',
+            'WORKOUT_GENERATION',
+            'MEAL_AND_WORKOUT',
+            'MEAL_ADAPTATION',
+            'WORKOUT_ADAPTATION',
+        ];
+        const upperMode = String(rawMode || 'MEAL_AND_WORKOUT').toUpperCase();
+        const mode = allowedModes.includes(upperMode) ? upperMode : 'MEAL_AND_WORKOUT';
+        const result = await masterPlanService_js_1.MasterPlanService.generatePlan({
+            userId,
+            mode,
+            requestNotes: reason,
+            requestedLevel,
+            activate: false,
+        });
         res.json({
             success: true,
-            message: clearancePending
+            message: result.exerciseClearanceRequired
                 ? 'Meal plan draft saved; workouts withheld pending doctor clearance.'
                 : 'draft saved, approve it in the app',
-            exercise_clearance_required: clearancePending,
+            exercise_clearance_required: result.exerciseClearanceRequired,
             draft: result,
-            workoutActivity,
+            masterPlan: result.masterPlan,
+            workoutActivity: result.workoutActivity,
         });
     }
     catch (err) {
