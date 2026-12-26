@@ -43,6 +43,7 @@ import { DailyProgressHeroCard } from './components/DailyProgressHeroCard';
 import { EnergyReadinessCard } from './components/EnergyReadinessCard';
 import { AppAvatar } from '../../components/common/AppAvatar';
 import { GlassButton } from '../../components/common/GlassButton';
+import { GlassCard } from '../../components/common/GlassCard';
 
 export const DashboardScreen: React.FC = () => {
   const {
@@ -526,50 +527,71 @@ export const DashboardScreen: React.FC = () => {
         </View>
       )}
 
-      {(currentGoal === 'acne_control' || currentGoal === 'skincare_glow') && (
-        <View style={styles.goalFeatureCard}>
-          <View style={styles.goalFeatureHeader}>
-            <View style={styles.goalFeatureIcon}>
-              <Sparkles size={18} color="#45D09E" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.goalFeatureTitle}>Anti-Acne Dermal Routine & Protocol</Text>
-              <Text style={styles.goalFeatureSub}>Sebum balance, gut-skin axis, and cellular plumping</Text>
-            </View>
-            <View style={[styles.featurePillTag, { backgroundColor: 'rgba(69, 208, 158, 0.15)' }]}>
-              <Text style={[styles.featurePillTagText, { color: '#45D09E' }]}>Clear Skin</Text>
-            </View>
-          </View>
-
-          <View style={styles.skincareChecklist}>
-            <Pressable
-              style={styles.skincareItem}
-              onPress={() => setSkincareMorningDone(!skincareMorningDone)}
-            >
-              <View style={[styles.checkSquare, skincareMorningDone && styles.checkSquareActive]}>
-                {skincareMorningDone && <Check size={14} color="#FFFFFF" />}
+      {(currentGoal === 'acne_control' || currentGoal === 'skincare_glow') && (() => {
+        const skinDoneCount = (skincareMorningDone ? 1 : 0) + (skincareEveningDone ? 1 : 0);
+        const skinPct = Math.round((skinDoneCount / 2) * 100);
+        return (
+          <GlassCard
+            accentColor="#7AE69E"
+            borderRadius={24}
+            style={styles.dermalGlassWrap}
+            contentStyle={styles.dermalGlassInner}
+          >
+            {/* Header matching Daily Water Bottle */}
+            <View style={styles.dermalHeader}>
+              <View style={styles.dermalIconBadge}>
+                <Sparkles size={16} color="#7AE69E" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.skincareItemTitle}>☀️ AM: BHA Salicylic Cleanser + SPF 50+</Text>
-                <Text style={styles.skincareItemSub}>Unclogs follicular pores & shields hyperpigmentation</Text>
+                <Text style={styles.dermalEyebrow}>DERMAL PROTOCOL</Text>
+                <Text style={styles.dermalTitle}>Anti-Acne Routine</Text>
               </View>
-            </Pressable>
+              <View style={styles.dermalCountPill}>
+                <Text style={styles.dermalCountText}>{skinDoneCount}/2 Done</Text>
+              </View>
+            </View>
 
-            <Pressable
-              style={styles.skincareItem}
-              onPress={() => setSkincareEveningDone(!skincareEveningDone)}
-            >
-              <View style={[styles.checkSquare, skincareEveningDone && styles.checkSquareActive]}>
-                {skincareEveningDone && <Check size={14} color="#FFFFFF" />}
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.skincareItemTitle}>🌙 PM: Double Cleanse + Ceramide Barrier Cream</Text>
-                <Text style={styles.skincareItemSub}>Locks hydration and rebuilds skin lipid stratum</Text>
-              </View>
-            </Pressable>
-          </View>
-        </View>
-      )}
+            {/* Hero Progress Row matching Daily Progress / Water Bottle */}
+            <View style={styles.dermalHeroRow}>
+              <Text style={styles.dermalPctText}>{skinPct}%</Text>
+              <Text style={styles.dermalPctLabel}>daily routine completed</Text>
+            </View>
+
+            <View style={styles.dermalTrack}>
+              <View style={[styles.dermalFill, { width: `${skinPct}%` }]} />
+            </View>
+
+            {/* Compact 2-step AM / PM checklist */}
+            <View style={styles.dermalStepsRow}>
+              <Pressable
+                style={[styles.dermalStepBtn, skincareMorningDone && styles.dermalStepBtnDone]}
+                onPress={() => setSkincareMorningDone(!skincareMorningDone)}
+              >
+                <View style={[styles.dermalCheck, skincareMorningDone && styles.dermalCheckDone]}>
+                  {skincareMorningDone && <Check size={12} color="#0F1812" strokeWidth={3} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.dermalStepTitle}>☀️ AM Cleanse</Text>
+                  <Text style={styles.dermalStepSub}>BHA + SPF 50+</Text>
+                </View>
+              </Pressable>
+
+              <Pressable
+                style={[styles.dermalStepBtn, skincareEveningDone && styles.dermalStepBtnDone]}
+                onPress={() => setSkincareEveningDone(!skincareEveningDone)}
+              >
+                <View style={[styles.dermalCheck, skincareEveningDone && styles.dermalCheckDone]}>
+                  {skincareEveningDone && <Check size={12} color="#0F1812" strokeWidth={3} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.dermalStepTitle}>🌙 PM Barrier</Text>
+                  <Text style={styles.dermalStepSub}>Cleanse + Ceramide</Text>
+                </View>
+              </Pressable>
+            </View>
+          </GlassCard>
+        );
+      })()}
 
       {/* 8. INTERACTIVE DAILY HYDRATION WIDGET & SMILING BOTTLE */}
       <WaterBottleWidget
@@ -1639,5 +1661,124 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansMedium,
     fontSize: 10,
     color: Colors.textPrimary,
+  },
+  dermalGlassWrap: {
+    marginBottom: 16,
+  },
+  dermalGlassInner: {
+    padding: 16,
+  },
+  dermalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 14,
+  },
+  dermalIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.30)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dermalEyebrow: {
+    color: '#7AE69E',
+    fontSize: 10,
+    fontFamily: Typography.fontFamilies.sansBold,
+    letterSpacing: 0.8,
+  },
+  dermalTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    marginTop: 1,
+  },
+  dermalCountPill: {
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.30)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  dermalCountText: {
+    color: '#7AE69E',
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  dermalHeroRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+    marginBottom: 8,
+  },
+  dermalPctText: {
+    color: '#FFFFFF',
+    fontSize: 32,
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+  },
+  dermalPctLabel: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontFamily: Typography.fontFamilies.sansMedium,
+  },
+  dermalTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    overflow: 'hidden',
+    marginBottom: 14,
+  },
+  dermalFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: '#7AE69E',
+  },
+  dermalStepsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  dermalStepBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    backgroundColor: '#19211C',
+    borderRadius: 14,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#27332B',
+  },
+  dermalStepBtnDone: {
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    borderColor: 'rgba(122, 230, 158, 0.42)',
+  },
+  dermalCheck: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#485A4E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dermalCheckDone: {
+    backgroundColor: '#7AE69E',
+    borderColor: '#7AE69E',
+  },
+  dermalStepTitle: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  dermalStepSub: {
+    color: Colors.textSecondary,
+    fontSize: 10.5,
+    fontFamily: Typography.fontFamilies.sansMedium,
+    marginTop: 1,
   },
 });

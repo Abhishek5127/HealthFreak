@@ -1116,29 +1116,37 @@ export const OnboardingFlow: React.FC = () => {
             </View>
 
             {/* Dietary Preference */}
-            <View style={styles.metricInputCard}>
+            <View style={{ marginBottom: Spacing.lg }}>
               <Text style={styles.metricLabel}>DIETARY PREFERENCE</Text>
               <View style={styles.pillChoiceColumn}>
                 {[
                   {
                     id: 'vegetarian',
-                    label: 'Vegetarian (Paneer, Dal, Soya, Dairy)',
-                    desc: 'Focus on rich vegetarian protein sources and low-GI legumes.',
+                    title: 'Vegetarian',
+                    subtitle: 'Paneer, Dal, Soya & Dairy — rich vegetarian protein sources.',
+                    color: '#7AE69E',
+                    image: require('../../../assets/images/nutrition/diet_vegetarian.jpg'),
                   },
                   {
                     id: 'non_vegetarian',
-                    label: 'Non-Vegetarian (Chicken, Fish, Eggs, Dairy)',
-                    desc: 'High bioavailability animal and plant protein combinations.',
+                    title: 'Non-Vegetarian',
+                    subtitle: 'Chicken, Fish, Eggs & Dairy — high bioavailability proteins.',
+                    color: Colors.coralCTA,
+                    image: require('../../../assets/images/nutrition/diet_non_vegetarian.jpg'),
                   },
                   {
                     id: 'eggetarian',
-                    label: 'Eggetarian (Vegetarian + Whole Eggs)',
-                    desc: 'Combines whole eggs and egg whites with Indian vegetarian meals.',
+                    title: 'Eggetarian',
+                    subtitle: 'Vegetarian meals paired with whole eggs & egg whites.',
+                    color: Colors.softYellow,
+                    image: require('../../../assets/images/nutrition/diet_eggetarian.jpg'),
                   },
                   {
                     id: 'vegan',
-                    label: '100% Plant-Based / Vegan (Tofu, Soya, Pulses)',
-                    desc: 'Dairy-free plant proteins with complementary amino acid profiles.',
+                    title: '100% Plant-Based / Vegan',
+                    subtitle: 'Tofu, Soya & Pulses — dairy-free complementary plant proteins.',
+                    color: '#7AE69E',
+                    image: require('../../../assets/images/nutrition/diet_vegan.jpg'),
                   },
                 ].map((item) => {
                   const isSelected = dietaryPreference === item.id;
@@ -1146,73 +1154,46 @@ export const OnboardingFlow: React.FC = () => {
                     <Pressable
                       key={item.id}
                       style={[
-                        styles.skinTypeCard,
-                        isSelected && styles.skinTypeCardActive,
+                        styles.goalCard,
+                        isSelected && [styles.goalCardActive, { borderColor: item.color }],
                       ]}
                       onPress={() => {
                         triggerHaptic('selection');
                         setDietaryPreference(item.id as DietaryPreference);
                       }}
                     >
-                      <View style={styles.skinTypeHeader}>
-                        <Text style={[styles.skinTypeTitle, isSelected && styles.skinTypeTitleActive]}>
-                          {item.label}
+                      <View style={styles.goalHeaderRow}>
+                        <Text
+                          style={[styles.goalCardTitle, isSelected && { color: '#FFFFFF' }]}
+                          numberOfLines={1}
+                        >
+                          {item.title}
                         </Text>
-                        {isSelected && <Check size={16} color={Colors.coralCTA} />}
+                        <View style={[styles.radioCircle, isSelected && { borderColor: item.color }]}>
+                          {isSelected && (
+                            <View style={[styles.radioDot, { backgroundColor: item.color }]} />
+                          )}
+                        </View>
                       </View>
-                      <Text style={styles.skinTypeDesc}>{item.desc}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
 
-            {/* Physical Activity Level */}
-            <View style={styles.metricInputCard}>
-              <Text style={styles.metricLabel}>DAILY PHYSICAL ACTIVITY LEVEL</Text>
-              <View style={styles.pillChoiceColumn}>
-                {[
-                  {
-                    id: 'sedentary',
-                    label: 'Sedentary (Desk Job / < 4,000 steps)',
-                    desc: 'Standard desk lifestyle with minimal physical expenditure.',
-                  },
-                  {
-                    id: 'lightly_active',
-                    label: 'Lightly Active (1-2 walks / 5,000 - 7,000 steps)',
-                    desc: 'Regular daily movement and light mobility.',
-                  },
-                  {
-                    id: 'moderately_active',
-                    label: 'Moderately Active (Gym or Yoga 3-4 days/week)',
-                    desc: 'Consistent structured workouts and active lifestyle.',
-                  },
-                  {
-                    id: 'very_active',
-                    label: 'Very Active (Intense training 5-6 days/week)',
-                    desc: 'High cardiovascular and strength training demand.',
-                  },
-                ].map((item) => {
-                  const isSelected = activityLevel === item.id;
-                  return (
-                    <Pressable
-                      key={item.id}
-                      style={[
-                        styles.skinTypeCard,
-                        isSelected && styles.skinTypeCardActive,
-                      ]}
-                      onPress={() => {
-                        triggerHaptic('selection');
-                        setActivityLevel(item.id as ActivityLevel);
-                      }}
-                    >
-                      <View style={styles.skinTypeHeader}>
-                        <Text style={[styles.skinTypeTitle, isSelected && styles.skinTypeTitleActive]}>
-                          {item.label}
-                        </Text>
-                        {isSelected && <Check size={16} color={Colors.softYellow} />}
+                      <Text style={[styles.skinTypeDesc, { marginBottom: 10, paddingHorizontal: 2 }]}>
+                        {item.subtitle}
+                      </Text>
+
+                      <View style={styles.goalImageContainer}>
+                        <ActivityIndicator
+                          size="small"
+                          color={Colors.forestGreenLight}
+                          style={styles.imageLoaderPlaceholder}
+                        />
+                        <ExpoImage
+                          source={item.image}
+                          style={styles.goalImage}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={200}
+                        />
                       </View>
-                      <Text style={styles.skinTypeDesc}>{item.desc}</Text>
                     </Pressable>
                   );
                 })}
@@ -1220,24 +1201,30 @@ export const OnboardingFlow: React.FC = () => {
             </View>
 
             {/* Workout Location: Gym vs Home */}
-            <View style={styles.metricInputCard}>
+            <View style={{ marginBottom: Spacing.lg }}>
               <Text style={styles.metricLabel}>DO YOU GO TO A GYM OR WORK OUT AT HOME?</Text>
               <View style={styles.pillChoiceColumn}>
                 {[
                   {
                     id: 'home' as const,
-                    label: 'Home Workouts Only',
-                    desc: 'Bodyweight or basic home gear tailored for small spaces.',
+                    title: 'Home Workouts Only',
+                    subtitle: 'Bodyweight or basic home gear tailored for small spaces.',
+                    color: '#7AE69E',
+                    image: require('../../../assets/images/workouts/workout_home.jpg'),
                   },
                   {
                     id: 'gym' as const,
-                    label: 'Gym Member',
-                    desc: 'Access to dumbbells, barbells, cables, and gym machines.',
+                    title: 'Gym Member',
+                    subtitle: 'Access to dumbbells, barbells, cables, and gym machines.',
+                    color: Colors.coralCTA,
+                    image: require('../../../assets/images/workouts/workout_gym.jpg'),
                   },
                   {
                     id: 'both' as const,
-                    label: 'Both Home & Gym',
-                    desc: 'Flexible workouts depending on where you train that day.',
+                    title: 'Both Home & Gym',
+                    subtitle: 'Flexible workouts depending on where you train that day.',
+                    color: Colors.softYellow,
+                    image: require('../../../assets/images/workouts/workout_both.jpg'),
                   },
                 ].map((opt) => {
                   const isSelected = workoutLocation === opt.id;
@@ -1245,82 +1232,49 @@ export const OnboardingFlow: React.FC = () => {
                     <Pressable
                       key={opt.id}
                       style={[
-                        styles.skinTypeCard,
-                        isSelected && styles.skinTypeCardActive,
+                        styles.goalCard,
+                        isSelected && [styles.goalCardActive, { borderColor: opt.color }],
                       ]}
                       onPress={() => {
                         triggerHaptic('selection');
                         setWorkoutLocation(opt.id);
                       }}
                     >
-                      <View style={styles.skinTypeHeader}>
-                        <Text style={[styles.skinTypeTitle, isSelected && styles.skinTypeTitleActive]}>
-                          {opt.label}
+                      <View style={styles.goalHeaderRow}>
+                        <Text
+                          style={[styles.goalCardTitle, isSelected && { color: '#FFFFFF' }]}
+                          numberOfLines={1}
+                        >
+                          {opt.title}
                         </Text>
-                        {isSelected && <Check size={16} color={Colors.forestGreenLight} />}
+                        <View style={[styles.radioCircle, isSelected && { borderColor: opt.color }]}>
+                          {isSelected && (
+                            <View style={[styles.radioDot, { backgroundColor: opt.color }]} />
+                          )}
+                        </View>
                       </View>
-                      <Text style={styles.skinTypeDesc}>{opt.desc}</Text>
+
+                      <Text style={[styles.skinTypeDesc, { marginBottom: 10, paddingHorizontal: 2 }]}>
+                        {opt.subtitle}
+                      </Text>
+
+                      <View style={styles.goalImageContainer}>
+                        <ActivityIndicator
+                          size="small"
+                          color={Colors.forestGreenLight}
+                          style={styles.imageLoaderPlaceholder}
+                        />
+                        <ExpoImage
+                          source={opt.image}
+                          style={styles.goalImage}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={200}
+                        />
+                      </View>
                     </Pressable>
                   );
                 })}
-              </View>
-
-              {workoutLocation !== 'gym' && (
-                <View style={{ marginTop: 14 }}>
-                  <Text style={styles.metricLabel}>HOME EQUIPMENT AVAILABLE (OPTIONAL)</Text>
-                  <View style={[styles.pillChoiceRow, { flexWrap: 'wrap' }]}>
-                    {[
-                      { id: 'dumbbell', label: 'Dumbbells' },
-                      { id: 'band', label: 'Resistance Band' },
-                      { id: 'kettlebell', label: 'Kettlebell' },
-                      { id: 'pull-up bar', label: 'Pull-up Bar' },
-                      { id: 'stability ball', label: 'Stability Ball' },
-                      { id: 'bench', label: 'Bench' },
-                    ].map((eq) => {
-                      const active = workoutEquipment.includes(eq.id);
-                      return (
-                        <Pressable
-                          key={eq.id}
-                          style={[styles.pillChoice, active && styles.pillChoiceActive]}
-                          onPress={() => {
-                            triggerHaptic('selection');
-                            setWorkoutEquipment((prev) =>
-                              prev.includes(eq.id) ? prev.filter((x) => x !== eq.id) : [...prev, eq.id]
-                            );
-                          }}
-                        >
-                          <Text style={[styles.pillChoiceText, active && styles.pillChoiceTextActive]}>
-                            {eq.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-            </View>
-
-            {/* Language Preference */}
-            <View style={styles.metricInputCard}>
-              <Text style={styles.metricLabel}>COACH LANGUAGE PREFERENCE</Text>
-              <View style={styles.pillChoiceRow}>
-                {(['Hinglish', 'English', 'Hindi'] as LanguagePreference[]).map((lang) => (
-                  <Pressable
-                    key={lang}
-                    style={[
-                      styles.pillChoice,
-                      selectedLang === lang && styles.pillChoiceActive,
-                    ]}
-                    onPress={() => {
-                      triggerHaptic('selection');
-                      setSelectedLang(lang);
-                    }}
-                  >
-                    <Text style={[styles.pillChoiceText, selectedLang === lang && styles.pillChoiceTextActive]}>
-                      {lang}
-                    </Text>
-                  </Pressable>
-                ))}
               </View>
             </View>
           </View>
@@ -1331,8 +1285,9 @@ export const OnboardingFlow: React.FC = () => {
         {/* ============================================================== */}
         {currentStep === 4 && (
           <View style={styles.planRevealContainer}>
-            <View style={styles.celebrationBadge}>
-              <CheckCircle2 size={42} color={Colors.forestGreenLight} />
+            <View style={styles.protocolReadyPill}>
+              <Sparkles size={12} color="#7AE69E" />
+              <Text style={styles.protocolReadyText}>PERSONALIZED PROTOCOL READY</Text>
             </View>
 
             <Text style={styles.planHeadline}>{calculatedPlan.headline}</Text>
@@ -1341,7 +1296,7 @@ export const OnboardingFlow: React.FC = () => {
             {/* Target Numbers Banner */}
             <View style={styles.targetMatrixCard}>
               <View style={styles.matrixTopRow}>
-                <View>
+                <View style={{ flex: 1, paddingRight: 10 }}>
                   <Text style={styles.matrixTargetKcalLabel}>DAILY ENERGY BUDGET</Text>
                   <View style={styles.matrixKcalRow}>
                     <Text style={styles.matrixKcalValue}>{calculatedPlan.dailyCalories}</Text>
@@ -1360,12 +1315,12 @@ export const OnboardingFlow: React.FC = () => {
                 </View>
               </View>
 
-              {/* Macros Breakdown Grid */}
-              <View style={styles.macroSplitGrid}>
+              {/* 2x2 Macros Breakdown Grid */}
+              <View style={styles.macroGridTwoByTwo}>
                 {/* Protein */}
-                <View style={styles.macroBox}>
+                <View style={[styles.macroTile, { borderLeftColor: Colors.coralCTA }]}>
                   <Text style={styles.macroBoxLabel}>PROTEIN</Text>
-                  <Text style={[styles.macroBoxValue, { color: Colors.coralCTA }]}>
+                  <Text style={[styles.macroTileValue, { color: Colors.coralCTA }]}>
                     {calculatedPlan.proteinGrams}g
                   </Text>
                   <Text style={styles.macroBoxSub}>
@@ -1374,27 +1329,27 @@ export const OnboardingFlow: React.FC = () => {
                 </View>
 
                 {/* Carbs */}
-                <View style={styles.macroBox}>
+                <View style={[styles.macroTile, { borderLeftColor: Colors.softYellow }]}>
                   <Text style={styles.macroBoxLabel}>CARBS</Text>
-                  <Text style={[styles.macroBoxValue, { color: Colors.softYellow }]}>
+                  <Text style={[styles.macroTileValue, { color: Colors.softYellow }]}>
                     {calculatedPlan.carbsGrams}g
                   </Text>
                   <Text style={styles.macroBoxSub}>Clean energy</Text>
                 </View>
 
                 {/* Fats */}
-                <View style={styles.macroBox}>
+                <View style={[styles.macroTile, { borderLeftColor: '#7AE69E' }]}>
                   <Text style={styles.macroBoxLabel}>FATS</Text>
-                  <Text style={[styles.macroBoxValue, { color: Colors.lightSage }]}>
+                  <Text style={[styles.macroTileValue, { color: '#7AE69E' }]}>
                     {calculatedPlan.fatGrams}g
                   </Text>
                   <Text style={styles.macroBoxSub}>Hormones</Text>
                 </View>
 
                 {/* Water */}
-                <View style={styles.macroBox}>
+                <View style={[styles.macroTile, { borderLeftColor: '#4FA3E2' }]}>
                   <Text style={styles.macroBoxLabel}>WATER</Text>
-                  <Text style={[styles.macroBoxValue, { color: '#4FA3E2' }]}>
+                  <Text style={[styles.macroTileValue, { color: '#4FA3E2' }]}>
                     {calculatedPlan.waterLiters}L
                   </Text>
                   <Text style={styles.macroBoxSub}>Hydration</Text>
@@ -1402,38 +1357,38 @@ export const OnboardingFlow: React.FC = () => {
               </View>
             </View>
 
-            {/* Core Action Principles */}
-            <View style={styles.rulesSection}>
-              <Text style={styles.sectionHeaderTitle}>Your Core Daily Principles</Text>
-              {calculatedPlan.keyBenefits.map((benefit, index) => (
-                <View key={index} style={styles.benefitRow}>
-                  <View style={styles.benefitNumberCircle}>
-                    <Text style={styles.benefitNumberText}>{index + 1}</Text>
-                  </View>
-                  <Text style={styles.benefitText}>{benefit}</Text>
+            {/* Your Setup Summary */}
+            <View style={styles.setupSummaryCard}>
+              <Text style={styles.setupSummaryTitle}>TAILORED TO YOUR PROFILE</Text>
+              <View style={styles.setupSummaryRows}>
+                <View style={styles.setupSummaryRow}>
+                  <Text style={styles.setupSummaryKey}>Diet</Text>
+                  <Text style={styles.setupSummaryVal}>
+                    {dietaryPreference === 'non_vegetarian'
+                      ? 'Non-Vegetarian'
+                      : dietaryPreference === 'eggetarian'
+                        ? 'Eggetarian'
+                        : dietaryPreference === 'vegan'
+                          ? '100% Plant-Based / Vegan'
+                          : 'Vegetarian'}
+                  </Text>
                 </View>
-              ))}
-            </View>
-
-            {/* Recommended Indian Foods */}
-            <View style={styles.recommendedFoodsSection}>
-              <Text style={styles.sectionHeaderTitle}>Recommended Indian Superfoods</Text>
-              <View style={styles.foodsList}>
-                {calculatedPlan.recommendedFoods.map((food, idx) => (
-                  <View key={idx} style={styles.foodItemCard}>
-                    <View style={styles.foodIconPill}>
-                      <Utensils size={14} color={Colors.forestGreenLight} />
-                    </View>
-                    <View style={styles.foodInfoCol}>
-                      <Text style={styles.foodNameText}>{food.name}</Text>
-                      <Text style={styles.foodTagText}>{food.tag}</Text>
-                    </View>
-                    <View style={styles.foodMacroCol}>
-                      <Text style={styles.foodProteinText}>{food.protein} Protein</Text>
-                      <Text style={styles.foodCalText}>{food.cal}</Text>
-                    </View>
-                  </View>
-                ))}
+                <View style={styles.setupSummaryRow}>
+                  <Text style={styles.setupSummaryKey}>Training</Text>
+                  <Text style={styles.setupSummaryVal}>
+                    {workoutLocation === 'gym'
+                      ? 'Gym Member'
+                      : workoutLocation === 'both'
+                        ? 'Both Home & Gym'
+                        : 'Home Workouts Only'}
+                  </Text>
+                </View>
+                <View style={styles.setupSummaryRow}>
+                  <Text style={styles.setupSummaryKey}>Focus</Text>
+                  <Text style={styles.setupSummaryVal}>
+                    {goalsList.find((g) => g.id === selectedGoal)?.title || 'General Wellness'}
+                  </Text>
+                </View>
               </View>
             </View>
           </View>
@@ -1904,19 +1859,28 @@ const styles = StyleSheet.create({
   planRevealContainer: {
     alignItems: 'center',
   },
-  celebrationBadge: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: 'rgba(75, 119, 97, 0.2)',
+  protocolReadyPill: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.34)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
     marginBottom: Spacing.md,
   },
-  planHeadline: {
+  protocolReadyText: {
+    color: '#7AE69E',
+    fontSize: 10.5,
     fontFamily: Typography.fonts.sansBold,
-    fontSize: Typography.sizes.h2,
-    color: Colors.textPrimary,
+    letterSpacing: 0.8,
+  },
+  planHeadline: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 28,
+    color: '#FFFFFF',
     textAlign: 'center',
     marginBottom: Spacing.xs,
   },
@@ -1930,12 +1894,12 @@ const styles = StyleSheet.create({
   },
   targetMatrixCard: {
     width: '100%',
-    backgroundColor: Colors.surfaceCard,
-    borderRadius: 20,
+    backgroundColor: '#161C18',
+    borderRadius: 22,
     padding: Spacing.lg,
-    borderWidth: 1.5,
-    borderColor: Colors.borderLight,
-    marginBottom: Spacing.lg,
+    borderWidth: 1,
+    borderColor: '#28352C',
+    marginBottom: Spacing.md,
   },
   matrixTopRow: {
     flexDirection: 'row',
@@ -1943,13 +1907,13 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     paddingBottom: Spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.borderSubtle,
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
     marginBottom: Spacing.md,
   },
   matrixTargetKcalLabel: {
     fontFamily: Typography.fonts.sansBold,
-    fontSize: Typography.sizes.caption,
-    color: Colors.textSecondary,
+    fontSize: 10.5,
+    color: '#7AE69E',
     letterSpacing: 0.8,
   },
   matrixKcalRow: {
@@ -1959,8 +1923,8 @@ const styles = StyleSheet.create({
   },
   matrixKcalValue: {
     fontFamily: Typography.fonts.sansBold,
-    fontSize: 34,
-    color: Colors.textPrimary,
+    fontSize: 36,
+    color: '#FFFFFF',
   },
   matrixKcalUnit: {
     fontFamily: Typography.fonts.sansRegular,
@@ -1971,14 +1935,72 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.sm,
     paddingVertical: 6,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 113, 95, 0.15)',
+    backgroundColor: 'rgba(255, 113, 95, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 113, 95, 0.3)',
+    borderColor: 'rgba(255, 113, 95, 0.34)',
   },
   statusPillText: {
     fontFamily: Typography.fonts.sansBold,
     fontSize: Typography.sizes.caption,
     color: Colors.coralCTA,
+  },
+  macroGridTwoByTwo: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  macroTile: {
+    width: '48.2%',
+    backgroundColor: '#1D2520',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#28332B',
+    borderLeftWidth: 3,
+  },
+  macroTileValue: {
+    fontFamily: Typography.fonts.sansBold,
+    fontSize: 22,
+    marginTop: 3,
+    marginBottom: 2,
+  },
+  setupSummaryCard: {
+    width: '100%',
+    backgroundColor: '#161C18',
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#253028',
+  },
+  setupSummaryTitle: {
+    color: '#7AE69E',
+    fontSize: 10.5,
+    fontFamily: Typography.fonts.sansBold,
+    letterSpacing: 0.8,
+    marginBottom: 10,
+  },
+  setupSummaryRows: {
+    gap: 8,
+  },
+  setupSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#1D2520',
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  setupSummaryKey: {
+    color: Colors.textSecondary,
+    fontSize: Typography.sizes.caption,
+    fontFamily: Typography.fonts.sansMedium,
+  },
+  setupSummaryVal: {
+    color: '#FFFFFF',
+    fontSize: Typography.sizes.caption,
+    fontFamily: Typography.fonts.sansBold,
   },
   macroSplitGrid: {
     flexDirection: 'row',
