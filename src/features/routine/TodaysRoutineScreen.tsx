@@ -19,6 +19,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Gesture,
   GestureDetector,
+  ScrollView as GHScrollView,
+  NativeGesture,
+  useNativeGesture,
+  usePanGesture,
 } from 'react-native-gesture-handler';
 import Svg, { Line, Path } from 'react-native-svg';
 import Animated, {
@@ -679,6 +683,8 @@ interface SquareWaterWatchFaceProps {
   height: number;
   initialMinutes: number;
   isActive: boolean;
+  outerScrollGesture?: NativeGesture;
+  isInteractiveDragSv?: SharedValue<number>;
   onChangeMinutes: (mins: number) => void;
   onDragStateChange: (dragging: boolean) => void;
 }
@@ -691,6 +697,8 @@ const SquareWaterWatchFace: React.FC<SquareWaterWatchFaceProps> = ({
   height,
   initialMinutes,
   isActive,
+  outerScrollGesture,
+  isInteractiveDragSv,
   onChangeMinutes,
   onDragStateChange,
 }) => {
@@ -744,12 +752,8 @@ const SquareWaterWatchFace: React.FC<SquareWaterWatchFaceProps> = ({
     }
   }, []);
 
-  const applyPointerAt = useCallback(
-    (clientOrPageX: number, clientOrPageY: number, isStart: boolean) => {
-      const { cx, cy } = centerScreenRef.current;
-      if (cx === 0 && cy === 0) return;
-      const dx = clientOrPageX - cx;
-      const dy = clientOrPageY - cy;
+  const applyClockDelta = useCallback(
+    (dx: number, dy: number, isStart: boolean) => {
       if (!isStart && dx * dx + dy * dy < 16) return;
 
       const rawDeg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
@@ -801,6 +805,60 @@ const SquareWaterWatchFace: React.FC<SquareWaterWatchFaceProps> = ({
     [handAnim]
   );
 
+  const applyPointerAt = useCallback(
+    (clientOrPageX: number, clientOrPageY: number, isStart: boolean) => {
+      const { cx, cy } = centerScreenRef.current;
+      if (cx === 0 && cy === 0) return;
+      applyClockDelta(clientOrPageX - cx, clientOrPageY - cy, isStart);
+    },
+    [applyClockDelta]
+  );
+
+  const beginNativeClockDrag = useCallback(
+    (localX: number, localY: number) => {
+      if (!isActive) return;
+      warmUpWatchTickAudio();
+      isDraggingRef.current = true;
+      setDraggingVisual(true);
+      callbacksRef.current.onDragStateChange(true);
+      applyClockDelta(localX - width / 2, localY - height / 2, true);
+    },
+    [applyClockDelta, height, isActive, width]
+  );
+
+  const moveNativeClockDrag = useCallback(
+    (localX: number, localY: number) => {
+      if (!isActive || !isDraggingRef.current) return;
+      applyClockDelta(localX - width / 2, localY - height / 2, false);
+    },
+    [applyClockDelta, height, isActive, width]
+  );
+
+  const endNativeClockDrag = useCallback(() => {
+    isDraggingRef.current = false;
+    prevRawDegRef.current = null;
+    setDraggingVisual(false);
+    callbacksRef.current.onDragStateChange(false);
+  }, []);
+
+  useEffect(() => {
+    if (!isActive && isDraggingRef.current) {
+      isDraggingRef.current = false;
+      prevRawDegRef.current = null;
+      setDraggingVisual(false);
+      isInteractiveDragSv?.set(0);
+      callbacksRef.current.onDragStateChange(false);
+    }
+    return () => {
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false;
+        prevRawDegRef.current = null;
+        isInteractiveDragSv?.set(0);
+        callbacksRef.current.onDragStateChange(false);
+      }
+    };
+  }, [isActive, isInteractiveDragSv]);
+
   // Global smooth window pointer tracking on Web (tracks anywhere at 120Hz cleanly)
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -814,6 +872,7 @@ const SquareWaterWatchFace: React.FC<SquareWaterWatchFaceProps> = ({
       isDraggingRef.current = false;
       prevRawDegRef.current = null;
       setDraggingVisual(false);
+      isInteractiveDragSv?.set(0);
       callbacksRef.current.onDragStateChange(false);
     };
     window.addEventListener('pointermove', onWinMove, { passive: false });
@@ -824,56 +883,62 @@ const SquareWaterWatchFace: React.FC<SquareWaterWatchFaceProps> = ({
       window.removeEventListener('pointerup', onWinEnd);
       window.removeEventListener('pointercancel', onWinEnd);
     };
-  }, [applyPointerAt]);
+  }, [applyPointerAt, isInteractiveDragSv]);
 
   const handleWebPointerDown = (ev: {
-    nativeEvent?: { clientX?: number; clientY?: number };
+    nativeEvent?: { clientX?: number; clientY?: number; pointerId?: number };
     clientX?: number;
     clientY?: number;
+    pointerId?: number;
+    currentTarget?: { setPointerCapture?: (id: number) => void };
     preventDefault?: () => void;
+    stopPropagation?: () => void;
   }) => {
     if (!isActive) return;
     ev.preventDefault?.();
+    ev.stopPropagation?.();
+    const pid = ev.nativeEvent?.pointerId ?? ev.pointerId;
+    if (typeof pid === 'number') {
+      try {
+        ev.currentTarget?.setPointerCapture?.(pid);
+      } catch {}
+    }
     warmUpWatchTickAudio();
     const cxPt = ev.nativeEvent?.clientX ?? ev.clientX ?? 0;
     const cyPt = ev.nativeEvent?.clientY ?? ev.clientY ?? 0;
     isDraggingRef.current = true;
     setDraggingVisual(true);
+    isInteractiveDragSv?.set(1);
     callbacksRef.current.onDragStateChange(true);
     measureCenter(() => applyPointerAt(cxPt, cyPt, true));
   };
 
-  const handleNativeResponderGrant = (evt: {
-    nativeEvent: { pageX: number; pageY: number };
-  }) => {
-    if (!isActive || Platform.OS === 'web') return;
-    warmUpWatchTickAudio();
-    isDraggingRef.current = true;
-    setDraggingVisual(true);
-    callbacksRef.current.onDragStateChange(true);
-    const { pageX, pageY } = evt.nativeEvent;
-    measureCenter(() => applyPointerAt(pageX, pageY, true));
-  };
-
-  const handleNativeResponderMove = (evt: {
-    nativeEvent: { pageX: number; pageY: number };
-  }) => {
-    if (!isActive || Platform.OS === 'web') return;
-    const { pageX, pageY } = evt.nativeEvent;
-    if (centerScreenRef.current.cx === 0 && centerScreenRef.current.cy === 0) {
-      measureCenter(() => applyPointerAt(pageX, pageY, false));
-    } else {
-      applyPointerAt(pageX, pageY, false);
-    }
-  };
-
-  const handleNativeResponderEnd = () => {
-    if (Platform.OS === 'web') return;
-    isDraggingRef.current = false;
-    prevRawDegRef.current = null;
-    setDraggingVisual(false);
-    callbacksRef.current.onDragStateChange(false);
-  };
+  const watchPanGesture = usePanGesture({
+    enabled: isActive && Platform.OS !== 'web',
+    minDistance: 0,
+    maxPointers: 1,
+    shouldCancelWhenOutside: false,
+    ...(outerScrollGesture ? { block: outerScrollGesture } : {}),
+    onTouchesDown: () => {
+      'worklet';
+      if (isInteractiveDragSv) isInteractiveDragSv.set(1);
+    },
+    onBegin: (e) => {
+      'worklet';
+      if (isInteractiveDragSv) isInteractiveDragSv.set(1);
+      runOnJS(beginNativeClockDrag)(e.x, e.y);
+    },
+    onUpdate: (e) => {
+      'worklet';
+      if (isInteractiveDragSv) isInteractiveDragSv.set(1);
+      runOnJS(moveNativeClockDrag)(e.x, e.y);
+    },
+    onFinalize: () => {
+      'worklet';
+      if (isInteractiveDragSv) isInteractiveDragSv.set(0);
+      runOnJS(endNativeClockDrag)();
+    },
+  });
 
   const cx = width / 2;
   const cy = height / 2;
@@ -982,31 +1047,40 @@ const SquareWaterWatchFace: React.FC<SquareWaterWatchFaceProps> = ({
 
       {/* Full-Card Gesture Hit Surface */}
       {isActive ? (
-        <View
-          {...(Platform.OS === 'web'
-            ? ({ onPointerDown: handleWebPointerDown } as object)
-            : {
-                onStartShouldSetResponder: () => true,
-                onStartShouldSetResponderCapture: () => true,
-                onMoveShouldSetResponder: () => true,
-                onMoveShouldSetResponderCapture: () => true,
-                onResponderTerminationRequest: () => false,
-                onResponderGrant: handleNativeResponderGrant,
-                onResponderMove: handleNativeResponderMove,
-                onResponderRelease: handleNativeResponderEnd,
-                onResponderTerminate: handleNativeResponderEnd,
-              })}
-          style={[
-            styles.watchHitSurface,
-            Platform.OS === 'web'
-              ? ({
-                  cursor: draggingVisual ? 'grabbing' : 'grab',
-                  touchAction: 'none',
-                  userSelect: 'none',
-                } as object)
-              : undefined,
-          ]}
-        />
+        Platform.OS === 'web' ? (
+          <View
+            {...({
+              onPointerDown: handleWebPointerDown,
+              onTouchStart: (e: { stopPropagation?: () => void }) => {
+                e.stopPropagation?.();
+                isInteractiveDragSv?.set(1);
+                callbacksRef.current.onDragStateChange(true);
+              },
+              onTouchMove: (e: {
+                preventDefault?: () => void;
+                stopPropagation?: () => void;
+              }) => {
+                e.preventDefault?.();
+                e.stopPropagation?.();
+              },
+              onWheel: (e: { stopPropagation?: () => void }) => {
+                e.stopPropagation?.();
+              },
+            } as object)}
+            style={[
+              styles.watchHitSurface,
+              {
+                cursor: draggingVisual ? 'grabbing' : 'grab',
+                touchAction: 'none',
+                userSelect: 'none',
+              } as object,
+            ]}
+          />
+        ) : (
+          <GestureDetector gesture={watchPanGesture} touchAction="none">
+            <View style={styles.watchHitSurface} />
+          </GestureDetector>
+        )
       ) : null}
     </View>
   );
@@ -1501,8 +1575,9 @@ const AnimatedRoutineCard: React.FC<AnimatedRoutineCardProps> = ({
       >
         <GestureDetector gesture={dragPanGesture}>
           <Pressable
+            disabled={isEditMode || isThisCardExpanded}
             onPress={() => {
-              if (!isEditMode) onPress(entry.kind, flatIndex);
+              if (!isEditMode && !isThisCardExpanded) onPress(entry.kind, flatIndex);
             }}
             style={({ pressed }) => [
               styles.cardPressable,
@@ -1851,6 +1926,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
   const [showCalendarModal, setShowCalendarModal] = useState<boolean>(false);
   const [stepHistoryByDate, setStepHistoryByDate] = useState<Record<string, StepSummary>>({});
   const [isDraggingDial, setIsDraggingDial] = useState<boolean>(false);
+  const isDraggingDialRef = useRef<boolean>(false);
   const [askText, setAskText] = useState<string>('');
   const [foodImageMap, setFoodImageMap] = useState<Record<string, string>>({});
 
@@ -1929,7 +2005,21 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
   const isExpandedSv = useSharedValue<number>(0);
   const collapseTriggeredSv = useSharedValue<number>(0);
   const isInlineInputFocusedSv = useSharedValue<number>(0);
+  const isInteractiveDragSv = useSharedValue<number>(0);
   const editProgressSv = useSharedValue<number>(0);
+  const outerScrollGesture = useNativeGesture({
+    disallowInterruption: false,
+    shouldCancelWhenOutside: false,
+    yieldsToContinuousGestures: true,
+  });
+  const handleDialDragStateChange = useCallback(
+    (dragging: boolean) => {
+      isDraggingDialRef.current = dragging;
+      isInteractiveDragSv.set(dragging ? 1 : 0);
+      setIsDraggingDial(dragging);
+    },
+    [isInteractiveDragSv]
+  );
   const dragFromIdxSv = useSharedValue<number>(-1);
   const dragHoverIdxSv = useSharedValue<number>(-1);
   const dragStartScrollYSv = useSharedValue<number>(0);
@@ -2188,7 +2278,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     setSelectedSkincareStepId(null);
     setSelectedHairStepId(null);
     setIsMassageRunning(false);
-    setIsDraggingDial(false);
+    handleDialDragStateChange(false);
     setIsInlineInputFocused(false);
 
     if (collapseLockTimerRef.current) {
@@ -2208,7 +2298,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     collapseLockTimerRef.current = setTimeout(() => {
       isCollapsingRef.current = false;
     }, lockMs);
-  }, [cardStep, expandedAnchorIdx, expandedCardKind]);
+  }, [cardStep, expandedAnchorIdx, expandedCardKind, handleDialDragStateChange]);
 
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -2217,7 +2307,8 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
       if (
         isExpandedSv.value === 1 &&
         collapseTriggeredSv.value === 0 &&
-        isInlineInputFocusedSv.value === 0
+        isInlineInputFocusedSv.value === 0 &&
+        isInteractiveDragSv.value === 0
       ) {
         // User scrolls up or down -> reverse animation and return to deck
         if (Math.abs(y - expandedAnchorYSv.value) > 12) {
@@ -2371,13 +2462,20 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
 
   const handleWebWheel = useCallback(
     (event: { nativeEvent?: { deltaY?: number }; deltaY?: number }) => {
-      if (!isAnyExpanded || isCollapsingRef.current) return;
+      if (
+        !isAnyExpanded ||
+        isCollapsingRef.current ||
+        isDraggingDialRef.current ||
+        isInteractiveDragSv.get() === 1
+      ) {
+        return;
+      }
       const dy = event?.nativeEvent?.deltaY ?? event?.deltaY ?? 0;
       if (Math.abs(dy) > 8) {
         collapseActiveDeck();
       }
     },
-    [collapseActiveDeck, isAnyExpanded]
+    [collapseActiveDeck, isAnyExpanded, isInteractiveDragSv]
   );
 
   // Sync local 30-day step history & habit history when routine or Orange Calendar opens
@@ -2600,7 +2698,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     setSelectedSkincareStepId(null);
     setSelectedHairStepId(null);
     setIsMassageRunning(false);
-    setIsDraggingDial(false);
+    handleDialDragStateChange(false);
     setIsInlineInputFocused(false);
 
     if (expandedCardKind !== null) {
@@ -2623,7 +2721,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     setSelectedSkincareStepId(null);
     setSelectedHairStepId(null);
     setIsMassageRunning(false);
-    setIsDraggingDial(false);
+    handleDialDragStateChange(false);
     setIsInlineInputFocused(false);
     if (expandedCardKind !== null) {
       setExpandedCardKind(null);
@@ -4075,8 +4173,10 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
               height={waterExpandedHeight}
               initialMinutes={waterReminderConfig.intervalMinutes || 120}
               isActive={isThisWaterExpanded}
+              outerScrollGesture={outerScrollGesture}
+              isInteractiveDragSv={isInteractiveDragSv}
               onChangeMinutes={setWatchMinutes}
-              onDragStateChange={setIsDraggingDial}
+              onDragStateChange={handleDialDragStateChange}
             />
           </PerCardOverlayFade>
         </View>
@@ -4465,8 +4565,11 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                 height={spfExpandedHeight}
                 initialMinutes={spfConfig.intervalMinutes || 120}
                 spfConfig={spfConfig}
+                isActive={isThisSpfExpanded}
+                outerScrollGesture={outerScrollGesture}
+                isInteractiveDragSv={isInteractiveDragSv}
                 onChangeMinutes={setSpfMinutes}
-                onDragStateChange={setIsDraggingDial}
+                onDragStateChange={handleDialDragStateChange}
               />
             }
           />
@@ -4998,6 +5101,9 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                 weeklyPlantIds={weeklyMicrobiome.plantIds}
                 isExpanded
                 microbiomeSwaps={routineSyncBundle?.cardState?.microbiome_swaps}
+                outerScrollGesture={outerScrollGesture}
+                isInteractiveDragSv={isInteractiveDragSv}
+                onDragStateChange={handleDialDragStateChange}
                 onTogglePlant={handleToggleGutPlant}
                 onAddExtraPlant={handleAddExtraGutPlant}
                 onResetWeek={handleResetGutWeek}
@@ -5484,24 +5590,25 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
           ]}
           {...(Platform.OS === 'web' ? ({ onWheel: handleWebWheel } as object) : {})}
         >
-          <AnimatedScrollView
-            ref={scrollRef}
-            showsVerticalScrollIndicator={false}
-            scrollEnabled={Platform.OS === 'web' ? !isDraggingDial : !isDraggingDial && !isDraggingCard}
-            snapToInterval={isAnyExpanded || isEditMode ? undefined : cardStep}
-            decelerationRate={isEditMode ? 'normal' : 'fast'}
-            scrollEventThrottle={16}
-            onScroll={scrollHandler}
-            onContentSizeChange={(_, h) => {
-              contentHeightRef.current = h;
-            }}
-            onScrollEndDrag={(e) => handleWebOrMomentumScroll(e.nativeEvent.contentOffset.y)}
-            onMomentumScrollEnd={(e) => recenterIfBoundary(e.nativeEvent.contentOffset.y)}
-            contentContainerStyle={{
-              paddingTop: topPad,
-              paddingBottom: isEditMode ? 120 : bottomPad,
-            }}
-          >
+          <GestureDetector gesture={outerScrollGesture}>
+            <AnimatedScrollView
+              ref={scrollRef}
+              showsVerticalScrollIndicator={false}
+              scrollEnabled={Platform.OS === 'web' ? !isDraggingDial : !isDraggingDial && !isDraggingCard}
+              snapToInterval={isAnyExpanded || isEditMode ? undefined : cardStep}
+              decelerationRate={isEditMode ? 'normal' : 'fast'}
+              scrollEventThrottle={16}
+              onScroll={scrollHandler}
+              onContentSizeChange={(_, h) => {
+                contentHeightRef.current = h;
+              }}
+              onScrollEndDrag={(e) => handleWebOrMomentumScroll(e.nativeEvent.contentOffset.y)}
+              onMomentumScrollEnd={(e) => recenterIfBoundary(e.nativeEvent.contentOffset.y)}
+              contentContainerStyle={{
+                paddingTop: topPad,
+                paddingBottom: isEditMode ? 120 : bottomPad,
+              }}
+            >
             {deckEntries.length === 0 ? (
               <View style={styles.emptyDeckBox}>
                 <Text style={styles.emptyDeckTitle}>Your routine is empty</Text>
@@ -5577,7 +5684,8 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                 </AnimatedRoutineCard>
               );
             })}
-          </AnimatedScrollView>
+            </AnimatedScrollView>
+          </GestureDetector>
 
           {/* Clip Window Flush Beneath Expanded Card Bottom */}
           <Animated.View
@@ -5700,12 +5808,49 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                     </Text>
                   </Animated.View>
                 ) : (
-                  <ScrollView
+                  <GHScrollView
                     ref={foodTrayScrollRef}
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     nestedScrollEnabled
                     scrollEnabled={isAnyExpanded}
+                    disallowInterruption
+                    block={outerScrollGesture}
+                    onScrollBeginDrag={() => {
+                      isInteractiveDragSv.set(1);
+                    }}
+                    onScrollEndDrag={() => {
+                      isInteractiveDragSv.set(0);
+                    }}
+                    onMomentumScrollEnd={() => {
+                      isInteractiveDragSv.set(0);
+                    }}
+                    onTouchStart={(e) => {
+                      e.stopPropagation?.();
+                      isInteractiveDragSv.set(1);
+                    }}
+                    onTouchEnd={() => {
+                      isInteractiveDragSv.set(0);
+                    }}
+                    onTouchCancel={() => {
+                      isInteractiveDragSv.set(0);
+                    }}
+                    {...(Platform.OS === 'web'
+                      ? ({
+                          onWheel: (e: {
+                            nativeEvent?: { deltaX?: number; deltaY?: number };
+                            deltaX?: number;
+                            deltaY?: number;
+                            stopPropagation?: () => void;
+                          }) => {
+                            const dx = Math.abs(e.nativeEvent?.deltaX ?? e.deltaX ?? 0);
+                            const dy = Math.abs(e.nativeEvent?.deltaY ?? e.deltaY ?? 0);
+                            if (dx >= dy) {
+                              e.stopPropagation?.();
+                            }
+                          },
+                        } as object)
+                      : {})}
                     contentContainerStyle={{
                       paddingTop:
                         activeTrayKind === 'food' ||
@@ -5812,7 +5957,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                             />
                           );
                         })}
-                  </ScrollView>
+                  </GHScrollView>
                 )}
               </>
             )}

@@ -1,13 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  GestureResponderEvent,
-  LayoutChangeEvent,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import {
+  GestureDetector,
+  NativeGesture,
+  usePanGesture,
+} from 'react-native-gesture-handler';
+import { SharedValue, runOnJS } from 'react-native-reanimated';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { Check, Moon, Sun } from 'lucide-react-native';
 import { Typography } from '../../theme/typography';
@@ -28,6 +32,9 @@ interface SunShieldDialProps {
   height: number;
   initialMinutes: number;
   spfConfig: SpfTimerConfig;
+  isActive?: boolean;
+  outerScrollGesture?: NativeGesture;
+  isInteractiveDragSv?: SharedValue<number>;
   onChangeMinutes: (minutes: number) => void;
   onDragStateChange?: (dragging: boolean) => void;
 }
@@ -40,15 +47,20 @@ export const SunShieldDialFace: React.FC<SunShieldDialProps> = ({
   height,
   initialMinutes,
   spfConfig,
+  isActive = true,
+  outerScrollGesture,
+  isInteractiveDragSv,
   onChangeMinutes,
   onDragStateChange,
 }) => {
   const [minutes, setMinutes] = useState<number>(
     Math.max(SPF_MIN_MINUTES, Math.min(SPF_MAX_MINUTES, initialMinutes || 120))
   );
+  const [draggingVisual, setDraggingVisual] = useState<boolean>(false);
   const lastStepRef = useRef<number>(Math.round(minutes / 15));
-  const boxRef = useRef<React.ComponentRef<typeof View>>(null);
-  const centerRef = useRef<{ x: number; y: number }>({ x: width / 2, y: height / 2 });
+  const boxRef = useRef<any>(null);
+  const centerRef = useRef<{ x: number; y: number }>({ x: width / 2, y: height * 0.58 });
+  const isDraggingRef = useRef<boolean>(false);
 
   const onChangeRef = useRef(onChangeMinutes);
   const onDragRef = useRef(onDragStateChange);
@@ -57,17 +69,26 @@ export const SunShieldDialFace: React.FC<SunShieldDialProps> = ({
     onDragRef.current = onDragStateChange;
   }, [onChangeMinutes, onDragStateChange]);
 
-  const measureCenter = () => {
-    boxRef.current?.measureInWindow?.((x: number, y: number, w: number, h: number) => {
+  const measureCenter = useCallback(() => {
+    const node = boxRef.current;
+    if (Platform.OS === 'web' && node?.getBoundingClientRect) {
+      const rect = node.getBoundingClientRect();
+      if (rect && rect.width > 0) {
+        centerRef.current = {
+          x: rect.left + rect.width * 0.5,
+          y: rect.top + rect.height * 0.58,
+        };
+        return;
+      }
+    }
+    node?.measureInWindow?.((x: number, y: number, w: number, h: number) => {
       if (w > 0 && h > 0) {
-        centerRef.current = { x: x + w / 2, y: y + h * 0.56 };
+        centerRef.current = { x: x + w * 0.5, y: y + h * 0.58 };
       }
     });
-  };
+  }, []);
 
-  const applyAngleFromPoint = (pageX: number, pageY: number) => {
-    const dx = pageX - centerRef.current.x;
-    const dy = pageY - centerRef.current.y;
+  const applyAngleDelta = useCallback((dx: number, dy: number) => {
     // Top semi-circle sweep from -120 deg (left) -> 0 deg (top) -> +120 deg (right)
     let angleDeg = (Math.atan2(dx, -dy) * 180) / Math.PI;
     angleDeg = Math.max(-120, Math.min(120, angleDeg));
@@ -85,21 +106,127 @@ export const SunShieldDialFace: React.FC<SunShieldDialProps> = ({
       setMinutes(snapped);
       onChangeRef.current(snapped);
     }
-  };
+  }, []);
 
-  const handleGrant = (e: GestureResponderEvent) => {
-    measureCenter();
-    onDragRef.current?.(true);
-    applyAngleFromPoint(e.nativeEvent.pageX, e.nativeEvent.pageY);
-  };
+  const beginNativeDialDrag = useCallback(
+    (localX: number, localY: number) => {
+      if (!isActive) return;
+      isDraggingRef.current = true;
+      setDraggingVisual(true);
+      onDragRef.current?.(true);
+      applyAngleDelta(localX - width * 0.5, localY - height * 0.58);
+    },
+    [applyAngleDelta, height, isActive, width]
+  );
 
-  const handleMove = (e: GestureResponderEvent) => {
-    applyAngleFromPoint(e.nativeEvent.pageX, e.nativeEvent.pageY);
-  };
+  const moveNativeDialDrag = useCallback(
+    (localX: number, localY: number) => {
+      if (!isActive || !isDraggingRef.current) return;
+      applyAngleDelta(localX - width * 0.5, localY - height * 0.58);
+    },
+    [applyAngleDelta, height, isActive, width]
+  );
 
-  const handleRelease = () => {
+  const endNativeDialDrag = useCallback(() => {
+    isDraggingRef.current = false;
+    setDraggingVisual(false);
     onDragRef.current?.(false);
+  }, []);
+
+  useEffect(() => {
+    if (!isActive && isDraggingRef.current) {
+      isDraggingRef.current = false;
+      setDraggingVisual(false);
+      isInteractiveDragSv?.set(0);
+      onDragRef.current?.(false);
+    }
+    return () => {
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false;
+        isInteractiveDragSv?.set(0);
+        onDragRef.current?.(false);
+      }
+    };
+  }, [isActive, isInteractiveDragSv]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onWinMove = (ev: PointerEvent) => {
+      if (!isDraggingRef.current) return;
+      ev.preventDefault();
+      applyAngleDelta(ev.clientX - centerRef.current.x, ev.clientY - centerRef.current.y);
+    };
+    const onWinEnd = () => {
+      if (!isDraggingRef.current) return;
+      isDraggingRef.current = false;
+      setDraggingVisual(false);
+      isInteractiveDragSv?.set(0);
+      onDragRef.current?.(false);
+    };
+    window.addEventListener('pointermove', onWinMove, { passive: false });
+    window.addEventListener('pointerup', onWinEnd);
+    window.addEventListener('pointercancel', onWinEnd);
+    return () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinEnd);
+      window.removeEventListener('pointercancel', onWinEnd);
+    };
+  }, [applyAngleDelta, isInteractiveDragSv]);
+
+  const handleWebPointerDown = (ev: {
+    nativeEvent?: { clientX?: number; clientY?: number; pointerId?: number };
+    clientX?: number;
+    clientY?: number;
+    pointerId?: number;
+    currentTarget?: { setPointerCapture?: (id: number) => void };
+    preventDefault?: () => void;
+    stopPropagation?: () => void;
+  }) => {
+    if (!isActive) return;
+    ev.preventDefault?.();
+    ev.stopPropagation?.();
+    const pid = ev.nativeEvent?.pointerId ?? ev.pointerId;
+    if (typeof pid === 'number') {
+      try {
+        ev.currentTarget?.setPointerCapture?.(pid);
+      } catch {}
+    }
+    const px = ev.nativeEvent?.clientX ?? ev.clientX ?? 0;
+    const py = ev.nativeEvent?.clientY ?? ev.clientY ?? 0;
+    isDraggingRef.current = true;
+    setDraggingVisual(true);
+    isInteractiveDragSv?.set(1);
+    onDragRef.current?.(true);
+    measureCenter();
+    applyAngleDelta(px - centerRef.current.x, py - centerRef.current.y);
   };
+
+  const dialPanGesture = usePanGesture({
+    enabled: isActive && Platform.OS !== 'web',
+    minDistance: 0,
+    maxPointers: 1,
+    shouldCancelWhenOutside: false,
+    ...(outerScrollGesture ? { block: outerScrollGesture } : {}),
+    onTouchesDown: () => {
+      'worklet';
+      if (isInteractiveDragSv) isInteractiveDragSv.set(1);
+    },
+    onBegin: (e) => {
+      'worklet';
+      if (isInteractiveDragSv) isInteractiveDragSv.set(1);
+      runOnJS(beginNativeDialDrag)(e.x, e.y);
+    },
+    onUpdate: (e) => {
+      'worklet';
+      if (isInteractiveDragSv) isInteractiveDragSv.set(1);
+      runOnJS(moveNativeDialDrag)(e.x, e.y);
+    },
+    onFinalize: () => {
+      'worklet';
+      if (isInteractiveDragSv) isInteractiveDragSv.set(0);
+      runOnJS(endNativeDialDrag)();
+    },
+  });
 
   const cx = width / 2;
   const cy = height * 0.58;
@@ -145,9 +272,7 @@ export const SunShieldDialFace: React.FC<SunShieldDialProps> = ({
   return (
     <View
       ref={boxRef}
-      onLayout={(e: LayoutChangeEvent) => {
-        if (e.nativeEvent.layout.width > 0) measureCenter();
-      }}
+      onLayout={() => measureCenter()}
       style={[styles.dialRoot, { width, height }]}
     >
       <View style={styles.dialTopLabelRow} pointerEvents="none">
@@ -192,17 +317,42 @@ export const SunShieldDialFace: React.FC<SunShieldDialProps> = ({
         <Text style={styles.dialCenterSub}>Drag arc · 1h to 4h</Text>
       </View>
 
-      <View
-        style={styles.dialHitArea}
-        onStartShouldSetResponder={() => true}
-        onMoveShouldSetResponder={() => true}
-        onResponderTerminationRequest={() => false}
-        onResponderGrant={handleGrant}
-        onResponderMove={handleMove}
-        onResponderRelease={handleRelease}
-        onResponderTerminate={handleRelease}
-        {...(Platform.OS === 'web' ? ({ style: [styles.dialHitArea, { cursor: 'grab', touchAction: 'none' }] } as object) : {})}
-      />
+      {isActive ? (
+        Platform.OS === 'web' ? (
+          <View
+            {...({
+              onPointerDown: handleWebPointerDown,
+              onTouchStart: (e: { stopPropagation?: () => void }) => {
+                e.stopPropagation?.();
+                isInteractiveDragSv?.set(1);
+                onDragRef.current?.(true);
+              },
+              onTouchMove: (e: {
+                preventDefault?: () => void;
+                stopPropagation?: () => void;
+              }) => {
+                e.preventDefault?.();
+                e.stopPropagation?.();
+              },
+              onWheel: (e: { stopPropagation?: () => void }) => {
+                e.stopPropagation?.();
+              },
+            } as object)}
+            style={[
+              styles.dialHitArea,
+              {
+                cursor: draggingVisual ? 'grabbing' : 'grab',
+                touchAction: 'none',
+                userSelect: 'none',
+              } as object,
+            ]}
+          />
+        ) : (
+          <GestureDetector gesture={dialPanGesture} touchAction="none">
+            <View style={styles.dialHitArea} />
+          </GestureDetector>
+        )
+      ) : null}
     </View>
   );
 };

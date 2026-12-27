@@ -1,7 +1,12 @@
 import React, { useEffect } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ScrollView as GHScrollView,
+  NativeGesture,
+} from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  SharedValue,
   cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
@@ -265,6 +270,9 @@ interface GutMicrobiomeProps {
   weeklyPlantIds: string[];
   isExpanded: boolean;
   microbiomeSwaps?: Record<string, { plantId?: string; originalFood?: string; replacementFood?: string }>;
+  outerScrollGesture?: NativeGesture;
+  isInteractiveDragSv?: SharedValue<number>;
+  onDragStateChange?: (dragging: boolean) => void;
   onTogglePlant: (plantId: string) => void;
   onAddExtraPlant: () => void;
   onResetWeek: () => void;
@@ -274,6 +282,9 @@ export const GutMicrobiomeGardenBody: React.FC<GutMicrobiomeProps> = ({
   weeklyPlantIds,
   isExpanded,
   microbiomeSwaps,
+  outerScrollGesture,
+  isInteractiveDragSv,
+  onDragStateChange,
   onTogglePlant,
   onAddExtraPlant,
   onResetWeek,
@@ -331,11 +342,47 @@ export const GutMicrobiomeGardenBody: React.FC<GutMicrobiomeProps> = ({
         />
       </View>
 
-      <ScrollView
-        style={styles.speciesScrollArea}
+      <GHScrollView
+        style={[
+          styles.speciesScrollArea,
+          Platform.OS === 'web' ? ({ overscrollBehavior: 'contain' } as object) : undefined,
+        ]}
         contentContainerStyle={styles.speciesWrapContainer}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled
+        disallowInterruption
+        block={outerScrollGesture}
+        onScrollBeginDrag={() => {
+          isInteractiveDragSv?.set(1);
+          onDragStateChange?.(true);
+        }}
+        onScrollEndDrag={() => {
+          isInteractiveDragSv?.set(0);
+          onDragStateChange?.(false);
+        }}
+        onMomentumScrollEnd={() => {
+          isInteractiveDragSv?.set(0);
+          onDragStateChange?.(false);
+        }}
+        onTouchStart={(e) => {
+          e.stopPropagation?.();
+          isInteractiveDragSv?.set(1);
+        }}
+        onTouchEnd={() => {
+          isInteractiveDragSv?.set(0);
+          onDragStateChange?.(false);
+        }}
+        onTouchCancel={() => {
+          isInteractiveDragSv?.set(0);
+          onDragStateChange?.(false);
+        }}
+        {...(Platform.OS === 'web'
+          ? ({
+              onWheel: (e: { stopPropagation?: () => void }) => {
+                e.stopPropagation?.();
+              },
+            } as object)
+          : {})}
       >
         {GUT_PLANT_SPECIES.map((item) => {
           const picked = weeklyPlantIds.includes(item.id);
@@ -384,7 +431,7 @@ export const GutMicrobiomeGardenBody: React.FC<GutMicrobiomeProps> = ({
           <Plus size={11} color="#BEF264" strokeWidth={2.5} />
           <Text style={styles.speciesAddCustomText}>+1 Other Herb/Veg</Text>
         </Pressable>
-      </ScrollView>
+      </GHScrollView>
     </View>
   );
 };
