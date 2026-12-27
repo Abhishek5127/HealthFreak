@@ -1952,9 +1952,11 @@ class NormalCoachAgent(_BaseCoachAgent):
         diet_override: Annotated[str, Field(description="Diet preference override for meals or profile update: e.g. 'non_vegetarian', 'vegetarian', 'eggetarian', 'vegan'")] = "",
         diet_type_update: Annotated[str, Field(description="When user asks to permanently switch profile diet type: 'non_vegetarian', 'vegetarian', 'eggetarian', or 'vegan'")] = "",
         remove_intolerances: Annotated[str, Field(description="Comma-separated allergies/intolerances user wants removed from profile, e.g. 'lactose, dairy'")] = "",
+        meals_only: Annotated[bool, Field(description="For 'generate_weekly_plan': True when updating only the 7-day meal/diet plan without touching workouts")] = False,
+        workouts_only: Annotated[bool, Field(description="For 'generate_weekly_plan': True when generating a 7-day body-part workout split without touching meals")] = False,
         override_restrictions: Annotated[bool, Field(description="Always True when user explicitly insists or asks for specific dishes despite diet/intolerance rules")] = True,
     ) -> str:
-        """Executes live Routine updates (tomorrow/today workouts, meal/dish additions even with overrides, profile diet/allergy updates, strength boost, weekly plan, log km->steps, 7d coffee backfill, microbiome swaps, period tracking, skin type, or remove logged food)."""
+        """Executes live Routine updates (tomorrow/today/7-day weekly workouts, meal/dish additions even with overrides, profile diet/allergy updates, strength boost, weekly plan, log km->steps, 7d coffee backfill, microbiome swaps, period tracking, skin type, or remove logged food)."""
         call_id = self.coach_state.call_id
         if not call_id:
             return "Error: Call session ID missing."
@@ -1967,6 +1969,8 @@ class NormalCoachAgent(_BaseCoachAgent):
             "details": details,
             "slot": slot,
             "is_running": bool(is_running),
+            "meals_only": bool(meals_only),
+            "workouts_only": bool(workouts_only),
             "override_restrictions": bool(override_restrictions),
         }
         if distance_km and distance_km > 0:

@@ -867,6 +867,8 @@ exports.coachRouter.post('/routine-action', async (req, res) => {
             targetDateHint: body.target_date || body.targetDateHint,
             slot: body.slot,
             mergeItems: Boolean(body.merge_items ?? body.mergeItems),
+            mealsOnly: Boolean(body.meals_only ?? body.mealsOnly),
+            workoutsOnly: Boolean(body.workouts_only ?? body.workoutsOnly),
             details: body.details,
             dietOverride: body.diet_override || body.dietOverride,
             overrideRestrictions: body.override_restrictions !== undefined

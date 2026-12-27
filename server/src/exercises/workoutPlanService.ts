@@ -901,21 +901,60 @@ export class WorkoutPlanService {
     }
   }
 
+  private static buildMuscleAliasTerms(targets: Set<string>, bodyParts: Set<string>): string[] {
+    const aliases = new Set<string>([...targets, ...bodyParts]);
+    if (aliases.has('shoulders') || aliases.has('delts')) {
+      aliases.add('shoulders');
+      aliases.add('delts');
+      aliases.add('deltoids');
+      aliases.add('rear deltoids');
+      aliases.add('anterior deltoids');
+    }
+    if (aliases.has('biceps') || aliases.has('upper arms')) {
+      aliases.add('biceps');
+    }
+    if (aliases.has('triceps') || aliases.has('upper arms')) {
+      aliases.add('triceps');
+    }
+    if (aliases.has('pectorals') || aliases.has('chest')) {
+      aliases.add('pectorals');
+      aliases.add('chest');
+    }
+    if (aliases.has('abs') || aliases.has('waist')) {
+      aliases.add('abs');
+      aliases.add('core');
+      aliases.add('obliques');
+    }
+    return [...aliases];
+  }
+
   private static matchesSlot(
     row: ValidatedExerciseRow,
     slot: SlotDefinition,
-    strictLevel: 'strict' | 'focus_only'
+    strictLevel: 'strict' | 'focus_only' | 'secondary_fallback'
   ): boolean {
     const bp = String(row.body_part || '').toLowerCase();
     const tgt = String(row.target_muscle || '').toLowerCase();
     const pat = String(row.movement_pattern || '').toLowerCase();
     const mech = String(row.mechanic || '').toLowerCase();
     const exType = String(row.exercise_type || '').toLowerCase();
+    const secondaries = Array.isArray(row.secondary_muscles)
+      ? row.secondary_muscles.map((s) => String(s).toLowerCase())
+      : [];
 
-    const focusMatch =
+    const primaryFocusMatch =
       (!slot.targetMuscles && !slot.bodyParts) ||
       Boolean(slot.targetMuscles && slot.targetMuscles.includes(tgt)) ||
       Boolean(slot.bodyParts && slot.bodyParts.includes(bp));
+
+    let focusMatch = primaryFocusMatch;
+    if (!focusMatch && strictLevel === 'secondary_fallback') {
+      const wanted = this.buildMuscleAliasTerms(
+        new Set((slot.targetMuscles || []).map((s) => s.toLowerCase())),
+        new Set((slot.bodyParts || []).map((s) => s.toLowerCase()))
+      );
+      focusMatch = secondaries.some((s) => wanted.includes(s));
+    }
 
     if (!focusMatch) return false;
     if (
@@ -924,6 +963,12 @@ export class WorkoutPlanService {
       !slot.allowedExerciseTypes.includes(exType)
     ) {
       return false;
+    }
+    if (strictLevel === 'secondary_fallback') {
+      if (!slot.allowMobilityOrStretch && slot.role !== 'warmup' && ['stretch'].includes(exType)) {
+        return false;
+      }
+      return true;
     }
     if (strictLevel === 'focus_only') return true;
 
@@ -1225,12 +1270,29 @@ export class WorkoutPlanService {
     // Filter global focusPool (exercises matching at least one slot's bodyPart/targetMuscle)
     const focusBodyParts = new Set(template.slots.flatMap((s) => s.bodyParts || []));
     const focusTargets = new Set(template.slots.flatMap((s) => s.targetMuscles || []));
-    const focusPool = safePool.filter((row) => {
+    let focusPool = safePool.filter((row) => {
       const bp = row.body_part.toLowerCase();
       const tgt = row.target_muscle.toLowerCase();
       if (focusTargets.size === 0 && focusBodyParts.size === 0) return true;
       return focusTargets.has(tgt) || focusBodyParts.has(bp);
     });
+
+    // If bodyweight/location filters leave 0 primary matches for a focus (e.g., home bodyweight "shoulders"),
+    // fall back cleanly to safe exercises that target those muscles via secondary_muscles instead of returning 0 exercises.
+    let usedSecondaryMusclePool = false;
+    if (safePool.length > 0 && focusPool.length === 0) {
+      const secondaryAliases = this.buildMuscleAliasTerms(focusTargets, focusBodyParts);
+      const secondaryPool = safePool.filter((row) => {
+        const secs = Array.isArray(row.secondary_muscles)
+          ? row.secondary_muscles.map((s) => String(s).toLowerCase())
+          : [];
+        return secs.some((s) => secondaryAliases.includes(s));
+      });
+      if (secondaryPool.length > 0) {
+        focusPool = secondaryPool;
+        usedSecondaryMusclePool = true;
+      }
+    }
 
     if (safePool.length === 0 || focusPool.length === 0) {
       return this.buildEmptySafeWorkoutResult({
@@ -1337,7 +1399,10 @@ export class WorkoutPlanService {
 
         if (candidates.length === 0) {
           candidates = focusPool.filter(
-            (r) => excludeCurrent(r) && excludeRecentAndPrevious(r) && this.matchesSlot(r, slot, 'focus_only')
+            (r) =>
+              excludeCurrent(r) &&
+              excludeRecentAndPrevious(r) &&
+              this.matchesSlot(r, slot, usedSecondaryMusclePool ? 'secondary_fallback' : 'focus_only')
           );
         }
 
@@ -1347,7 +1412,9 @@ export class WorkoutPlanService {
             continue;
           }
           const relaxedPool = focusPool.filter(
-            (r) => excludeCurrent(r) && this.matchesSlot(r, slot, 'focus_only')
+            (r) =>
+              excludeCurrent(r) &&
+              this.matchesSlot(r, slot, usedSecondaryMusclePool ? 'secondary_fallback' : 'focus_only')
           );
           if (relaxedPool.length === 0) continue;
 

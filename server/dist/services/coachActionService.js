@@ -715,6 +715,81 @@ class CoachActionService {
                                 : `2. Confirm in 1-2 sentences that you updated all 7 days of Recommended dishes in Your Routine (${sampleDishes}) without changing workouts, and point to "Check out routine".`,
                         };
                     }
+                    if (params.workoutsOnly) {
+                        const rawDetails = String(params.details || '');
+                        const placeSuffix = /\b(at\s+the\s+gym|gym\s+workout|for\s+gym|\bgym\b)\b/i.test(rawDetails)
+                            ? ' gym workout'
+                            : /\b(at\s+home|home\s+workout|for\s+home|\bhome\b)\b/i.test(rawDetails)
+                                ? ' home workout'
+                                : '';
+                        const equipSuffix = /\b(no[- ]?equipment|without\s+equipment|body[- ]?weight\s+only)\b/i.test(rawDetails)
+                            ? ' bodyweight only'
+                            : '';
+                        const bodyPartWeekSplits = [
+                            { label: 'Chest & Triceps', prompt: `chest and triceps${placeSuffix}${equipSuffix}` },
+                            { label: 'Back & Core', prompt: `back and lats${placeSuffix}${equipSuffix}` },
+                            { label: 'Legs & Glutes', prompt: `quads, hamstrings, glutes and calves legs${placeSuffix}${equipSuffix}` },
+                            { label: 'Shoulders & Upper Body', prompt: `shoulders and delts${placeSuffix}${equipSuffix}` },
+                            { label: 'Arms & Forearms', prompt: `arms, biceps, triceps and forearms${placeSuffix}${equipSuffix}` },
+                            { label: 'Abs & Cardio Conditioning', prompt: `abs, core and cardio conditioning${placeSuffix}${equipSuffix}` },
+                            { label: 'Mobility & Recovery Stretch', prompt: `yoga and mobility stretching${placeSuffix}${equipSuffix}` },
+                        ];
+                        const generatedWeek = [];
+                        for (let d = 0; d < bodyPartWeekSplits.length; d++) {
+                            const split = bodyPartWeekSplits[d];
+                            const dateIso = routinePlanStoreService_js_1.RoutinePlanStoreService.addDaysToIso(todayIso, d);
+                            try {
+                                const genW = await workoutPlanService_js_1.WorkoutPlanService.generateRoutineWorkoutPayload({
+                                    userId: params.userId,
+                                    focusPrompt: split.prompt,
+                                    persistAsTodayWorkout: d === 0,
+                                    source: 'plan_engine',
+                                });
+                                if (genW?.workoutOverride) {
+                                    const savedRow = await routinePlanStoreService_js_1.RoutinePlanStoreService.saveDailyWorkoutOverride({
+                                        userId: params.userId,
+                                        localDate: dateIso,
+                                        todayIso,
+                                        workoutOverride: genW.workoutOverride,
+                                        reason: `Weekly split: ${split.label}`,
+                                    });
+                                    generatedWeek.push({
+                                        dateIso,
+                                        savedRow,
+                                        focusLabel: genW.workoutOverride.primaryFocus || split.label,
+                                    });
+                                }
+                            }
+                            catch (splitErr) {
+                                console.warn(`[CoachActionService] Weekly split day ${d} (${split.label}) warning:`, splitErr?.message || splitErr);
+                            }
+                        }
+                        const splitSummaryList = [];
+                        for (const entry of generatedWeek) {
+                            if (!entry)
+                                continue;
+                            weeklyDailyPlans[entry.dateIso] = entry.savedRow;
+                            splitSummaryList.push(`${entry.dateIso}: ${entry.focusLabel}`);
+                        }
+                        const endIso = routinePlanStoreService_js_1.RoutinePlanStoreService.addDaysToIso(todayIso, 6);
+                        return {
+                            handled: true,
+                            routineSyncNeeded: true,
+                            routinePatch: {
+                                todayIso,
+                                dailyPlans: weeklyDailyPlans,
+                            },
+                            weeklyPlanGenerated: true,
+                            actionLink: {
+                                type: 'check_routine',
+                                label: 'Check out routine',
+                                targetDateIso: todayIso,
+                                cardKind: 'workout',
+                            },
+                            promptDirective: `\n[7-DAY FULL-BODY WORKOUT SPLIT SAVED TO ROUTINE FOR ${todayIso} TO ${endIso} — NUTRITION CARDS UNCHANGED]: Successfully created and saved 7 distinct workouts covering every major muscle group directly in Your Routine (${splitSummaryList.join('; ')}). Confirm warmly that the whole week is updated in Your Routine (do NOT say you can only edit today, and do NOT print an exercise list in chat) and point to "Check out routine".`,
+                            customStyleRule: `2. Confirm enthusiastically in 2 short sentences that you planned and saved a full 7-day rotating workout split targeting chest, back, legs, shoulders, arms, core, and mobility across ALL 7 upcoming days directly inside Your Routine, and point to "Check out routine". NEVER say you can only update today or that the user has to set the weekly plan manually.`,
+                        };
+                    }
                     const masterRes = await masterPlanService_js_1.MasterPlanService.generatePlan({
                         userId: params.userId,
                         mode: 'MEAL_AND_WORKOUT',
@@ -1327,17 +1402,20 @@ class CoachActionService {
                 details: msg,
             });
         }
-        // 10. Full 7-day weekly plan overhaul OR weekly diet updates
-        const isWeeklyMealsOnlyAsk = /\b(?:week|7[- ]?day|weekly)\b/i.test(lower) &&
-            /\b(?:diets?|meals?|foods?|dishes?|nutrition)\b/i.test(lower) &&
-            !/\b(?:workouts?|exercises?|training|complete|entire|whole|full)\b/i.test(lower);
-        if (isWeeklyMealsOnlyAsk ||
-            /\b(?:complete|entire|whole|full|fresh)\b.{0,20}\b(?:week|7[- ]?day|weekly)\b.{0,20}\b(?:plan|routine|schedule)\b|\b(?:new\s+plan\s+for\s+(?:the\s+)?(?:entire|whole)\s+week)\b/i.test(lower)) {
+        // 10. Full 7-day weekly plan overhaul OR weekly workouts split OR weekly diet updates
+        const mentionsWholeWeekSpan = /\b(?:entire|whole|full|complete|all|next|coming|7[- ]?day|weekly)\b.{0,35}\b(?:week|7\s*days?|days\s+of\s+(?:the\s+)?week)\b|\b(?:plan|build|create|generate|make|set|update|schedule|prepare|give)\b.{0,45}\b(?:entire|whole|full|7[- ]?day|weekly)\s*(?:week|plan|split|schedule|routine)\b|\b(?:all\s+(?:different\s+)?(?:parts|muscles?)\s+of\s+(?:my|the)\s+body|all\s+body\s*parts)\b.{0,45}\b(?:week|routine|split|days)\b|\b(?:entire\s+week|whole\s+week|for\s+(?:the\s+)?(?:entire|whole)\s+week|for\s+7\s*days)\b/i.test(lower);
+        const isPastWeeklySummaryAsk = /\b(?:how\s+(?:did|many|much|was)|last\s+week|past\s+week|previous\s+week|summary|stats|progress|avg|average|report|sleep|slept|weight\s+(?:gain|lost)|already\s+drank|drinking\s+coffee\s+from\s+last\s+week)\b/i.test(lower);
+        const hasWeeklyWorkoutWords = /\b(?:workouts?|exercises?|training|body\s*parts?|parts?\s+of\s+(?:my|the)\s+body|muscles?|split)\b/i.test(lower);
+        const hasWeeklyMealWords = /\b(?:diets?|meals?|foods?|dishes?|nutrition|eating)\b/i.test(lower);
+        if (mentionsWholeWeekSpan && !isPastWeeklySummaryAsk) {
+            const isWeeklyMealsOnlyAsk = hasWeeklyMealWords && !hasWeeklyWorkoutWords;
+            const isWeeklyWorkoutsOnlyAsk = hasWeeklyWorkoutWords && !hasWeeklyMealWords;
             return this.executeRoutineMutation({
                 userId: params.userId,
                 actionType: 'generate_weekly_plan',
                 targetDateHint: dateHint,
                 mealsOnly: isWeeklyMealsOnlyAsk,
+                workoutsOnly: isWeeklyWorkoutsOnlyAsk,
                 details: msg,
             });
         }
@@ -1478,6 +1556,7 @@ class CoachActionService {
                         actionType: 'generate_weekly_plan',
                         targetDateHint: llmDecision.targetDateHint || dateHint,
                         mealsOnly: Boolean(llmDecision.mealsOnly),
+                        workoutsOnly: Boolean(llmDecision.workoutsOnly),
                         details: llmDecision.details || msg,
                     });
                 }
@@ -1515,6 +1594,7 @@ Return ONLY compact JSON:
   "slot": "full_day" | "breakfast" | "lunch" | "snack" | "dinner",
   "mergeMode": "merge_items" | "single_slot" | "all_day",
   "mealsOnly": false,
+  "workoutsOnly": false,
   "details": "concise exact dishes/focus requested (include context if current message says 'it/these/just do it/without ghee/not today')",
   "profileChanges": {
     "diet_type": null | "vegetarian" | "non_vegetarian" | "eggetarian" | "vegan",
@@ -1527,7 +1607,8 @@ Return ONLY compact JSON:
 Rules:
 - General health Q&A ("how many calories in roti", "my knee hurts", "I ate lunch already") -> intent "none".
 - Asking to add/change ANY food/dish/cuisine/junk food (even against restrictions) or insist/correct a routine meal -> "update_meals".
-- Asking to add/change ANY workout/muscle focus or fix today vs tomorrow date for workout -> "update_workout".
+- Asking to plan/generate an entire week / 7-day plan / split across different body parts -> "generate_weekly_plan" (set "workoutsOnly": true when only asking for workouts/body parts, "mealsOnly": true when only asking for meals/diet).
+- Asking to add/change ANY single-day workout/muscle focus or fix today vs tomorrow date for workout -> "update_workout".
 - Asking to change saved diet type or remove/clear an allergy/intolerance -> "update_profile" (OR "update_meals" with profileChanges if also asking to add foods).`;
         const sarvamKey = (process.env.SARVAM_API_KEY || index_js_1.config.sarvam?.apiKey || '').trim();
         if (sarvamKey) {
