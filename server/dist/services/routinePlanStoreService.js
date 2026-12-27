@@ -667,8 +667,9 @@ class RoutinePlanStoreService {
     /**
      * Returns complete routine sync state for Android & Web parity across multi-day window.
      */
-    static async getRoutineSyncState(userId, todayIso, lookbackDays = 32, forwardDays = 7) {
+    static async getRoutineSyncState(userId, todayIso, lookbackDays = 32, forwardDays = 7, timezone) {
         const { OnboardingSessionService } = await import('../onboarding/sessionService.js');
+        const resolvedTz = await this.resolveUserTimezone(userId, timezone);
         const startDate = this.addDaysToIso(todayIso, -lookbackDays);
         const endDate = this.addDaysToIso(todayIso, forwardDays);
         const dailyPlans = {};
@@ -676,36 +677,46 @@ class RoutinePlanStoreService {
         const caffeineByDate = {};
         const stepsByDate = {};
         const mealsByDate = {};
+        const completedWorkoutsByDate = {};
         let profileAttr;
         const cardState = await this.getCardState(userId);
         const hp = await OnboardingSessionService.getHealthProfile(userId).catch(() => null);
         const pool = supabaseClient_js_1.SupabaseDb.getPool();
         if (pool) {
             await supabaseClient_js_1.SupabaseDb.ensureRoutineSyncTables();
-            const [plansRes, weightsRes, cafRes, snapsRes, recentMeals, profRes] = await Promise.all([
+            const [plansRes, weightsRes, cafRes, snapsRes, recentMeals, profRes, completedWorkoutsRes] = await Promise.all([
                 pool
                     .query(`SELECT * FROM public.user_daily_routine_plans
-             WHERE user_id = $1 AND local_date BETWEEN $2 AND $3
-             ORDER BY local_date ASC;`, [userId, startDate, endDate])
+               WHERE user_id = $1 AND local_date BETWEEN $2 AND $3
+               ORDER BY local_date ASC;`, [userId, startDate, endDate])
                     .catch(() => ({ rows: [] })),
                 pool
                     .query(`SELECT local_date, weight_kg FROM public.weight_logs
-             WHERE user_id = $1 AND local_date BETWEEN $2 AND $3
-             ORDER BY local_date ASC;`, [userId, startDate, todayIso])
+               WHERE user_id = $1 AND local_date BETWEEN $2 AND $3
+               ORDER BY local_date ASC;`, [userId, startDate, todayIso])
                     .catch(() => ({ rows: [] })),
                 pool
                     .query(`SELECT id, local_date, label, mg, calories, logged_at FROM public.caffeine_logs
-             WHERE user_id = $1 AND local_date BETWEEN $2 AND $3
-             ORDER BY logged_at DESC;`, [userId, startDate, todayIso])
+               WHERE user_id = $1 AND local_date BETWEEN $2 AND $3
+               ORDER BY logged_at DESC;`, [userId, startDate, todayIso])
                     .catch(() => ({ rows: [] })),
                 pool
                     .query(`SELECT local_date, steps, active_minutes, weight_kg
-             FROM public.daily_health_snapshots
-             WHERE user_id = $1 AND local_date BETWEEN $2 AND $3;`, [userId, startDate, todayIso])
+               FROM public.daily_health_snapshots
+               WHERE user_id = $1 AND local_date BETWEEN $2 AND $3;`, [userId, startDate, todayIso])
                     .catch(() => ({ rows: [] })),
-                supabaseClient_js_1.SupabaseDb.getMealsByUser(userId, undefined, 32).catch(() => []),
+                supabaseClient_js_1.SupabaseDb.getMealsByUser(userId, undefined, lookbackDays).catch(() => []),
                 pool
                     .query(`SELECT diet_type, skin_type, goal, weight_kg FROM public.profiles WHERE id = $1 LIMIT 1;`, [userId])
+                    .catch(() => ({ rows: [] })),
+                pool
+                    .query(`SELECT id, title, subtitle, location, goal, total_duration_min, estimated_calories, exercises, completed_at, updated_at, created_at
+               FROM public.workout_activities
+               WHERE user_id = $1
+                 AND status = 'completed'
+                 AND COALESCE(completed_at, updated_at, created_at) >= ($2::date - INTERVAL '1 day')::timestamptz
+               ORDER BY COALESCE(completed_at, updated_at, created_at) DESC
+               LIMIT 60;`, [userId, startDate])
                     .catch(() => ({ rows: [] })),
             ]);
             if (profRes.rows[0] || hp) {
@@ -767,6 +778,40 @@ class RoutinePlanStoreService {
                     mealsByDate[dKey] = [];
                 mealsByDate[dKey].push(m);
             }
+            const dateFmt = new Intl.DateTimeFormat('en-CA', {
+                timeZone: resolvedTz,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+            });
+            for (const wk of completedWorkoutsRes.rows || []) {
+                const tsVal = wk.completed_at || wk.updated_at || wk.created_at;
+                if (!tsVal)
+                    continue;
+                let dKey = '';
+                try {
+                    dKey = dateFmt.format(new Date(tsVal));
+                }
+                catch {
+                    dKey = String(tsVal).slice(0, 10);
+                }
+                if (!dKey || !/^\d{4}-\d{2}-\d{2}$/.test(dKey))
+                    continue;
+                if (!completedWorkoutsByDate[dKey])
+                    completedWorkoutsByDate[dKey] = [];
+                completedWorkoutsByDate[dKey].push({
+                    id: wk.id,
+                    title: wk.title,
+                    subtitle: wk.subtitle,
+                    location: wk.location,
+                    goal: wk.goal,
+                    totalDurationMin: Number(wk.total_duration_min || 25),
+                    estimatedCalories: Number(wk.estimated_calories || 0),
+                    exercises: Array.isArray(wk.exercises) ? wk.exercises : [],
+                    status: 'completed',
+                    completedAt: wk.completed_at ? new Date(wk.completed_at).toISOString() : undefined,
+                });
+            }
         }
         else {
             const memPlans = this.memDailyPlans.get(userId);
@@ -799,6 +844,7 @@ class RoutinePlanStoreService {
             caffeineByDate,
             stepsByDate,
             mealsByDate,
+            completedWorkoutsByDate,
             ...(profileAttr ? { profile: profileAttr } : {}),
         };
     }

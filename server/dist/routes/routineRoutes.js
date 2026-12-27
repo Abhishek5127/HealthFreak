@@ -18,7 +18,7 @@ exports.routineRouter.get('/state', async (req, res) => {
         const todayIso = typeof req.query.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.today)
             ? req.query.today
             : bulkSyncService_js_1.BulkSyncService.getTodayInTimezone(tz);
-        const state = await routinePlanStoreService_js_1.RoutinePlanStoreService.getRoutineSyncState(userId, todayIso);
+        const state = await routinePlanStoreService_js_1.RoutinePlanStoreService.getRoutineSyncState(userId, todayIso, 32, 7, tz);
         res.json({ success: true, ...state });
     }
     catch (err) {

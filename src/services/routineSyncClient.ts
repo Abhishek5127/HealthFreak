@@ -31,6 +31,7 @@ export interface RoutineSyncStateBundle {
   caffeineByDate: Record<string, { id: string; label: string; mg: number; calories?: number; loggedAtIso: string }[]>;
   stepsByDate: Record<string, { steps: number; caloriesBurned: number; activeMinutes: number }>;
   mealsByDate: Record<string, any[]>;
+  completedWorkoutsByDate?: Record<string, any[]>;
   profile?: {
     diet_type?: string | null;
     skin_type?: string | null;
@@ -109,6 +110,7 @@ export const routineSyncClient = {
       caffeineByDate: {},
       stepsByDate: {},
       mealsByDate: {},
+      completedWorkoutsByDate: {},
     };
 
     const nextCardState: RoutineCardStateDTO = {
@@ -179,6 +181,7 @@ export const routineSyncClient = {
         caffeineByDate: json.caffeineByDate || {},
         stepsByDate: json.stepsByDate || {},
         mealsByDate: json.mealsByDate || {},
+        completedWorkoutsByDate: json.completedWorkoutsByDate || {},
         ...(json.profile ? { profile: json.profile } : {}),
       };
       notifyListeners(bundle);

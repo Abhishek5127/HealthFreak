@@ -163,7 +163,7 @@ function pickTodaysMasterScheduleDay(masterPlan: MasterPlanDetails | null, targe
   return schedule.find((d) => Array.isArray(d.exercises) && d.exercises.length > 0) || schedule[0];
 }
 
-function mapWorkoutActivityExercise(
+export function mapWorkoutActivityExercise(
   ex: WorkoutActivityExercise,
   idx: number
 ): RoutineWorkoutExercise {
@@ -421,32 +421,100 @@ export function resolveTodaysWorkoutData(params: {
   };
 }
 
+export function hydrateCompletedExerciseItem(raw: any, idx: number = 0): RoutineWorkoutExercise {
+  const cleanName = cleanExerciseTitle(raw?.name || '') || `Exercise ${idx + 1}`;
+  const sid = String(raw?.sourceId || raw?.source_id || '').trim() || 'push_up';
+  const sets = typeof raw?.sets === 'number' && raw.sets > 0 ? raw.sets : 3;
+  const reps = typeof raw?.reps === 'number' && raw.reps > 0 ? raw.reps : null;
+  const dur = typeof raw?.durationSeconds === 'number' && raw.durationSeconds > 0 ? raw.durationSeconds : null;
+  const repsLabel =
+    typeof raw?.repsLabel === 'string' && raw.repsLabel.trim()
+      ? raw.repsLabel
+      : reps
+      ? `${sets} × ${reps} reps`
+      : `${sets} × ${dur || 30}s`;
+  return {
+    id: String(raw?.id || raw?.exerciseId || `${sid}_${idx}`),
+    sourceId: sid,
+    name: cleanName,
+    targetMuscle: String(raw?.targetMuscle || raw?.target_muscle || raw?.bodyPart || 'Full Body'),
+    secondaryMuscles: Array.isArray(raw?.secondaryMuscles) ? raw.secondaryMuscles : [],
+    sets,
+    reps,
+    repsLabel,
+    durationSeconds: dur,
+    restSeconds: Number(raw?.restSeconds || 45),
+    equipment: String(raw?.equipment || 'Bodyweight'),
+    instructions: String(
+      raw?.instructions ||
+        raw?.instructionsEn ||
+        'Control the movement and keep core braced.'
+    ),
+    exerciseKey: raw?.exerciseKey || resolveExerciseAnimationKey(cleanName, sid),
+    previewSource:
+      getCachedExerciseImageSource(raw?.thumbUrl, raw?.thumbPath, sid, cleanName) ||
+      (raw?.previewSource && typeof raw.previewSource !== 'number' ? raw.previewSource : undefined),
+  };
+}
+
+export async function loadCompletedExerciseSnapshot(
+  dateKey: string,
+  signature: string
+): Promise<{ map: Record<string, boolean>; doneExercises: RoutineWorkoutExercise[] }> {
+  try {
+    const raw = await AsyncStorage.getItem(`${WORKOUT_DONE_STORAGE_PREFIX}${dateKey}`);
+    if (!raw) return { map: {}, doneExercises: [] };
+    const parsed = JSON.parse(raw) as {
+      signature?: string;
+      map?: Record<string, boolean>;
+      doneExercises?: any[];
+    };
+    const doneExercises = Array.isArray(parsed?.doneExercises)
+      ? parsed.doneExercises.map((item, idx) => hydrateCompletedExerciseItem(item, idx))
+      : [];
+    const map = parsed?.signature === signature && parsed?.map ? parsed.map : {};
+    return { map, doneExercises };
+  } catch {
+    return { map: {}, doneExercises: [] };
+  }
+}
+
 export async function loadCompletedExerciseMap(
   dateKey: string,
   signature: string
 ): Promise<Record<string, boolean>> {
-  try {
-    const raw = await AsyncStorage.getItem(`${WORKOUT_DONE_STORAGE_PREFIX}${dateKey}`);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as { signature?: string; map?: Record<string, boolean> };
-    if (parsed?.signature === signature && parsed?.map) {
-      return parsed.map;
-    }
-    return {};
-  } catch {
-    return {};
-  }
+  const snap = await loadCompletedExerciseSnapshot(dateKey, signature);
+  return snap.map;
 }
 
 export async function saveCompletedExerciseMap(
   dateKey: string,
   signature: string,
-  map: Record<string, boolean>
+  map: Record<string, boolean>,
+  doneExercises?: RoutineWorkoutExercise[]
 ): Promise<void> {
   try {
+    const serializableDone = Array.isArray(doneExercises)
+      ? doneExercises.map((ex) => ({
+          id: ex.id,
+          sourceId: ex.sourceId,
+          name: ex.name,
+          targetMuscle: ex.targetMuscle,
+          secondaryMuscles: ex.secondaryMuscles,
+          sets: ex.sets,
+          reps: ex.reps,
+          repsLabel: ex.repsLabel,
+          durationSeconds: ex.durationSeconds,
+          restSeconds: ex.restSeconds,
+          equipment: ex.equipment,
+          instructions: ex.instructions,
+          exerciseKey: ex.exerciseKey,
+          ...(typeof ex.previewSource === 'object' ? { previewSource: ex.previewSource } : {}),
+        }))
+      : undefined;
     await AsyncStorage.setItem(
       `${WORKOUT_DONE_STORAGE_PREFIX}${dateKey}`,
-      JSON.stringify({ signature, map })
+      JSON.stringify({ signature, map, doneExercises: serializableDone })
     );
   } catch {
     // non-fatal persistence fallback

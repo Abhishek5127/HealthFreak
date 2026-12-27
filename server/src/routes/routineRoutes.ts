@@ -22,7 +22,7 @@ routineRouter.get('/state', async (req: AuthenticatedRequest, res: Response): Pr
         ? req.query.today
         : BulkSyncService.getTodayInTimezone(tz);
 
-    const state = await RoutinePlanStoreService.getRoutineSyncState(userId, todayIso);
+    const state = await RoutinePlanStoreService.getRoutineSyncState(userId, todayIso, 32, 7, tz);
     res.json({ success: true, ...state });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to load routine state' });

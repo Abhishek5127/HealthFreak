@@ -125,7 +125,9 @@ import {
 import { routineSyncClient, subscribeRoutineSyncUpdates } from '../../services/routineSyncClient';
 import {
   RoutineWorkoutExercise,
-  loadCompletedExerciseMap,
+  hydrateCompletedExerciseItem,
+  loadCompletedExerciseSnapshot,
+  mapWorkoutActivityExercise,
   resolveTodaysWorkoutData,
   saveCompletedExerciseMap,
 } from './routineWorkoutData';
@@ -1799,6 +1801,9 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
   const [loggedFoodIds, setLoggedFoodIds] = useState<Record<string, boolean>>({});
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
   const [completedExerciseIds, setCompletedExerciseIds] = useState<Record<string, boolean>>({});
+  const [savedDoneExercisesSnapshot, setSavedDoneExercisesSnapshot] = useState<
+    RoutineWorkoutExercise[]
+  >([]);
   const [skincarePhase, setSkincarePhase] = useState<SkincarePhase>(getDefaultSkincarePhase);
   const [selectedSkincareStepId, setSelectedSkincareStepId] = useState<string | null>(null);
   const [skincareDoneMap, setSkincareDoneMap] = useState<Record<string, boolean>>({});
@@ -2527,6 +2532,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
   const dailyRoutineOverride = routineSyncBundle?.dailyPlans?.[routineDateKey] || null;
 
   const isViewingToday = routineDateKey === actualTodayIso;
+  const isPastSelectedDay = routineDateKey < actualTodayIso;
 
   const loggedMealsForRoutineDate = useMemo(() => {
     const byId = new Map<string, any>();
@@ -2556,6 +2562,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
         activeMasterPlan,
         overrideMeals: dailyRoutineOverride?.recommended_meals,
         loggedMeals: loggedMealsForRoutineDate,
+        loggedOnly: isPastSelectedDay,
       }),
     [
       userProfile.selectedGoal,
@@ -2563,6 +2570,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
       activeMasterPlan,
       dailyRoutineOverride?.recommended_meals,
       loggedMealsForRoutineDate,
+      isPastSelectedDay,
     ]
   );
 
@@ -2702,17 +2710,12 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     );
   }, [dayHabitCompletions, isViewingToday, todayWorkout.isCompletedInApp, todayWorkout.movementActivityId]);
 
-  const selectedWorkoutExercise = useMemo(
-    () =>
-      todayWorkout.exercises.find((item) => item.id === selectedExerciseId) || null,
-    [todayWorkout.exercises, selectedExerciseId]
-  );
-
   useEffect(() => {
     let cancelled = false;
-    loadCompletedExerciseMap(routineDateKey, todayWorkout.workoutSignature).then((saved) => {
+    loadCompletedExerciseSnapshot(routineDateKey, todayWorkout.workoutSignature).then((saved) => {
       if (!cancelled) {
-        setCompletedExerciseIds(saved);
+        setCompletedExerciseIds(saved.map);
+        setSavedDoneExercisesSnapshot(saved.doneExercises);
       }
     });
     return () => {
@@ -2720,17 +2723,132 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     };
   }, [routineDateKey, todayWorkout.workoutSignature]);
 
+  const pastCompletedWorkoutData = useMemo(() => {
+    const doneList: RoutineWorkoutExercise[] = [];
+    const seenKeys = new Set<string>();
+    const addUnique = (ex: RoutineWorkoutExercise) => {
+      const key = `${ex.sourceId || ''}_${ex.name.toLowerCase().trim()}`;
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      doneList.push(ex);
+    };
+
+    const syncedCompletedWorkouts =
+      routineSyncBundle?.completedWorkoutsByDate?.[routineDateKey] || [];
+    for (const wk of syncedCompletedWorkouts) {
+      const rawExercises = Array.isArray(wk?.exercises) ? wk.exercises : [];
+      rawExercises.forEach((ex: any, idx: number) => {
+        addUnique(mapWorkoutActivityExercise(ex, idx));
+      });
+    }
+
+    if (
+      latestWorkoutActivity?.status === 'completed' &&
+      String(latestWorkoutActivity.createdAt || '').slice(0, 10) === routineDateKey
+    ) {
+      (latestWorkoutActivity.exercises || []).forEach((ex, idx) => {
+        addUnique(mapWorkoutActivityExercise(ex, idx));
+      });
+    }
+
+    const syncedDailyDone =
+      routineSyncBundle?.cardState?.daily_cards_by_date?.[routineDateKey]?.doneExercises;
+    if (Array.isArray(syncedDailyDone)) {
+      syncedDailyDone.forEach((rawEx: any, idx: number) => {
+        addUnique(hydrateCompletedExerciseItem(rawEx, idx));
+      });
+    }
+
+    for (const snapEx of savedDoneExercisesSnapshot) {
+      addUnique(snapEx);
+    }
+
+    const allowFullTodayPlanForDate =
+      isWorkoutDoneOnSelectedDate && !todayWorkout.workoutSignature.startsWith('starter_3d_');
+    for (const ex of todayWorkout.exercises) {
+      if (Boolean(completedExerciseIds[ex.id]) || allowFullTodayPlanForDate) {
+        addUnique(ex);
+      }
+    }
+
+    const firstCompletedTitle = syncedCompletedWorkouts[0]?.title
+      ? String(syncedCompletedWorkouts[0].title).replace(/\s+Plan$/i, '').trim()
+      : '';
+    const title =
+      firstCompletedTitle ||
+      (todayWorkout.workoutSignature.startsWith('starter_3d_')
+        ? 'Completed Workout'
+        : todayWorkout.planName);
+
+    const pct =
+      doneList.length === 0
+        ? 0
+        : isWorkoutDoneOnSelectedDate || syncedCompletedWorkouts.length > 0
+        ? 100
+        : todayWorkout.exercises.length > 0
+        ? Math.min(100, Math.round((doneList.length / todayWorkout.exercises.length) * 100))
+        : 100;
+
+    return { exercises: doneList, title, pct };
+  }, [
+    completedExerciseIds,
+    isWorkoutDoneOnSelectedDate,
+    latestWorkoutActivity,
+    routineDateKey,
+    routineSyncBundle?.cardState?.daily_cards_by_date,
+    routineSyncBundle?.completedWorkoutsByDate,
+    savedDoneExercisesSnapshot,
+    todayWorkout.exercises,
+    todayWorkout.planName,
+    todayWorkout.workoutSignature,
+  ]);
+
   const doneExerciseCount = useMemo(() => {
+    if (isPastSelectedDay) {
+      return pastCompletedWorkoutData.exercises.length;
+    }
     if (isWorkoutDoneOnSelectedDate) {
       return todayWorkout.exercises.length;
     }
     return todayWorkout.exercises.filter((ex) => Boolean(completedExerciseIds[ex.id])).length;
-  }, [todayWorkout.exercises, completedExerciseIds, isWorkoutDoneOnSelectedDate]);
+  }, [
+    isPastSelectedDay,
+    pastCompletedWorkoutData.exercises.length,
+    todayWorkout.exercises,
+    completedExerciseIds,
+    isWorkoutDoneOnSelectedDate,
+  ]);
 
   const workoutCompletionPct =
     todayWorkout.exercises.length > 0
       ? Math.min(100, Math.round((doneExerciseCount / todayWorkout.exercises.length) * 100))
       : 0;
+
+  const displayedWorkoutExercises = isPastSelectedDay
+    ? pastCompletedWorkoutData.exercises
+    : todayWorkout.exercises;
+
+  const displayedWorkoutCompletionPct = isPastSelectedDay
+    ? pastCompletedWorkoutData.pct
+    : workoutCompletionPct;
+
+  const displayedWorkoutEyebrow = isPastSelectedDay
+    ? pastCompletedWorkoutData.exercises.length > 0
+      ? 'Workout Done'
+      : 'Workout'
+    : 'Workout Plan';
+
+  const displayedWorkoutHeading = isPastSelectedDay
+    ? pastCompletedWorkoutData.exercises.length > 0
+      ? pastCompletedWorkoutData.title
+      : 'No exercises done'
+    : todayWorkout.planName;
+
+  const selectedWorkoutExercise = useMemo(
+    () =>
+      displayedWorkoutExercises.find((item) => item.id === selectedExerciseId) || null,
+    [displayedWorkoutExercises, selectedExerciseId]
+  );
 
   const syncStepInfo = routineSyncBundle?.stepsByDate?.[routineDateKey];
   const historicalStepSummary = stepHistoryByDate[routineDateKey];
@@ -3563,7 +3681,49 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     const nextDone = !baseMap[ex.id];
     const nextMap = { ...baseMap, [ex.id]: nextDone };
     setCompletedExerciseIds(nextMap);
-    void saveCompletedExerciseMap(routineDateKey, todayWorkout.workoutSignature, nextMap);
+
+    const combinedCandidates: RoutineWorkoutExercise[] = [];
+    const seenIds = new Set<string>();
+    for (const item of [...todayWorkout.exercises, ...savedDoneExercisesSnapshot]) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        combinedCandidates.push(item);
+      }
+    }
+    const nextDoneExercises = combinedCandidates.filter((item) => Boolean(nextMap[item.id]));
+    setSavedDoneExercisesSnapshot(nextDoneExercises);
+    void saveCompletedExerciseMap(
+      routineDateKey,
+      todayWorkout.workoutSignature,
+      nextMap,
+      nextDoneExercises
+    );
+
+    const serializableDone = nextDoneExercises.map((item) => ({
+      id: item.id,
+      sourceId: item.sourceId,
+      name: item.name,
+      targetMuscle: item.targetMuscle,
+      secondaryMuscles: item.secondaryMuscles,
+      sets: item.sets,
+      reps: item.reps,
+      repsLabel: item.repsLabel,
+      durationSeconds: item.durationSeconds,
+      restSeconds: item.restSeconds,
+      equipment: item.equipment,
+      instructions: item.instructions,
+      exerciseKey: item.exerciseKey,
+    }));
+    const prevDailyCards = routineSyncBundle?.cardState?.daily_cards_by_date || {};
+    void routineSyncClient.patchCardState({
+      dailyCardsByDate: {
+        ...prevDailyCards,
+        [routineDateKey]: {
+          ...(prevDailyCards[routineDateKey] || {}),
+          doneExercises: serializableDone,
+        },
+      },
+    });
 
     const allDoneNow =
       todayWorkout.exercises.length > 0 &&
@@ -3779,7 +3939,9 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
               {selectedFood.isLogged ? (
                 <View style={[styles.logFoodPill, styles.logFoodPillDone]}>
                   <Check size={12} color="#FFFFFF" strokeWidth={2.8} />
-                  <Text style={styles.logFoodPillText}>Logged today</Text>
+                  <Text style={styles.logFoodPillText}>
+                    {isPastSelectedDay ? 'Logged' : isViewingToday ? 'Logged today' : 'Logged'}
+                  </Text>
                 </View>
               ) : (
                 <Pressable
@@ -3809,7 +3971,11 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
               style={styles.cardCenterBody}
             >
               <Text style={styles.foodLeftLabel}>
-                {isOverCalories ? `over ${calorieOverBy}` : `left ${caloriesLeft}`}
+                {isPastSelectedDay
+                  ? 'logged'
+                  : isOverCalories
+                  ? `over ${calorieOverBy}`
+                  : `left ${caloriesLeft}`}
               </Text>
               <Text style={styles.foodHeroValue} numberOfLines={1} adjustsFontSizeToFit>
                 {caloriesTotal} kcal
@@ -3925,6 +4091,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
 
       if (show3DDetail && selectedWorkoutExercise) {
         const isDoneSelected =
+          isPastSelectedDay ||
           todayWorkout.isCompletedInApp ||
           Boolean(completedExerciseIds[selectedWorkoutExercise.id]);
 
@@ -3966,42 +4133,54 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                 </Text>
               </View>
 
-              <View style={styles.workout3DActionsRow}>
-                <Pressable
-                  onPress={() => handleToggleExerciseDone(selectedWorkoutExercise)}
-                  style={({ pressed }) => [
-                    styles.workoutDoneBtn,
-                    isDoneSelected && styles.workoutDoneBtnActive,
-                    pressed && { opacity: 0.88 },
-                  ]}
-                >
-                  <Check
-                    size={13}
-                    color={isDoneSelected ? '#052E16' : '#FFFFFF'}
-                    strokeWidth={2.8}
-                  />
+              {isPastSelectedDay ? (
+                <View style={[styles.workoutDoneBtn, styles.workoutDoneBtnActive]}>
+                  <Check size={13} color="#052E16" strokeWidth={2.8} />
                   <Text
-                    style={[
-                      styles.workoutDoneBtnText,
-                      isDoneSelected && styles.workoutDoneBtnTextActive,
-                    ]}
+                    style={[styles.workoutDoneBtnText, styles.workoutDoneBtnTextActive]}
                     numberOfLines={1}
                   >
-                    {isDoneSelected ? 'Done' : 'Mark as done'}
+                    Completed
                   </Text>
-                </Pressable>
+                </View>
+              ) : (
+                <View style={styles.workout3DActionsRow}>
+                  <Pressable
+                    onPress={() => handleToggleExerciseDone(selectedWorkoutExercise)}
+                    style={({ pressed }) => [
+                      styles.workoutDoneBtn,
+                      isDoneSelected && styles.workoutDoneBtnActive,
+                      pressed && { opacity: 0.88 },
+                    ]}
+                  >
+                    <Check
+                      size={13}
+                      color={isDoneSelected ? '#052E16' : '#FFFFFF'}
+                      strokeWidth={2.8}
+                    />
+                    <Text
+                      style={[
+                        styles.workoutDoneBtnText,
+                        isDoneSelected && styles.workoutDoneBtnTextActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {isDoneSelected ? 'Done' : 'Mark as done'}
+                    </Text>
+                  </Pressable>
 
-                <Pressable
-                  onPress={handleLaunchWorkoutSession}
-                  accessibilityLabel="Start Workout"
-                  style={({ pressed }) => [
-                    styles.workoutStartBtn,
-                    pressed && { opacity: 0.88 },
-                  ]}
-                >
-                  <Play size={13} color="#FFFFFF" fill="#FFFFFF" strokeWidth={2} />
-                </Pressable>
-              </View>
+                  <Pressable
+                    onPress={handleLaunchWorkoutSession}
+                    accessibilityLabel="Start Workout"
+                    style={({ pressed }) => [
+                      styles.workoutStartBtn,
+                      pressed && { opacity: 0.88 },
+                    ]}
+                  >
+                    <Play size={13} color="#FFFFFF" fill="#FFFFFF" strokeWidth={2} />
+                  </Pressable>
+                </View>
+              )}
             </View>
           </View>
         );
@@ -4025,25 +4204,25 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
               numberOfLines={1}
               adjustsFontSizeToFit
             >
-              {workoutCompletionPct}%
+              {displayedWorkoutCompletionPct}%
             </Text>
           </View>
 
           <View style={styles.workoutBottomEditorial}>
             <View style={styles.workoutBottomTextCol}>
               <Text style={styles.workoutFocusEyebrow} numberOfLines={1}>
-                Workout Plan
+                {displayedWorkoutEyebrow}
               </Text>
               <Text
                 style={styles.workoutMainHeading}
                 numberOfLines={2}
                 adjustsFontSizeToFit
               >
-                {todayWorkout.planName}
+                {displayedWorkoutHeading}
               </Text>
             </View>
 
-            {isThisWorkoutExpanded ? (
+            {isThisWorkoutExpanded && !isPastSelectedDay ? (
               <Animated.View
                 entering={FadeInDown.duration(300)}
                 exiting={FadeOut.duration(150)}
@@ -5481,122 +5660,160 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                   }
                   expandProgress={expandProgress}
                 />
-                {activeTrayKind === 'food' ? (
+                {(activeTrayKind === 'food' &&
+                  (!isPastSelectedDay || recommendedFoods.length > 0)) ||
+                (activeTrayKind === 'workout' &&
+                  isPastSelectedDay &&
+                  displayedWorkoutExercises.length > 0) ? (
                   <Animated.View
                     pointerEvents="none"
                     style={[styles.recSubtitleWrap, foodSubtitleAnimStyle]}
                   >
-                    <Text style={styles.recSubtitleText}>Recommended dishes</Text>
+                    <Text style={styles.recSubtitleText}>
+                      {activeTrayKind === 'workout'
+                        ? 'Completed exercises'
+                        : isPastSelectedDay
+                        ? 'Logged food'
+                        : 'Recommended dishes'}
+                    </Text>
                   </Animated.View>
                 ) : null}
-                <ScrollView
-                  ref={foodTrayScrollRef}
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  nestedScrollEnabled
-                  scrollEnabled={isAnyExpanded}
-                  contentContainerStyle={{
-                    paddingTop: activeTrayKind === 'food' ? 6 : 14,
-                    paddingBottom: 14,
-                    paddingHorizontal: tileSidePad,
-                    gap: tileGap,
-                  }}
-                  style={styles.recTrayHorizontalScroll}
-                >
-                  {activeTrayKind === 'workout'
-                    ? todayWorkout.exercises.map((ex, idx) => {
-                        const isDone =
-                          todayWorkout.isCompletedInApp ||
-                          Boolean(completedExerciseIds[ex.id]);
-                        return (
-                          <AnimatedLiquidTile
-                            key={ex.id}
-                            label={ex.name}
-                            sublabel={ex.repsLabel}
-                            image={ex.previewSource || ROUTINE_WORKOUT_BG}
-                            accentColor="#050608"
-                            darkFrame
-                            isDoneDot={isDone}
-                            index={idx}
-                            tileSize={recTileSize}
-                            tileGap={tileGap + 8}
-                            sidePad={tileSidePad}
-                            viewportWidth={frameWidth}
-                            isSelected={selectedExerciseId === ex.id}
-                            expandProgress={expandProgress}
-                            onPress={() => handleSelectWorkoutExercise(ex)}
-                          />
-                        );
-                      })
-                    : activeTrayKind === 'skincare_1'
-                    ? skincareSteps.map((step, idx) => {
-                        const isStepDone = Boolean(skincareDoneMap[step.id]);
-                        return (
-                          <AnimatedLiquidTile
-                            key={step.id}
-                            label={step.shortTitle}
-                            sublabel={step.waitSeconds}
-                            image={step.image}
-                            accentColor="#18181B"
-                            darkFrame
-                            isDoneDot={isStepDone}
-                            index={idx}
-                            tileSize={recTileSize}
-                            tileGap={tileGap + 8}
-                            sidePad={tileSidePad}
-                            viewportWidth={frameWidth}
-                            isSelected={selectedSkincareStepId === step.id}
-                            expandProgress={expandProgress}
-                            onPress={() => handleSelectSkincareStep(step)}
-                          />
-                        );
-                      })
-                    : activeTrayKind === 'hair_1'
-                    ? hairSteps.map((step, idx) => {
-                        const isDone = Boolean(hairState.doneMap[step.id]);
-                        return (
-                          <AnimatedLiquidTile
-                            key={step.id}
-                            label={step.shortTitle}
-                            sublabel={step.timingLabel}
-                            image={step.image}
-                            accentColor="#16120E"
-                            darkFrame
-                            isDoneDot={isDone}
-                            index={idx}
-                            tileSize={recTileSize}
-                            tileGap={tileGap + 8}
-                            sidePad={tileSidePad}
-                            viewportWidth={frameWidth}
-                            isSelected={selectedHairStepId === step.id}
-                            expandProgress={expandProgress}
-                            onPress={() => handleSelectHairStep(step)}
-                          />
-                        );
-                      })
-                    : recommendedFoods.map((food, idx) => {
-                        const dynamicUri =
-                          foodImageMap[food.id] || getCachedFreeFoodImageUri(food.name);
-                        return (
-                          <AnimatedLiquidTile
-                            key={food.id}
-                            label={food.name}
-                            sublabel={food.isLogged ? 'Logged' : undefined}
-                            image={dynamicUri ? { uri: dynamicUri } : food.image}
-                            fallbackImage={food.image}
-                            accentColor="#FF5E1A"
-                            index={idx}
-                            tileSize={recTileSize}
-                            tileGap={tileGap + 8}
-                            sidePad={tileSidePad}
-                            viewportWidth={frameWidth}
-                            isSelected={selectedFoodId === food.id}
-                            expandProgress={expandProgress}
-                            onPress={() => handleSelectRecommendedFood(food)}
-                          />
-                        );
-                      })}
-                </ScrollView>
+
+                {isPastSelectedDay &&
+                activeTrayKind === 'food' &&
+                recommendedFoods.length === 0 ? (
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[styles.pastEmptyTrayWrap, foodSubtitleAnimStyle]}
+                  >
+                    <Text style={styles.pastEmptyTrayText}>No food was logged</Text>
+                  </Animated.View>
+                ) : isPastSelectedDay &&
+                  activeTrayKind === 'workout' &&
+                  displayedWorkoutExercises.length === 0 ? (
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[styles.pastEmptyTrayWrap, foodSubtitleAnimStyle]}
+                  >
+                    <Text style={styles.pastEmptyTrayText}>
+                      No exercises were done
+                    </Text>
+                  </Animated.View>
+                ) : (
+                  <ScrollView
+                    ref={foodTrayScrollRef}
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    nestedScrollEnabled
+                    scrollEnabled={isAnyExpanded}
+                    contentContainerStyle={{
+                      paddingTop:
+                        activeTrayKind === 'food' ||
+                        (activeTrayKind === 'workout' && isPastSelectedDay)
+                          ? 6
+                          : 14,
+                      paddingBottom: 14,
+                      paddingHorizontal: tileSidePad,
+                      gap: tileGap,
+                    }}
+                    style={styles.recTrayHorizontalScroll}
+                  >
+                    {activeTrayKind === 'workout'
+                      ? displayedWorkoutExercises.map((ex, idx) => {
+                          const isDone =
+                            isPastSelectedDay ||
+                            todayWorkout.isCompletedInApp ||
+                            Boolean(completedExerciseIds[ex.id]);
+                          return (
+                            <AnimatedLiquidTile
+                              key={ex.id}
+                              label={ex.name}
+                              sublabel={ex.repsLabel}
+                              image={ex.previewSource || ROUTINE_WORKOUT_BG}
+                              accentColor="#050608"
+                              darkFrame
+                              isDoneDot={isDone}
+                              index={idx}
+                              tileSize={recTileSize}
+                              tileGap={tileGap + 8}
+                              sidePad={tileSidePad}
+                              viewportWidth={frameWidth}
+                              isSelected={selectedExerciseId === ex.id}
+                              expandProgress={expandProgress}
+                              onPress={() => handleSelectWorkoutExercise(ex)}
+                            />
+                          );
+                        })
+                      : activeTrayKind === 'skincare_1'
+                      ? skincareSteps.map((step, idx) => {
+                          const isStepDone = Boolean(skincareDoneMap[step.id]);
+                          return (
+                            <AnimatedLiquidTile
+                              key={step.id}
+                              label={step.shortTitle}
+                              sublabel={step.waitSeconds}
+                              image={step.image}
+                              accentColor="#18181B"
+                              darkFrame
+                              isDoneDot={isStepDone}
+                              index={idx}
+                              tileSize={recTileSize}
+                              tileGap={tileGap + 8}
+                              sidePad={tileSidePad}
+                              viewportWidth={frameWidth}
+                              isSelected={selectedSkincareStepId === step.id}
+                              expandProgress={expandProgress}
+                              onPress={() => handleSelectSkincareStep(step)}
+                            />
+                          );
+                        })
+                      : activeTrayKind === 'hair_1'
+                      ? hairSteps.map((step, idx) => {
+                          const isDone = Boolean(hairState.doneMap[step.id]);
+                          return (
+                            <AnimatedLiquidTile
+                              key={step.id}
+                              label={step.shortTitle}
+                              sublabel={step.timingLabel}
+                              image={step.image}
+                              accentColor="#16120E"
+                              darkFrame
+                              isDoneDot={isDone}
+                              index={idx}
+                              tileSize={recTileSize}
+                              tileGap={tileGap + 8}
+                              sidePad={tileSidePad}
+                              viewportWidth={frameWidth}
+                              isSelected={selectedHairStepId === step.id}
+                              expandProgress={expandProgress}
+                              onPress={() => handleSelectHairStep(step)}
+                            />
+                          );
+                        })
+                      : recommendedFoods.map((food, idx) => {
+                          const dynamicUri =
+                            foodImageMap[food.id] || getCachedFreeFoodImageUri(food.name);
+                          return (
+                            <AnimatedLiquidTile
+                              key={food.id}
+                              label={food.name}
+                              sublabel={food.isLogged ? 'Logged' : undefined}
+                              image={dynamicUri ? { uri: dynamicUri } : food.image}
+                              fallbackImage={food.image}
+                              accentColor="#FF5E1A"
+                              index={idx}
+                              tileSize={recTileSize}
+                              tileGap={tileGap + 8}
+                              sidePad={tileSidePad}
+                              viewportWidth={frameWidth}
+                              isSelected={selectedFoodId === food.id}
+                              expandProgress={expandProgress}
+                              onPress={() => handleSelectRecommendedFood(food)}
+                            />
+                          );
+                        })}
+                  </ScrollView>
+                )}
               </>
             )}
           </Animated.View>
@@ -6075,6 +6292,21 @@ const styles = StyleSheet.create({
     color: '#27272A',
     letterSpacing: 0.15,
     textAlign: 'center',
+  },
+  pastEmptyTrayWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 54,
+    paddingHorizontal: 28,
+    zIndex: 3,
+  },
+  pastEmptyTrayText: {
+    fontFamily: Typography.fontFamilies.instrumentSerifItalic,
+    fontSize: 21,
+    lineHeight: 26,
+    color: '#52525B',
+    textAlign: 'center',
+    letterSpacing: 0.15,
   },
   fluidCurtainHost: {
     position: 'absolute',

@@ -305,6 +305,7 @@ export function buildRoutineFoodItems(options: {
   activeMasterPlan?: MasterPlanDetails | null;
   overrideMeals?: MasterPlanMeal[] | null;
   loggedMeals?: MealAnalysisResult[] | null;
+  loggedOnly?: boolean;
 }): RoutineFoodTrayItem[] {
   const effectivePlan: MasterPlanDetails | null =
     options.overrideMeals && options.overrideMeals.length > 0
@@ -317,22 +318,24 @@ export function buildRoutineFoodItems(options: {
         } as MasterPlanDetails)
       : options.activeMasterPlan || null;
 
-  const baseRecommendations: RoutineFoodTrayItem[] = getSixRecommendedFoods({
-    goal: options.goal,
-    diet: options.diet,
-    activeMasterPlan: effectivePlan,
-  }).map((item, idx) => {
-    const planMeal = (effectivePlan?.meal_plan?.meals || [])[idx];
-    return {
-      ...item,
-      isLogged: false,
-      whyRecommended: planMeal?.why_this_meal || undefined,
-      properties:
-        item.ingredients && item.ingredients.length > 0
-          ? item.ingredients
-          : undefined,
-    };
-  });
+  const baseRecommendations: RoutineFoodTrayItem[] = options.loggedOnly
+    ? []
+    : getSixRecommendedFoods({
+        goal: options.goal,
+        diet: options.diet,
+        activeMasterPlan: effectivePlan,
+      }).map((item, idx) => {
+        const planMeal = (effectivePlan?.meal_plan?.meals || [])[idx];
+        return {
+          ...item,
+          isLogged: false,
+          whyRecommended: planMeal?.why_this_meal || undefined,
+          properties:
+            item.ingredients && item.ingredients.length > 0
+              ? item.ingredients
+              : undefined,
+        };
+      });
 
   const loggedList: RoutineFoodTrayItem[] = [];
   const seenIds = new Set<string>();
@@ -357,7 +360,7 @@ export function buildRoutineFoodItems(options: {
       benefitLabels[0] ||
       (foodNames.length > 0
         ? `Includes ${foodNames.slice(0, 3).join(', ')}`
-        : 'Logged in your food diary today.');
+        : 'Logged in your food diary.');
 
     loggedList.push({
       id: `logged_${meal.id}`,
