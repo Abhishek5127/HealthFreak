@@ -7,6 +7,72 @@ const genai_1 = require("@google/genai");
 const crypto_1 = require("crypto");
 const index_js_1 = require("../config/index.js");
 const masterPlanService_js_1 = require("../plans/masterPlanService.js");
+const planService_js_1 = require("../services/planService.js");
+const weeklyHighProteinPool_js_1 = require("./weeklyHighProteinPool.js");
+async function callStructuredMealJson(params) {
+    let rawAi = null;
+    const sarvamKey = (process.env.SARVAM_API_KEY || index_js_1.config.sarvam?.apiKey || '').trim();
+    if (sarvamKey) {
+        try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), params.timeoutMs || 24000);
+            const resp = await fetch('https://api.sarvam.ai/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'api-subscription-key': sarvamKey,
+                },
+                signal: ctrl.signal,
+                body: JSON.stringify({
+                    model: index_js_1.config.sarvam?.chatModel || 'sarvam-105b-conversations',
+                    messages: [
+                        { role: 'system', content: params.systemInstruction },
+                        { role: 'user', content: params.prompt },
+                    ],
+                    temperature: 0.3,
+                    max_tokens: params.maxTokens || 2400,
+                }),
+            });
+            clearTimeout(timer);
+            if (resp.ok) {
+                const data = await resp.json();
+                const msg = data?.choices?.[0]?.message || {};
+                const c = String(msg.content || '');
+                const r = String(msg.reasoning_content || '');
+                rawAi = parseJsonSafe(c) ?? parseJsonSafe(r);
+                if (!rawAi) {
+                    console.warn(`[MealRecommendationService] Sarvam JSON parse returned null (finish=${data?.choices?.[0]?.finish_reason}, cLen=${c.length}, rLen=${r.length})`);
+                }
+            }
+            else {
+                const errText = await resp.text().catch(() => '');
+                console.warn(`[MealRecommendationService] Sarvam HTTP ${resp.status}: ${errText.slice(0, 160)}`);
+            }
+        }
+        catch (err) {
+            console.warn('[MealRecommendationService] Sarvam JSON warning:', err?.message);
+        }
+    }
+    if (!rawAi && index_js_1.config.gemini?.apiKey) {
+        try {
+            const ai = new genai_1.GoogleGenAI({ apiKey: index_js_1.config.gemini.apiKey });
+            const resp = await ai.models.generateContent({
+                model: index_js_1.config.gemini.model || 'gemini-2.5-flash',
+                contents: params.prompt,
+                config: {
+                    temperature: 0.3,
+                    maxOutputTokens: params.geminiMaxTokens || 3200,
+                    responseMimeType: 'application/json',
+                },
+            });
+            rawAi = parseJsonSafe(resp.text || '');
+        }
+        catch (err) {
+            console.warn('[MealRecommendationService] Gemini JSON warning:', err?.message);
+        }
+    }
+    return rawAi;
+}
 const PAST_INTAKE_REGEX = /\b(i\s+(?:just\s+)?(?:ate|eaten|had|finished|consumed|drank|took|grabbed)|already\s+(?:ate|had)|maine\s+.*?(?:khaya|khayi|khaye|piya|liya)|(?:khaya|khayi|khaye|piya)\s+(?:hai|tha|mene|maine|hun|hoon)|slept\s+(?:from|at)|woke\s+up|soya\s+tha|log\s+(?:this|my|a)\s+(?:meal|food|breakfast|lunch|dinner|snack))\b/i;
 const MEAL_SUGGESTION_INTENT_REGEX = /\b(suggest|recommend|give|create|make|generate|plan|build|prepare|send|share|add|include|bhej|bhejo|de\s*do|bana\s*do|banao|what\s+should\s+i\s+eat|what\s+can\s+i\s+eat|what\s+to\s+eat|kya\s+khau(?:n)?|kya\s+kha[uy]e|batao.*?(?:kya|meal|khana|lunch|dinner|breakfast|nashta)|meals?\s+plan|diets?\s+(?:plan|chart)|foods?\s+plan|eating\s+plan|breakfasts?\s+(?:idea|ideas|options?|meal|plan)|lunch(?:es)?\s+(?:idea|ideas|options?|meal|plan)|dinners?\s+(?:idea|ideas|options?|meal|plan)|snacks?\s+(?:idea|ideas|options?|meal|plan)|healthy\s+(?:breakfast|lunch|dinner|snack|meal|diets?)|h[ie]+gh[- ]?prot[ei]+n\s+(?:meals?|breakfast|lunch|dinner|snack|foods?|diets?)|recipe\s+for)\b/i;
 const FOOD_WORD_REGEX = /\b(meals?|foods?|diets?|fruits?|dishes?|breakfasts?|lunches?|dinners?|snacks?|nashta|khana|khau|khaun|eat|recipe|smoothie|salad|tiffins?|menu)\b/i;
@@ -45,18 +111,67 @@ function detectRequestedMealSlot(message) {
 function parseJsonSafe(raw) {
     if (!raw || !raw.trim())
         return null;
-    try {
-        const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-        const cleaned = (fenced ? fenced[1] : raw).trim();
-        const s = cleaned.indexOf('{');
-        const e = cleaned.lastIndexOf('}');
-        if (s === -1 || e <= s)
-            return null;
-        return JSON.parse(cleaned.slice(s, e + 1));
+    const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const cleaned = (fenced ? fenced[1] : raw).trim();
+    const s = cleaned.indexOf('{');
+    const e = cleaned.lastIndexOf('}');
+    if (s !== -1 && e > s) {
+        try {
+            return JSON.parse(cleaned.slice(s, e + 1));
+        }
+        catch {
+            // Fall through to truncated "days" array recovery below
+        }
     }
-    catch {
-        return null;
+    // Salvage complete { "day_number": ..., "meals": [...] } objects if truncated mid-tail
+    const daysKeyIdx = cleaned.search(/"days"\s*:\s*\[/);
+    if (daysKeyIdx !== -1) {
+        const arrStart = cleaned.indexOf('[', daysKeyIdx);
+        const recoveredDays = [];
+        let inString = false;
+        let escaped = false;
+        let depth = 0;
+        let objStart = -1;
+        for (let idx = arrStart + 1; idx < cleaned.length; idx++) {
+            const ch = cleaned[idx];
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (ch === '\\' && inString) {
+                escaped = true;
+                continue;
+            }
+            if (ch === '"') {
+                inString = !inString;
+                continue;
+            }
+            if (inString)
+                continue;
+            if (ch === '{') {
+                if (depth === 0)
+                    objStart = idx;
+                depth++;
+            }
+            else if (ch === '}') {
+                depth--;
+                if (depth === 0 && objStart !== -1) {
+                    try {
+                        const parsedDay = JSON.parse(cleaned.slice(objStart, idx + 1));
+                        if (parsedDay && Array.isArray(parsedDay.meals)) {
+                            recoveredDays.push(parsedDay);
+                        }
+                    }
+                    catch { }
+                    objStart = -1;
+                }
+            }
+        }
+        if (recoveredDays.length > 0) {
+            return { days: recoveredDays };
+        }
     }
+    return null;
 }
 const EXPLICIT_CUSTOM_DISH_PRESETS = [
     {
@@ -443,67 +558,13 @@ Return strict JSON:
   ],
   "safety_notes": []
 }`;
-        let rawAi = null;
-        const sarvamKey = (process.env.SARVAM_API_KEY || index_js_1.config.sarvam?.apiKey || '').trim();
-        if (sarvamKey) {
-            try {
-                const ctrl = new AbortController();
-                const timer = setTimeout(() => ctrl.abort(), 22000);
-                const resp = await fetch('https://api.sarvam.ai/v1/chat/completions', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'api-subscription-key': sarvamKey,
-                    },
-                    signal: ctrl.signal,
-                    body: JSON.stringify({
-                        model: index_js_1.config.sarvam?.chatModel || 'sarvam-105b-conversations',
-                        messages: [
-                            { role: 'system', content: 'Return ONLY valid JSON matching the requested meal schema.' },
-                            { role: 'user', content: prompt },
-                        ],
-                        temperature: 0.25,
-                        max_tokens: 2400,
-                    }),
-                });
-                clearTimeout(timer);
-                if (resp.ok) {
-                    const data = await resp.json();
-                    const msg = data?.choices?.[0]?.message || {};
-                    const c = String(msg.content || '');
-                    const r = String(msg.reasoning_content || '');
-                    rawAi = parseJsonSafe(c) ?? parseJsonSafe(r);
-                    if (!rawAi) {
-                        console.warn(`[MealRecommendationService] Sarvam JSON parse returned null (finish=${data?.choices?.[0]?.finish_reason}, cLen=${c.length}, rLen=${r.length})`);
-                    }
-                }
-                else {
-                    const errText = await resp.text().catch(() => '');
-                    console.warn(`[MealRecommendationService] Sarvam HTTP ${resp.status}: ${errText.slice(0, 160)}`);
-                }
-            }
-            catch (err) {
-                console.warn('[MealRecommendationService] Sarvam JSON warning:', err?.message);
-            }
-        }
-        if (!rawAi && index_js_1.config.gemini?.apiKey) {
-            try {
-                const ai = new genai_1.GoogleGenAI({ apiKey: index_js_1.config.gemini.apiKey });
-                const resp = await ai.models.generateContent({
-                    model: index_js_1.config.gemini.model || 'gemini-2.5-flash',
-                    contents: prompt,
-                    config: {
-                        temperature: 0.25,
-                        maxOutputTokens: 3200,
-                        responseMimeType: 'application/json',
-                    },
-                });
-                rawAi = parseJsonSafe(resp.text || '');
-            }
-            catch (err) {
-                console.warn('[MealRecommendationService] Gemini JSON warning:', err?.message);
-            }
-        }
+        const rawAi = await callStructuredMealJson({
+            prompt,
+            systemInstruction: 'Return ONLY valid JSON matching the requested meal schema.',
+            maxTokens: 2400,
+            geminiMaxTokens: 3200,
+            timeoutMs: 22000,
+        });
         const safetyNotes = Array.isArray(rawAi?.safety_notes) ? rawAi.safety_notes.map(String) : [];
         const guarded = masterPlanService_js_1.MasterPlanService.applyIfctUsdaMealGuard({
             rawMealPlan: rawAi ? { plan_title: rawAi.title, meals: rawAi.meals } : null,
@@ -653,6 +714,354 @@ Return strict JSON:
             meals: finalMeals,
             safetyNotes: Array.from(new Set(safetyNotes)).slice(0, 5),
             createdAt: new Date().toISOString(),
+        };
+    }
+    /**
+     * Generates a 7-day non-repeating meal plan (up to 42 completely unique dishes across
+     * Days 1..7), strictly adhering to diet & allergy restrictions unless explicitly overridden,
+     * prioritizing high-protein variety when requested, and verifying macros with IFCT/USDA.
+     */
+    static async generateUniqueWeeklyMeals(params) {
+        const totalDays = Math.min(7, Math.max(1, params.days || 7));
+        const mealsPerDay = Math.min(6, Math.max(4, params.mealsPerDay || 6));
+        const slotOrder = [
+            { slot: 'breakfast', time: '08:30 AM' },
+            { slot: 'snack', time: '11:00 AM' },
+            { slot: 'lunch', time: '01:30 PM' },
+            { slot: 'snack', time: '05:00 PM' },
+            { slot: 'dinner', time: '08:00 PM' },
+            { slot: 'snack', time: '09:30 PM' },
+        ];
+        const assembled = await masterPlanService_js_1.MasterPlanService.assembleUserContext(params.userId);
+        const { vars, healthProfile, serverTargets, nutritionState } = assembled;
+        const effectiveDiet = params.dietOverride || vars.DIETARY_PREFERENCE || 'vegetarian';
+        const forbiddenTokens = (0, planService_js_1.collectForbiddenFoodTokens)(healthProfile);
+        const bypassRestrictions = Boolean(params.overrideRestrictions);
+        const highProteinFocus = /\b(prot[ei]+n|muscle|hypertrophy|lean|gain|strength|recovery)\b/i.test(params.userMessage) ||
+            /muscle|gain/i.test(vars.PRIMARY_GOAL || '');
+        const explicitWantsDal = /\b(dal|daal|bati|khichdi|chawal|rajma chawal)\b/i.test(params.userMessage);
+        const usedCoreKeys = new Set();
+        const usedExactLower = new Set();
+        const usedDisplayNames = [];
+        const tryClaimDish = (rawName) => {
+            const cleanName = String(rawName || '').trim();
+            if (!cleanName)
+                return null;
+            const low = cleanName.toLowerCase();
+            const coreKey = (0, weeklyHighProteinPool_js_1.canonicalCoreDishKey)(cleanName);
+            if (usedExactLower.has(low) || usedCoreKeys.has(coreKey)) {
+                return null;
+            }
+            usedExactLower.add(low);
+            usedCoreKeys.add(coreKey);
+            usedDisplayNames.push(cleanName);
+            return coreKey;
+        };
+        const normalizeRawMealCandidate = (raw, fallbackSlot, fallbackTime, dayIdx, slotIdx) => {
+            const name = String(raw?.name || '').trim();
+            if (!name)
+                return null;
+            const ings = Array.isArray(raw?.ingredients) && raw.ingredients.length > 0
+                ? raw.ingredients.map((ing) => ({
+                    name: String(ing?.name || 'Ingredient').trim(),
+                    quantity: Number(ing?.quantity) > 0 ? Number(ing.quantity) : 100,
+                    unit: String(ing?.unit || 'g'),
+                    verified_source: 'estimated',
+                }))
+                : [{ name, quantity: 180, unit: 'g', verified_source: 'estimated' }];
+            const checkText = [name, raw?.description, ...ings.map((g) => g.name)].join(' ');
+            if (!(0, weeklyHighProteinPool_js_1.isDishAllowedForUser)(checkText, effectiveDiet, forbiddenTokens, bypassRestrictions)) {
+                return null;
+            }
+            if (!tryClaimDish(name)) {
+                return null;
+            }
+            const rawNutr = raw?.nutrition || raw;
+            const cal = Math.max(120, Math.round(Number(rawNutr?.calories) || (fallbackSlot === 'snack' ? 210 : 380)));
+            const prot = Math.max(highProteinFocus ? (fallbackSlot === 'snack' ? 12 : 20) : 8, parseFloat((Number(rawNutr?.protein_g ?? rawNutr?.proteinGrams) || (fallbackSlot === 'snack' ? 14 : 22)).toFixed(1)));
+            const carbs = Math.max(4, parseFloat((Number(rawNutr?.carbs_g ?? rawNutr?.carbsGrams) || 38).toFixed(1)));
+            const fat = Math.max(2, parseFloat((Number(rawNutr?.fat_g ?? rawNutr?.fatGrams) || 10).toFixed(1)));
+            const fiber = Math.max(1, parseFloat((Number(rawNutr?.fiber_g ?? rawNutr?.fiberGrams) || 6).toFixed(1)));
+            return {
+                id: `wk_d${dayIdx + 1}_s${slotIdx + 1}_${(0, crypto_1.randomUUID)().slice(0, 6)}`,
+                mealType: String(raw?.meal_type || raw?.mealType || fallbackSlot),
+                suggestedTime: String(raw?.suggested_time || raw?.suggestedTime || fallbackTime),
+                name,
+                description: String(raw?.description || `${name} tailored for ${vars.PRIMARY_GOAL.replace(/_/g, ' ')}.`),
+                cuisine: String(raw?.cuisine || (vars.COUNTRY === 'India' ? 'Indian High Protein' : 'Home Cooked')),
+                servings: 1,
+                prepTimeMinutes: Number(raw?.prep_time_minutes) || 15,
+                calories: cal,
+                proteinGrams: prot,
+                carbsGrams: carbs,
+                fatGrams: fat,
+                fiberGrams: fiber,
+                ingredients: ings,
+                instructions: Array.isArray(raw?.instructions) && raw.instructions.length > 0
+                    ? raw.instructions.map(String)
+                    : [`Prepare ${name} fresh with light seasoning.`],
+                whyChosen: String(raw?.why_this_meal ||
+                    nutritionState.headlineReason ||
+                    `High-protein ${fallbackSlot} option unique to Day ${dayIdx + 1}.`),
+                substitutions: Array.isArray(raw?.substitutions) ? raw.substitutions.map(String).slice(0, 2) : [],
+                tags: Array.isArray(raw?.tags) && raw.tags.length > 0
+                    ? raw.tags.map(String)
+                    : [highProteinFocus ? 'High Protein' : 'Balanced', `Day ${dayIdx + 1}`],
+            };
+        };
+        const buildBatchPrompt = (startDay, endDay, forbiddenNamesList) => {
+            const countDays = endDay - startDay + 1;
+            const avoidLine = forbiddenNamesList.length > 0
+                ? `STRICT DO-NOT-REPEAT LIST (ALREADY USED IN PREVIOUS DAYS — DO NOT REUSE OR REWORD ANY OF THESE): ${forbiddenNamesList.join(', ')}`
+                : '';
+            const dietRule = bypassRestrictions
+                ? `Honour user request explicitly: "${params.userMessage}" even if outside default preferences.`
+                : `- Diet type: ${effectiveDiet} (STRICTLY adhere; zero eggs/meat unless non_vegetarian/eggetarian/pescatarian)
+- Allergies/Intolerances (STRICT EXCLUDE): ${vars.ALLERGIES_AND_INTOLERANCES}
+- Dislikes: ${vars.FOOD_EXCLUSIONS}`;
+            const proteinRule = highProteinFocus
+                ? 'HIGH-PROTEIN PRIORITY: Aim for 20-35g protein in breakfast/lunch/dinner and 13-22g protein in every snack (~105-140g total protein/day).'
+                : `Hit balanced daily targets near ${serverTargets.daily_calories} kcal & ${serverTargets.protein_g}g protein.`;
+            return `You are Coach Mack's weekly culinary planner. Return ONLY valid JSON (no markdown fences).
+Generate Days ${startDay} through ${endDay} (${countDays} distinct days, ${mealsPerDay} meals per day = ${countDays * mealsPerDay} meals total) for user request: "${params.userMessage}".
+
+User profile:
+- Primary goal: ${vars.PRIMARY_GOAL} (${vars.GOAL_DETAIL})
+- Location: ${vars.CITY !== 'Unknown' ? vars.CITY + ', ' : ''}${vars.COUNTRY} | Language: ${vars.COACH_LANGUAGE}
+${dietRule}
+- Recent body deficiency / note: ${nutritionState.headlineReason || 'Balanced clean nutrition'}
+- ${proteinRule}
+- ${explicitWantsDal ? 'User explicitly mentioned dal/bati style dishes.' : 'NEVER suggest plain Dal Chawal or plain Khichdi.'}
+${avoidLine}
+
+CRITICAL UNIQUENESS & CONCISENESS RULES:
+1. ZERO REPEATS across all ${countDays} days AND against the DO-NOT-REPEAT LIST. Do NOT output "Spiced X" on one day and "Roasted X" on another day — every single dish across all ${countDays * mealsPerDay} slots must be genuinely different!
+2. Slot order per day: breakfast (08:30 AM), snack (11:00 AM), lunch (01:30 PM), snack (05:00 PM), dinner (08:00 PM), snack (09:30 PM).
+3. Keep names crisp (2-5 words, e.g. "Moong Dal Chilla", "Rajma & Quinoa Bowl"). Keep "description" <= 8 words and include 2 core "ingredients" + "nutrition" per meal. Do NOT include "instructions" or "tags".
+
+Return strict minified JSON:
+{
+  "days": [
+    {
+      "day_number": ${startDay},
+      "theme": "Short daily theme",
+      "meals": [
+        {
+          "meal_type": "breakfast",
+          "suggested_time": "08:30 AM",
+          "name": "Crisp Dish Name",
+          "description": "Short 6-8 word note",
+          "cuisine": "Indian Home",
+          "ingredients": [{"name":"Ingredient","quantity":150,"unit":"g"},{"name":"Herb/Veg","quantity":50,"unit":"g"}],
+          "nutrition": {"calories":340,"protein_g":22,"carbs_g":38,"fat_g":9,"fiber_g":8}
+        }
+      ]
+    }
+  ]
+}`;
+        };
+        const dayBuckets = Array.from({ length: totalDays }, () => []);
+        const dayThemes = Array.from({ length: totalDays }, (_, idx) => highProteinFocus ? `Day ${idx + 1} High-Protein Menu` : `Day ${idx + 1} Tailored Nutrition`);
+        const ingestBatchResponse = (batchRaw, batchStartIdx, batchCount) => {
+            const daysArr = Array.isArray(batchRaw?.days) ? batchRaw.days : [];
+            for (let b = 0; b < batchCount; b++) {
+                const targetDayIdx = batchStartIdx + b;
+                if (targetDayIdx >= totalDays)
+                    break;
+                const entry = daysArr.find((d) => Number(d?.day_number) === targetDayIdx + 1) || daysArr[b];
+                if (!entry)
+                    continue;
+                if (entry.theme && String(entry.theme).trim()) {
+                    dayThemes[targetDayIdx] = String(entry.theme).trim();
+                }
+                const rawList = Array.isArray(entry.meals) ? entry.meals : [];
+                rawList.forEach((rawMeal, sIdx) => {
+                    if (dayBuckets[targetDayIdx].length >= mealsPerDay)
+                        return;
+                    const slotDef = slotOrder[Math.min(sIdx, slotOrder.length - 1)];
+                    const normalized = normalizeRawMealCandidate(rawMeal, slotDef.slot, slotDef.time, targetDayIdx, dayBuckets[targetDayIdx].length);
+                    if (normalized) {
+                        dayBuckets[targetDayIdx].push(normalized);
+                    }
+                });
+            }
+        };
+        // Compact 3-batch generation (Days 1..2, 3..4, 5..7) stays well under max_tokens & preserves diversity across batches
+        const batchRanges = [[1, Math.min(2, totalDays)]];
+        if (totalDays > 2)
+            batchRanges.push([3, Math.min(4, totalDays)]);
+        if (totalDays > 4)
+            batchRanges.push([5, totalDays]);
+        for (const [bStart, bEnd] of batchRanges) {
+            const batchRaw = await callStructuredMealJson({
+                prompt: buildBatchPrompt(bStart, bEnd, usedDisplayNames),
+                systemInstruction: 'Return ONLY valid JSON. Never repeat any dish from the forbidden list or between days.',
+                maxTokens: 4800,
+                geminiMaxTokens: 5200,
+                timeoutMs: 26000,
+            });
+            ingestBatchResponse(batchRaw, bStart - 1, bEnd - bStart + 1);
+        }
+        // Build sorted eligible pool from curated 80-dish WEEKLY_HIGH_PROTEIN_DISH_POOL
+        const dietLow = effectiveDiet.toLowerCase();
+        const wantsAnimalTier = /non.?veg|pescatarian|egg/i.test(dietLow);
+        const eligiblePool = weeklyHighProteinPool_js_1.WEEKLY_HIGH_PROTEIN_DISH_POOL.filter((item) => {
+            const txt = [item.name, item.description, ...item.ingredients.map((g) => g.name)].join(' ');
+            return (0, weeklyHighProteinPool_js_1.isDishAllowedForUser)(txt, effectiveDiet, forbiddenTokens, bypassRestrictions, item);
+        }).sort((a, b) => {
+            if (wantsAnimalTier) {
+                const scoreTier = (d) => d.dietTier === 'meat' || d.dietTier === 'fish' ? 2 : d.dietTier === 'egg' ? 1 : 0;
+                const diff = scoreTier(b) - scoreTier(a);
+                if (diff !== 0 && (a.mealType === 'lunch' || a.mealType === 'dinner' || b.mealType === 'lunch' || b.mealType === 'dinner')) {
+                    return diff;
+                }
+            }
+            if (highProteinFocus) {
+                return b.proteinGrams - a.proteinGrams;
+            }
+            return 0;
+        });
+        const pullNextFromPool = (desiredSlot, dayIdx, slotIdx, defaultTime) => {
+            const slotFirst = eligiblePool.filter((p) => p.mealType === desiredSlot);
+            const secondaryOrder = desiredSlot === 'snack'
+                ? ['snack', 'breakfast', 'dinner', 'lunch']
+                : desiredSlot === 'lunch'
+                    ? ['lunch', 'dinner', 'breakfast', 'snack']
+                    : desiredSlot === 'dinner'
+                        ? ['dinner', 'lunch', 'breakfast', 'snack']
+                        : ['breakfast', 'snack', 'lunch', 'dinner'];
+            const orderedCandidates = slotFirst.length > 0
+                ? [...slotFirst, ...eligiblePool.filter((p) => secondaryOrder.includes(p.mealType) && p.mealType !== desiredSlot)]
+                : eligiblePool;
+            for (const candidate of orderedCandidates) {
+                const key = (0, weeklyHighProteinPool_js_1.canonicalCoreDishKey)(candidate.name);
+                if (usedExactLower.has(candidate.name.toLowerCase()) || usedCoreKeys.has(key)) {
+                    continue;
+                }
+                tryClaimDish(candidate.name);
+                return {
+                    id: `wk_pool_d${dayIdx + 1}_s${slotIdx + 1}_${(0, crypto_1.randomUUID)().slice(0, 6)}`,
+                    mealType: desiredSlot,
+                    suggestedTime: defaultTime,
+                    name: candidate.name,
+                    description: candidate.description,
+                    cuisine: candidate.cuisine,
+                    servings: 1,
+                    prepTimeMinutes: candidate.prepTimeMinutes,
+                    calories: candidate.calories,
+                    proteinGrams: candidate.proteinGrams,
+                    carbsGrams: candidate.carbsGrams,
+                    fatGrams: candidate.fatGrams,
+                    fiberGrams: candidate.fiberGrams,
+                    ingredients: candidate.ingredients,
+                    instructions: candidate.instructions,
+                    whyChosen: candidate.whyChosen,
+                    substitutions: candidate.substitutions,
+                    tags: candidate.tags,
+                };
+            }
+            return null;
+        };
+        const summaryNotes = [];
+        const finalDays = [];
+        const postGuardCoreKeys = new Set();
+        for (let d = 0; d < totalDays; d++) {
+            // Backfill any incomplete day up to mealsPerDay with strictly unclaimed pool dishes
+            while (dayBuckets[d].length < mealsPerDay) {
+                const slotIdx = dayBuckets[d].length;
+                const target = slotOrder[Math.min(slotIdx, slotOrder.length - 1)];
+                const picked = pullNextFromPool(target.slot, d, slotIdx, target.time);
+                if (!picked)
+                    break;
+                dayBuckets[d].push(picked);
+            }
+            // Run IFCT/USDA nutrition enrichment; keep bypass=true because we already enforced diet & allergen safety
+            // so applyIfctUsdaMealGuard never swaps onto a repeating generic fallback across days.
+            const guardInputMeals = dayBuckets[d].map((m) => ({
+                meal_id: m.id,
+                meal_type: m.mealType,
+                suggested_time: m.suggestedTime,
+                name: m.name,
+                description: m.description,
+                cuisine: m.cuisine,
+                servings: m.servings,
+                prep_time_minutes: m.prepTimeMinutes,
+                why_this_meal: m.whyChosen,
+                ingredients: m.ingredients,
+                nutrition: {
+                    calories: m.calories,
+                    protein_g: m.proteinGrams,
+                    carbs_g: m.carbsGrams,
+                    fat_g: m.fatGrams,
+                    fiber_g: m.fiberGrams,
+                },
+                instructions: m.instructions,
+                tags: m.tags,
+                substitutions: m.substitutions,
+            }));
+            const guardedDay = masterPlanService_js_1.MasterPlanService.applyIfctUsdaMealGuard({
+                rawMealPlan: { plan_title: dayThemes[d], meals: guardInputMeals },
+                healthProfile,
+                dietType: effectiveDiet,
+                primaryGoal: vars.PRIMARY_GOAL,
+                country: vars.COUNTRY,
+                mealTimings: vars.MEAL_TIMINGS,
+                serverTargets,
+                safetyNotes: summaryNotes,
+                avoidRepeatingFoods: [],
+                bodyNeedReason: nutritionState.headlineReason,
+                bypassDietaryAndAllergyGuard: true,
+            });
+            const verifiedDayMeals = [];
+            const guardedMealsList = guardedDay?.meals || [];
+            for (let s = 0; s < guardedMealsList.length; s++) {
+                const gm = guardedMealsList[s];
+                const orig = dayBuckets[d][s];
+                let chosen = {
+                    id: gm.meal_id || orig?.id || `wk_v_${d}_${s}`,
+                    mealType: gm.meal_type || orig?.mealType || 'meal',
+                    suggestedTime: gm.suggested_time || orig?.suggestedTime || '12:30 PM',
+                    name: gm.name || orig?.name || `Healthy Dish D${d + 1}S${s + 1}`,
+                    description: gm.description || orig?.description || '',
+                    cuisine: gm.cuisine || orig?.cuisine || 'Home Cooked',
+                    servings: gm.servings || 1,
+                    prepTimeMinutes: gm.prep_time_minutes || 15,
+                    calories: Math.round(gm.nutrition?.calories || orig?.calories || 340),
+                    proteinGrams: Number(gm.nutrition?.protein_g || orig?.proteinGrams || 20),
+                    carbsGrams: Number(gm.nutrition?.carbs_g || orig?.carbsGrams || 36),
+                    fatGrams: Number(gm.nutrition?.fat_g || orig?.fatGrams || 10),
+                    fiberGrams: Number(gm.nutrition?.fiber_g || orig?.fiberGrams || 6),
+                    ingredients: gm.ingredients?.length ? gm.ingredients : orig?.ingredients || [],
+                    instructions: gm.instructions?.length ? gm.instructions : orig?.instructions || [],
+                    whyChosen: gm.why_this_meal || orig?.whyChosen || '',
+                    substitutions: gm.substitutions || [],
+                    tags: gm.tags || orig?.tags || [],
+                };
+                const postKey = (0, weeklyHighProteinPool_js_1.canonicalCoreDishKey)(chosen.name);
+                if (postGuardCoreKeys.has(postKey)) {
+                    const replacement = pullNextFromPool((slotOrder[Math.min(s, slotOrder.length - 1)]?.slot || 'snack'), d, s, chosen.suggestedTime);
+                    if (replacement) {
+                        chosen = replacement;
+                    }
+                }
+                postGuardCoreKeys.add((0, weeklyHighProteinPool_js_1.canonicalCoreDishKey)(chosen.name));
+                verifiedDayMeals.push(chosen);
+            }
+            const dayCalories = verifiedDayMeals.reduce((acc, m) => acc + m.calories, 0);
+            const dayProtein = parseFloat(verifiedDayMeals.reduce((acc, m) => acc + m.proteinGrams, 0).toFixed(1));
+            finalDays.push({
+                dayIndex: d,
+                subtitle: dayThemes[d],
+                meals: verifiedDayMeals,
+                totalCalories: dayCalories,
+                totalProteinGrams: dayProtein,
+            });
+        }
+        return {
+            days: finalDays,
+            dietType: effectiveDiet,
+            goal: vars.PRIMARY_GOAL,
+            summaryNotes: Array.from(new Set(summaryNotes)).slice(0, 6),
         };
     }
 }

@@ -155,16 +155,16 @@ function matchDishImage(name: string, ingredients: string[]): ImageSource | numb
   if (/paneer|tikka|tofu|cottage/.test(haystack)) {
     return FOOD_PANEER_TIKKA;
   }
-  if (/oat|banana|smoothie|shake|peanut|granola|porridge/.test(haystack)) {
+  if (/oat|banana|smoothie|shake|peanut|granola|porridge|daliya/.test(haystack)) {
     return FOOD_OATS_BANANA;
   }
-  if (/chilla|cheela|besan|dosa|crepe|idli|roti|paratha/.test(haystack)) {
+  if (/chilla|cheela|besan|dosa|crepe|idli|roti|paratha|upma|dhokla/.test(haystack)) {
     return FOOD_DAL_CHILLA;
   }
   if (/papaya|apple|banana|guava|orange|kiwi|melon|pomegranate|mango|berry|berries|curd|yogurt|dahi|chia|flax/.test(haystack)) {
     return FOOD_CURD_BERRIES;
   }
-  if (/sprout|chaat|salad|moong.*cucumber|fruit/.test(haystack)) {
+  if (/sprout|chaat|salad|moong.*cucumber|fruit|chana|makhana|soup|lentil/.test(haystack)) {
     return FOOD_MOONG_CHAAT;
   }
   return FOOD_SOYA_PULAO;

@@ -115,6 +115,26 @@ function extractProfileChangesFromText(lowerMsg) {
         clearIntolerances,
     };
 }
+function mapRecMealsToRoutine(meals, forcedSlot) {
+    return meals.map((m) => ({
+        meal_id: m.id,
+        meal_type: forcedSlot || m.mealType,
+        suggested_time: m.suggestedTime,
+        name: m.name,
+        description: m.description,
+        why_this_meal: m.whyChosen,
+        servings: m.servings,
+        ingredients: m.ingredients,
+        instructions: m.instructions,
+        nutrition: {
+            calories: m.calories,
+            protein_g: m.proteinGrams,
+            carbs_g: m.carbsGrams,
+            fat_g: m.fatGrams,
+            fiber_g: m.fiberGrams,
+        },
+    }));
+}
 class CoachActionService {
     /**
      * Executes lazy, scoped analytics queries ONLY when requested by Chat or Voice Call (#12, #16).
@@ -543,24 +563,7 @@ class CoachActionService {
                         requestedCount: slotScope === 'full_day' ? 6 : 2,
                         overrideRestrictions,
                     });
-                    const mappedForRoutine = mealRec.meals.map((m) => ({
-                        meal_id: m.id,
-                        meal_type: slotScope === 'full_day' ? m.mealType : slotScope,
-                        suggested_time: m.suggestedTime,
-                        name: m.name,
-                        description: m.description,
-                        why_this_meal: m.whyChosen,
-                        servings: m.servings,
-                        ingredients: m.ingredients,
-                        instructions: m.instructions,
-                        nutrition: {
-                            calories: m.calories,
-                            protein_g: m.proteinGrams,
-                            carbs_g: m.carbsGrams,
-                            fat_g: m.fatGrams,
-                            fiber_g: m.fiberGrams,
-                        },
-                    }));
+                    const mappedForRoutine = mapRecMealsToRoutine(mealRec.meals, slotScope === 'full_day' ? undefined : slotScope);
                     const mealMode = params.mergeItems
                         ? 'merge_items'
                         : slotScope === 'full_day'
@@ -633,46 +636,30 @@ class CoachActionService {
                     const wantsNonVegWk = Boolean(params.dietOverride && /non.?veg/i.test(params.dietOverride)) ||
                         /\b(non[- ]?veg(?:etarian|iterian|eterian)?|chicken|fish|mutton|prawn|eggs?)\b/i.test(params.details || '');
                     const isCurrentlyVegWk = /^(vegetarian|vegan)$/i.test(currentDietWk.trim());
+                    const explicitDietOverrideWk = Boolean(params.overrideRestrictions) ||
+                        wantsNonVegWk ||
+                        /\b(junk|pizza|burger|sushi|paneer|dairy|curd|cheese|without\s+restrictions|ignore\s+allerg)\b/i.test(params.details || '');
                     const weeklyDailyPlans = {};
                     if (params.mealsOnly) {
-                        const mealRec = await mealRecommendationService_js_1.MealRecommendationService.generateMealRecommendation({
+                        const weeklyMealRes = await mealRecommendationService_js_1.MealRecommendationService.generateUniqueWeeklyMeals({
                             userId: params.userId,
-                            userMessage: params.details || 'personalized high-protein weekly meals',
+                            userMessage: params.details || 'personalized unique high-protein weekly meals with zero repeats',
                             dietOverride: wantsNonVegWk ? 'non_vegetarian' : params.dietOverride,
-                            slotOverride: 'full_day',
-                            requestedCount: 6,
+                            overrideRestrictions: explicitDietOverrideWk,
+                            days: 7,
+                            mealsPerDay: 6,
                         });
-                        const mappedWkMeals = mealRec.meals.map((m) => ({
-                            meal_id: m.id,
-                            meal_type: m.mealType,
-                            suggested_time: m.suggestedTime,
-                            name: m.name,
-                            description: m.description,
-                            why_this_meal: m.whyChosen,
-                            servings: m.servings,
-                            ingredients: m.ingredients,
-                            instructions: m.instructions,
-                            nutrition: {
-                                calories: m.calories,
-                                protein_g: m.proteinGrams,
-                                carbs_g: m.carbsGrams,
-                                fat_g: m.fatGrams,
-                                fiber_g: m.fiberGrams,
-                            },
-                        }));
-                        for (let d = 0; d < 7; d++) {
-                            const dateIso = routinePlanStoreService_js_1.RoutinePlanStoreService.addDaysToIso(todayIso, d);
-                            const rotated = mappedWkMeals.length > 0
-                                ? mappedWkMeals.map((_, idx) => mappedWkMeals[(idx + d) % mappedWkMeals.length])
-                                : [];
-                            if (rotated.length > 0) {
+                        for (const dayPlan of weeklyMealRes.days) {
+                            const dateIso = routinePlanStoreService_js_1.RoutinePlanStoreService.addDaysToIso(todayIso, dayPlan.dayIndex);
+                            const routineMeals = mapRecMealsToRoutine(dayPlan.meals);
+                            if (routineMeals.length > 0) {
                                 weeklyDailyPlans[dateIso] = await routinePlanStoreService_js_1.RoutinePlanStoreService.saveDailyMealOverride({
                                     userId: params.userId,
                                     localDate: dateIso,
                                     todayIso,
                                     mode: 'all_day',
-                                    meals: rotated,
-                                    reason: mealRec.subtitle,
+                                    meals: routineMeals,
+                                    reason: dayPlan.subtitle,
                                 });
                             }
                         }
@@ -693,7 +680,14 @@ class CoachActionService {
                                 status: 'pending',
                             };
                         }
-                        const sampleDishes = mappedWkMeals.slice(0, 4).map((m) => m.name).join(', ');
+                        const dayHighlights = weeklyMealRes.days
+                            .slice(0, 3)
+                            .map((dp, idx) => `Day ${idx + 1} (${Math.round(dp.totalProteinGrams)}g P): ${dp.meals
+                            .slice(0, 2)
+                            .map((m) => m.name)
+                            .join(', ')}`)
+                            .join(' | ');
+                        const totalUniqueDishes = weeklyMealRes.days.reduce((sum, dp) => sum + dp.meals.length, 0);
                         return {
                             handled: true,
                             routineSyncNeeded: true,
@@ -709,10 +703,10 @@ class CoachActionService {
                                 targetDateIso: todayIso,
                                 cardKind: 'food',
                             },
-                            promptDirective: `\n[7-DAY WEEKLY RECOMMENDED DISHES UPDATED FOR ${todayIso}..+6d ONLY — WORKOUTS UNCHANGED]: Added dishes (${sampleDishes}) across all 7 days of Your Routine Food cards.${wkProfilePrompt ? ' ALSO ask if they want to switch their profile diet preference to Non-Vegetarian permanently.' : ''}`,
+                            promptDirective: `\n[7-DAY UNIQUE NON-REPEATING WEEKLY MEAL PLAN SAVED FOR ${todayIso}..+6d — WORKOUTS UNCHANGED]: Saved ${totalUniqueDishes} completely distinct non-repeating meals across all 7 days (${dayHighlights}). ZERO meals repeat between days.${wkProfilePrompt ? ' ALSO ask if they want to save Non-Vegetarian to their profile permanently.' : ''}`,
                             customStyleRule: wkProfilePrompt
-                                ? `2. In 2 short sentences: confirm all 7 days of Routine Recommended dishes now feature (${sampleDishes}) AND ask if they want you to save Non-Vegetarian to their profile permanently. NEVER dump a meal chart in chat.`
-                                : `2. Confirm in 1-2 sentences that you updated all 7 days of Recommended dishes in Your Routine (${sampleDishes}) without changing workouts, and point to "Check out routine".`,
+                                ? `2. Confirm clearly in 2 short sentences that you generated and saved ${totalUniqueDishes} non-repeating meals across all 7 days in Your Routine (${dayHighlights}) with zero duplicate dishes AND ask if they want to save Non-Vegetarian permanently. NEVER dump a meal chart in chat.`
+                                : `2. Confirm clearly in 2 short sentences that all 7 upcoming days in Your Routine now have completely different non-repeating meals (${totalUniqueDishes} unique dishes total, e.g. ${dayHighlights}) without changing workouts, and point to "Check out routine". NEVER list only one day's dishes as if every day repeats them.`,
                         };
                     }
                     if (params.workoutsOnly) {
@@ -790,29 +784,43 @@ class CoachActionService {
                             customStyleRule: `2. Confirm enthusiastically in 2 short sentences that you planned and saved a full 7-day rotating workout split targeting chest, back, legs, shoulders, arms, core, and mobility across ALL 7 upcoming days directly inside Your Routine, and point to "Check out routine". NEVER say you can only update today or that the user has to set the weekly plan manually.`,
                         };
                     }
-                    const masterRes = await masterPlanService_js_1.MasterPlanService.generatePlan({
-                        userId: params.userId,
-                        mode: 'MEAL_AND_WORKOUT',
-                        requestNotes: params.details || 'Complete fresh 7-day personalized routine plan',
-                        activate: true,
-                    });
+                    const [masterRes, weeklyUniqueMeals] = await Promise.all([
+                        masterPlanService_js_1.MasterPlanService.generatePlan({
+                            userId: params.userId,
+                            mode: 'MEAL_AND_WORKOUT',
+                            requestNotes: params.details || 'Complete fresh 7-day personalized routine plan',
+                            activate: true,
+                        }),
+                        mealRecommendationService_js_1.MealRecommendationService.generateUniqueWeeklyMeals({
+                            userId: params.userId,
+                            userMessage: params.details || 'Complete fresh 7-day personalized non-repeating meal plan',
+                            dietOverride: wantsNonVegWk ? 'non_vegetarian' : params.dietOverride,
+                            overrideRestrictions: explicitDietOverrideWk,
+                            days: 7,
+                            mealsPerDay: 6,
+                        }),
+                    ]);
                     const splits = ['push & core', 'pull & posture', 'legs & glutes', 'active yoga & mobility', 'upper strength', 'athletic conditioning & abs', 'stretching & recovery'];
-                    const mealsList = masterRes.masterPlan?.meal_plan?.meals || [];
+                    const fallbackMealsList = masterRes.masterPlan?.meal_plan?.meals || [];
                     const weeklySchedule = masterRes.masterPlan?.workout_plan?.weekly_schedule || [];
                     // Populate 7 forward days (Day 0..Day 6) with varied non-repeating dishes & split workouts
                     for (let d = 0; d < 7; d++) {
                         const dateIso = routinePlanStoreService_js_1.RoutinePlanStoreService.addDaysToIso(todayIso, d);
-                        const rotatedMeals = mealsList.length > 0
-                            ? mealsList.map((_, idx) => mealsList[(idx + d) % mealsList.length])
-                            : [];
-                        if (rotatedMeals.length > 0) {
+                        const dayPlan = weeklyUniqueMeals.days[d];
+                        const uniqueDayMeals = dayPlan?.meals?.length ? mapRecMealsToRoutine(dayPlan.meals) : [];
+                        const dayMealsToSave = uniqueDayMeals.length > 0
+                            ? uniqueDayMeals
+                            : fallbackMealsList.length > 0
+                                ? fallbackMealsList.map((_, idx) => fallbackMealsList[(idx + d) % fallbackMealsList.length])
+                                : [];
+                        if (dayMealsToSave.length > 0) {
                             weeklyDailyPlans[dateIso] = await routinePlanStoreService_js_1.RoutinePlanStoreService.saveDailyMealOverride({
                                 userId: params.userId,
                                 localDate: dateIso,
                                 todayIso,
                                 mode: 'all_day',
-                                meals: rotatedMeals,
-                                reason: masterRes.masterPlan?.meal_plan?.plan_title || 'Weekly adaptive nutrition plan',
+                                meals: dayMealsToSave,
+                                reason: dayPlan?.subtitle || masterRes.masterPlan?.meal_plan?.plan_title || 'Weekly adaptive nutrition plan',
                             });
                         }
                         const schedDay = weeklySchedule[d];

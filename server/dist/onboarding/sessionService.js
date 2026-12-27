@@ -1126,24 +1126,48 @@ class OnboardingSessionService {
                 nextIntolerances.push(clean);
             }
         }
-        if (existing) {
-            const memPrev = memHealthProfiles.get(userId);
-            if (memPrev) {
-                memHealthProfiles.set(userId, {
-                    ...memPrev,
-                    allergies: nextAllergies,
-                    intolerances: nextIntolerances,
-                });
-            }
-        }
         const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        const prevMem = memHealthProfiles.get(userId);
+        if (prevMem || !pool) {
+            memHealthProfiles.set(userId, {
+                ...(prevMem || {
+                    user_id: userId,
+                    goal_detail: '',
+                    target_timeline: {},
+                    medical_conditions: [],
+                    extra_answers: {},
+                    exercise_clearance_required: false,
+                    clearance_confirmed_at: null,
+                    plans_generated_at: null,
+                    question_set_version: questions_config_js_1.ONBOARDING_QUESTION_SET_VERSION,
+                    completed_at: new Date().toISOString(),
+                }),
+                allergies: nextAllergies,
+                intolerances: nextIntolerances,
+            });
+        }
         if (pool) {
             try {
-                await pool.query(`UPDATE public.health_profiles
+                const updRes = await pool.query(`UPDATE public.health_profiles
            SET allergies = $1::jsonb,
                intolerances = $2::jsonb,
                updated_at = NOW()
-           WHERE user_id = $3;`, [JSON.stringify(nextAllergies), JSON.stringify(nextIntolerances), userId]);
+           WHERE user_id = $3
+           RETURNING user_id;`, [JSON.stringify(nextAllergies), JSON.stringify(nextIntolerances), userId]);
+                if ((updRes.rowCount ?? 0) === 0 && (nextAllergies.length > 0 || nextIntolerances.length > 0)) {
+                    await pool.query(`INSERT INTO public.health_profiles (
+               user_id, goal_detail, target_timeline, medical_conditions,
+               allergies, intolerances, extra_answers, exercise_clearance_required,
+               question_set_version, completed_at, updated_at
+             ) VALUES (
+               $1, '', '{}'::jsonb, '[]'::jsonb, $2::jsonb, $3::jsonb, '{}'::jsonb,
+               FALSE, $4, NOW(), NOW()
+             )
+             ON CONFLICT (user_id) DO UPDATE SET
+               allergies = EXCLUDED.allergies,
+               intolerances = EXCLUDED.intolerances,
+               updated_at = NOW();`, [userId, JSON.stringify(nextAllergies), JSON.stringify(nextIntolerances), questions_config_js_1.ONBOARDING_QUESTION_SET_VERSION]);
+                }
             }
             catch (err) {
                 console.warn('[OnboardingSessionService] updateHealthProfilePreferences warning:', err?.message);

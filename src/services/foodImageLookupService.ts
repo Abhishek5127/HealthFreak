@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// v2 invalidates prior unvalidated Wikipedia/TheMealDB cache entries (e.g. non-food landmarks or roast meat)
-const FOOD_IMAGE_CACHE_KEY = '@healthfreak_food_image_cache_v2';
+// v3 invalidates prior unvalidated Wikimedia Commons results (e.g. pulao bronze bell, millet dining table)
+const FOOD_IMAGE_CACHE_KEY = '@healthfreak_food_image_cache_v3';
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const MISS_TTL_MS = 1000 * 60 * 15;
 
@@ -96,43 +96,60 @@ function extractCoreFoodTokens(raw: string): string[] {
     .filter((w) => w.length >= 3 && !NON_DISH_DESCRIPTOR_WORDS.has(w));
 }
 
+const MEAT_FISH_KEYWORDS =
+  /\b(chicken|beef|pork|lamb|mutton|goat|fish|salmon|tuna|shrimps?|prawns?|seafood|meat|bacon|ham|turkey|duck|venison|veal|crab|lobster|sausages?|steak|eggs?|omelet|omelette)\b/i;
+
 const DISH_QUERY_ALIASES: [RegExp, string[]][] = [
   [/idli|sambhar|sambar/i, ['idli', 'idli sambar']],
-  [/makhana|fox\s*nut|lotus\s*seed/i, ['roasted makhana', 'phool makhana']],
-  [/moong.*sprout|sprout.*chaat|moong.*chaat|sprouts/i, ['sprout chaat', 'moong sprouts']],
+  [/makhana|fox\s*nut|lotus\s*seed/i, ['phool makhana']],
+  [/moong.*sprout|sprout.*chaat|moong.*chaat|matki.*sprout/i, ['mung bean sprout']],
+  [/^(?!.*\b(?:moong|sprout)\b).*\bchaat\b/i, ['chaat', 'bhelpuri']],
   [/paneer\s*tikka/i, ['paneer tikka', 'paneer']],
-  [/palak\s*paneer/i, ['palak paneer', 'paneer']],
-  [/paneer\s*bhurji|paneer|cottage\s*cheese/i, ['paneer bhurji', 'paneer']],
-  [/dal\s*ba+ti|da+l\s*ba+t/i, ['dal bati', 'dal baati']],
-  [/dal\s*chilla|besan\s*chilla|chilla|cheela/i, ['besan chilla', 'cheela', 'lentil crepe']],
-  [/dosa|masala\s*dosa/i, ['masala dosa', 'dosa']],
-  [/poha|kanda\s*poha/i, ['poha']],
+  [/palak\s*paneer/i, ['palak paneer']],
+  [/matar\s*paneer/i, ['matar paneer']],
+  [/shahi\s*paneer/i, ['shahi paneer']],
+  [/kadai\s*paneer|paneer\s*bhurji|paneer|cottage\s*cheese/i, ['paneer tikka', 'palak paneer']],
+  [/dal\s*ba+ti|da+l\s*ba+t/i, ['dal baati']],
+  [/dal\s*chilla|besan\s*chilla|chilla|cheela|pesarattu/i, ['pesarattu', 'masala dosa']],
+  [/dosa|masala\s*dosa/i, ['masala dosa', 'pesarattu']],
+  [/dal\s*makhani/i, ['dal makhani']],
+  [/^(?!.*\b(?:chilla|cheela|pesarattu|khichdi)\b).*(?:dal\s*tadka|dal\s*fry|lentil\s*curry|moong\s*dal|\bdal\b)/i, ['dal makhani', 'lentil soup']],
+  [/poha|kanda\s*poha/i, ['flattened rice', 'poha']],
   [/upma/i, ['upma']],
   [/khichdi/i, ['khichdi']],
-  [/chole|chana\s*masala/i, ['chole bhature', 'chana masala']],
-  [/rajma/i, ['rajma']],
-  [/soya|soybean|tofu/i, ['tofu', 'teriyaki']],
-  [/curd|dahi|yogurt|parfait/i, ['greek yogurt', 'yogurt', 'berry parfait']],
-  [/oats|oatmeal|porridge/i, ['oatmeal', 'porridge', 'overnight oats']],
-  [/sushi|maki|nigiri/i, ['sushi', 'sushi platter']],
-  [/ramen|udon|miso\s*soup/i, ['ramen', 'miso soup']],
-  [/teriyaki|bento|tempura/i, ['bento', 'chicken teriyaki', 'tempura']],
-  [/pizza|margherita/i, ['margherita pizza', 'pizza']],
-  [/burger/i, ['hamburger', 'burger', 'cheeseburger']],
-  [/chowm(?:ein|ean)|hakka\s*noodles|noodles/i, ['chow mein', 'hakka noodles']],
-  [/gol\s*gapp(?:e|a)|pani\s*puri/i, ['pani puri', 'panipuri']],
-  [/momos?|dumplings?|gyoza/i, ['momos', 'dumplings']],
+  [/dhokla/i, ['dhokla']],
+  [/chole|chana\s*masala|roasted\s*chana|chickpea|chana/i, ['chana masala']],
+  [/rajma|kidney\s*bean/i, ['rajma']],
+  [/pulao|pulav|pilaf|tahri/i, ['pilaf', 'biryani']],
+  [/biryani/i, ['biryani', 'pilaf']],
+  [/soya|soybean|tofu/i, ['tofu', 'edamame']],
+  [/millet.*soup|vegetable.*soup|veg.*soup|moong.*soup|lentil.*soup|tomato.*soup|clear.*soup|soup/i, ['vegetable soup', 'minestrone', 'lentil soup']],
+  [/paratha/i, ['paratha']],
+  [/^(?!.*\b(?:paneer|palak|rajma|chole|dal|tofu|soya|chicken|egg|fish)\b).*\b(?:roti|chapati|phulka)\b/i, ['chapati']],
+  [/curd|dahi|yogurt|parfait|raita/i, ['greek yogurt', 'parfait', 'raita']],
+  [/oats|oatmeal|porridge|daliya/i, ['oatmeal', 'porridge']],
+  [/^(?!.*\b(?:pulao|pulav|pilaf|biryani|khichdi)\b).*quinoa/i, ['quinoa']],
+  [/hummus/i, ['hummus']],
+  [/falafel/i, ['falafel']],
+  [/shakshuka|shakshouka/i, ['shakshouka']],
+  [/sushi|maki|nigiri/i, ['sushi']],
+  [/ramen|udon/i, ['ramen']],
+  [/miso\s*soup/i, ['miso soup']],
+  [/teriyaki|bento|tempura/i, ['bento', 'tempura']],
+  [/pizza|margherita/i, ['margherita pizza']],
+  [/burger/i, ['hamburger', 'cheeseburger']],
+  [/chowm(?:ein|ean)|hakka\s*noodles|noodles/i, ['chow mein', 'ramen']],
+  [/gol\s*gapp(?:e|a)|pani\s*puri/i, ['pani puri']],
+  [/momos?|dumplings?|gyoza/i, ['dumpling', 'momos']],
   [/fries|french\s*fries/i, ['french fries']],
   [/samosa/i, ['samosa']],
-  [/omelette|egg\s*bhurji|boiled\s*egg|eggs/i, ['omelette', 'scrambled eggs']],
-  [/chicken|grilled\s*chicken/i, ['grilled chicken', 'chicken breast']],
-  [/fish|salmon/i, ['grilled salmon', 'salmon']],
+  [/omelette|egg\s*bhurji|boiled\s*egg|eggs|scrambled/i, ['omelette', 'scrambled eggs']],
+  [/chicken\s*tikka/i, ['chicken tikka']],
+  [/tandoori\s*chicken/i, ['tandoori chicken']],
+  [/chicken|grilled\s*chicken|keema/i, ['grilled chicken', 'chicken curry']],
+  [/fish|salmon|prawn/i, ['grilled salmon', 'salmon']],
   [/smoothie|shake/i, ['smoothie']],
   [/avocado\s*toast|toast/i, ['avocado toast']],
-  [/biryani/i, ['biryani']],
-  [/pulao|pulav/i, ['pulao']],
-  [/paratha/i, ['paratha', 'aloo paratha']],
-  [/roti|chapati|phulka/i, ['chapati', 'roti']],
 ];
 
 function buildSearchTerms(rawName: string, ingredients?: string[]): string[] {
@@ -233,7 +250,7 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 4000): Promise<any 
   }
 }
 
-async function searchTheMealDb(query: string): Promise<string | null> {
+async function searchTheMealDb(query: string, allowAnimalProtein: boolean): Promise<string | null> {
   const coreWords = extractCoreFoodTokens(query);
   if (coreWords.length === 0) return null;
 
@@ -243,98 +260,112 @@ async function searchTheMealDb(query: string): Promise<string | null> {
   const meals = Array.isArray(data?.meals) ? data.meals : [];
   for (const m of meals) {
     const title = String(m?.strMeal || '').toLowerCase();
+    const category = String(m?.strCategory || '').toLowerCase();
     const thumb = typeof m?.strMealThumb === 'string' ? m.strMealThumb.trim() : '';
-    const titleMatchesCore = coreWords.some((w) => title.includes(w));
-    if (titleMatchesCore && thumb.startsWith('https://')) {
-      return thumb;
+    if (!allowAnimalProtein) {
+      if (['beef', 'chicken', 'pork', 'lamb', 'goat', 'seafood'].includes(category)) {
+        continue;
+      }
+      if (MEAT_FISH_KEYWORDS.test(title)) {
+        continue;
+      }
+    }
+    if (!title.includes('pancake') || coreWords.includes('pancake')) {
+      const titleMatchesCore = coreWords.some((w) => title.includes(w));
+      if (titleMatchesCore && thumb.startsWith('https://')) {
+        return thumb;
+      }
     }
   }
   return null;
 }
 
-const NON_FOOD_SUMMARY_BLOCKLIST =
-  /\b(temple|kovil|mandir|shrine|mosque|church|cathedral|monument|ethnolinguistic|ethnic\s+group|language\s+family|municipality|district\s+in|city\s+in|state\s+in|province\s+of|river\s+in|lagoon|aquatic\s+plant|habitat|species\s+of\s+flowering|botanical\s+garden|album|soundtrack|film|actor|actress|politician|footballer)\b/i;
+const NON_FOOD_HEADER_BLOCKLIST =
+  /\b(temple|kovil|mandir|shrine|mosque|church|cathedral|monument|ethnolinguistic|ethnic\s+group|ethnic\s+cuisine|language\s+family|municipality|district\s+in|city\s+in|state\s+in|province\s+of|river\s+in|lagoon|aquatic\s+plant|habitat|species\s+of\s+(?:flowering|plant|grass)|botanical\s+garden|album|soundtrack|film|actor|actress|politician|footballer|dragon|mythology|bronze\s+bell|chime|sculpture|statue|farm\s+field|crop\s+field|early\s+grain\s+fill|migratory\s+fish|genus\s+of)\b/i;
+
+const NON_FOOD_EXTRACT_BLOCKLIST =
+  /\b(?:is\s+a|is\s+an|refers\s+to\s+a)\s+(?:hindu\s+temple|temple|kovil|mandir|shrine|mosque|church|cathedral|monument|ancient\s+bronze|bronze\s+bell|bell|statue|sculpture|lagoon|aquatic\s+plant|flowering\s+plant|migratory\s+fish|ethnic\s+group|district|municipality)\b/i;
+
+const BAD_IMAGE_FILENAME_BLOCKLIST =
+  /(?:^|[^a-z0-9])(temple|kovil|mandir|church|mosque|flag|map|logo|diagram|chart|banner|bell|dragon|tiniu|eating|family|person|people|woman|man|child|portrait|village|hut|grain|3_types_of_lentil|lagoon|habitat|statue|sculpture|bronze|salmo_salar)(?:$|[^a-z0-9])/i;
 
 const FOOD_SUMMARY_SIGNALS =
-  /\b(dish|food|snack|breakfast|lunch|dinner|meal|cuisine|rice\s*cake|flatbread|bread|curry|lentil|soup|salad|chaat|sweet|dessert|fruit|vegetable|cereal|porridge|oat|cheese|paneer|pasta|noodle|pizza|burger|sushi|ramen|bento|cooked|edible|beverage|drink|smoothie|dumpling)\b/i;
+  /\b(dish|food|snack|breakfast|lunch|dinner|meal|cuisine|rice\s*cake|flatbread|bread|curry|lentil|soup|salad|chaat|sweet|dessert|fruit|vegetable|cereal|porridge|oat|cheese|paneer|pasta|noodle|pizza|burger|sushi|ramen|bento|cooked|edible|beverage|drink|smoothie|dumpling|pilaf|dip|spread|yogurt|bean|soybean|pancake)\b/i;
 
-function isWikipediaSummaryAboutFood(summary: any, coreWords: string[]): boolean {
+function isValidFoodImageUrl(url: unknown, allowAnimalProtein = false): url is string {
+  if (typeof url !== 'string' || !url.startsWith('https://')) return false;
+  if (/\.(svg|pdf|tif|tiff)(\?|$)/i.test(url)) return false;
+  if (BAD_IMAGE_FILENAME_BLOCKLIST.test(url)) return false;
+  if (!allowAnimalProtein) {
+    const cleanFilename = decodeURIComponent(url).replace(/[_-]+/g, ' ');
+    if (MEAT_FISH_KEYWORDS.test(cleanFilename)) return false;
+  }
+  return true;
+}
+
+function isWikipediaSummaryAboutFood(
+  summary: any,
+  coreWords: string[],
+  allowAnimalProtein: boolean
+): boolean {
   if (!summary || summary.type === 'disambiguation') return false;
   const desc = String(summary.description || '');
-  const extract = String(summary.extract || '').slice(0, 360);
-  const text = `${desc} ${extract}`.trim();
+  const extract = String(summary.extract || '').slice(0, 380);
+  const title = String(summary.title || '');
+  const headerText = `${title} ${desc}`.trim();
+  const text = `${title} ${desc} ${extract}`.trim();
   if (!text) return false;
-  if (NON_FOOD_SUMMARY_BLOCKLIST.test(text)) return false;
+  if (NON_FOOD_HEADER_BLOCKLIST.test(headerText)) return false;
+  if (NON_FOOD_EXTRACT_BLOCKLIST.test(extract)) return false;
   if (!FOOD_SUMMARY_SIGNALS.test(text)) return false;
+  if (!allowAnimalProtein && MEAT_FISH_KEYWORDS.test(title)) return false;
   if (coreWords.length > 0) {
-    const low = `${summary.title || ''} ${text}`.toLowerCase();
+    const low = text.toLowerCase();
     return coreWords.some((w) => low.includes(w));
   }
   return true;
 }
 
-const NON_FOOD_COMMONS_FILENAME =
-  /\b(temple|kovil|mandir|church|mosque|flag|map|logo|diagram|chart|banner|buy|online|packet|packaging|wrapper|advert|advertisement|shop|store|market|district|lagoon|habitat|pond|lake|flower|leaf|statue|portrait|person|street|building)\b/i;
-
-async function searchWikipediaFoodPhoto(query: string): Promise<string | null> {
+async function searchWikipediaFoodPhoto(query: string, allowAnimalProtein: boolean): Promise<string | null> {
   const coreWords = extractCoreFoodTokens(query);
 
-  // 1. Direct summary thumbnail on Wikipedia (validated to confirm it depicts a real food/dish, never a landmark or plant habitat)
-  const titleGuess = query
+  // 1. Direct summary thumbnail on Wikipedia culinary article (try Sentence_case first, then Title_Case)
+  const cleanQ = query.trim();
+  const sentenceCase = cleanQ ? `${cleanQ[0].toUpperCase()}${cleanQ.slice(1).toLowerCase()}`.replace(/\s+/g, '_') : '';
+  const titleCase = cleanQ
     .split(' ')
     .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
     .join('_');
-  const summary = await fetchJsonWithTimeout(
-    `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(titleGuess)}`
-  );
-  const directThumb = summary?.thumbnail?.source || summary?.originalimage?.source;
-  if (
-    typeof directThumb === 'string' &&
-    directThumb.startsWith('https://') &&
-    !/\.(svg|pdf)(\?|$)/i.test(directThumb) &&
-    isWikipediaSummaryAboutFood(summary, coreWords)
-  ) {
-    return directThumb;
-  }
-
-  // 2. Wikimedia Commons image search fallback (clean filename filtering + token scoring)
-  const commonsUrl =
-    `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6` +
-    `&gsrsearch=${encodeURIComponent(query)}&gsrlimit=8&prop=imageinfo` +
-    `&iiprop=url|mime|size&iiurlwidth=500&format=json&origin=*`;
-  const commons = await fetchJsonWithTimeout(commonsUrl);
-  const pages = commons?.query?.pages ? Object.values<any>(commons.query.pages) : [];
-
-  const rankedCandidates: { url: string; score: number }[] = [];
-  for (const page of pages) {
-    const fileTitle = String(page?.title || '');
-    if (NON_FOOD_COMMONS_FILENAME.test(fileTitle)) continue;
-
-    const info = Array.isArray(page?.imageinfo) ? page.imageinfo[0] : null;
-    const mime = String(info?.mime || '').toLowerCase();
-    const candidate = String(info?.thumburl || info?.url || '').trim();
-    const width = Number(info?.thumbwidth || info?.width || 0);
-    if (
-      !candidate.startsWith('https://') ||
-      !(mime.includes('jpeg') || mime.includes('jpg') || mime.includes('png') || mime.includes('webp')) ||
-      /\.(svg|pdf|tif|tiff)(\?|$)/i.test(candidate) ||
-      (width > 0 && width < 180)
-    ) {
-      continue;
+  const titleCandidates = Array.from(new Set([sentenceCase, titleCase].filter(Boolean)));
+  for (const candidate of titleCandidates) {
+    const summary = await fetchJsonWithTimeout(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(candidate)}`
+    );
+    const directThumb = summary?.thumbnail?.source || summary?.originalimage?.source;
+    if (isValidFoodImageUrl(directThumb, allowAnimalProtein) && isWikipediaSummaryAboutFood(summary, coreWords, allowAnimalProtein)) {
+      return directThumb;
     }
-
-    const lowTitle = fileTitle.toLowerCase();
-    const hitCount = coreWords.filter((w) => lowTitle.includes(w)).length;
-    if (coreWords.length > 0 && hitCount === 0) continue;
-
-    rankedCandidates.push({
-      url: candidate,
-      score: hitCount * 10 - (lowTitle.length > 65 ? 2 : 0),
-    });
   }
 
-  rankedCandidates.sort((a, b) => b.score - a.score);
-  return rankedCandidates[0]?.url || null;
+  // 2. Wikipedia article search fallback (only searches vetted Wikipedia encyclopedia articles, never raw Commons filenames)
+  const searchUrl =
+    `https://en.wikipedia.org/w/api.php?action=query&list=search&srnamespace=0` +
+    `&srsearch=${encodeURIComponent(`${query} dish food`)}&srlimit=3&format=json&origin=*`;
+  const searchData = await fetchJsonWithTimeout(searchUrl);
+  const hits = Array.isArray(searchData?.query?.search) ? searchData.query.search : [];
+  for (const hit of hits) {
+    const articleTitle = String(hit?.title || '').trim();
+    if (!articleTitle) continue;
+    const hitSum = await fetchJsonWithTimeout(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(articleTitle.replace(/\s+/g, '_'))}`
+    );
+    const thumb = hitSum?.thumbnail?.source || hitSum?.originalimage?.source;
+    if (isValidFoodImageUrl(thumb, allowAnimalProtein) && isWikipediaSummaryAboutFood(hitSum, coreWords, allowAnimalProtein)) {
+      return thumb;
+    }
+  }
+
+  return null;
 }
 
 export function getCachedFreeFoodImageUri(foodName: string): string | null {
@@ -375,18 +406,14 @@ export async function resolveFreeFoodImageUri(
   const task = (async () => {
     try {
       const terms = buildSearchTerms(foodName, ingredients);
+      const allowAnimalProtein = MEAT_FISH_KEYWORDS.test(foodName);
       let foundUrl: string | null = null;
 
       for (const term of terms) {
-        foundUrl = await searchTheMealDb(term);
+        foundUrl = await searchTheMealDb(term, allowAnimalProtein);
         if (foundUrl) break;
-      }
-
-      if (!foundUrl) {
-        for (const term of terms.slice(0, 3)) {
-          foundUrl = await searchWikipediaFoodPhoto(term);
-          if (foundUrl) break;
-        }
+        foundUrl = await searchWikipediaFoodPhoto(term, allowAnimalProtein);
+        if (foundUrl) break;
       }
 
       memoryCache.set(key, { url: foundUrl, updatedAt: Date.now() });
