@@ -316,7 +316,8 @@ async function main() {
     console.log('REPLY #2:', r2.fullText);
     assert.equal(r2.actionLink?.cardKind, 'food');
     assert.equal(r2.actionLink?.targetDateIso, todayIso);
-    assert.ok(r2.mealRecommendation?.meals?.length >= 1);
+    assert.ok(!r2.mealRecommendation && !r2.mealChart, 'Food update must update Routine card without dumping a chat plan card');
+    assert.ok((r2.routinePatch?.dailyPlans?.[todayIso]?.recommended_meals || []).length >= 1);
 
     console.log('--- 3. Testing #3: Change ONLY breakfast recommandation ---');
     await RoutinePlanStoreService.saveDailyMealOverride({
@@ -606,7 +607,21 @@ async function main() {
     assert.ok(syncIsoCheck.dailyPlans[tomorrowIso]?.workout_override, 'Tomorrow must have back workout override');
     assert.ok(!syncIsoCheck.dailyPlans[todayIso]?.workout_override, 'Today workout must NOT be altered when updating tomorrow');
 
-    // Exact phrase: "suggest me some fruits in my today's meal plan routine" -> Today Food card updated (NO 7-day static chart)
+    // Exact phrase from screenshot 1: "Meal plan to gain muscle" -> must update Today Routine Food card (NO 7-day chat chart or chat mealRecommendation)
+    const rMuscleMeal = await callChatStream(baseUrl, {
+      userId: testUserId,
+      userName: 'Aarav',
+      message: 'Meal plan to gain muscle',
+      history: [],
+    });
+    console.log('REPLY MuscleMeal:', rMuscleMeal.fullText);
+    assert.ok(!rMuscleMeal.mealChart && !rMuscleMeal.mealRecommendation && !rMuscleMeal.workoutActivity, 'Meal plan to gain muscle must update Routine only without chat plan cards');
+    assert.equal(rMuscleMeal.actionLink?.type, 'check_routine');
+    assert.equal(rMuscleMeal.actionLink?.targetDateIso, todayIso);
+    assert.equal(rMuscleMeal.actionLink?.cardKind, 'food');
+    assert.ok((rMuscleMeal.routinePatch?.dailyPlans?.[todayIso]?.recommended_meals || []).length >= 2);
+
+    // Exact phrase: "suggest me some fruits in my today's meal plan routine" -> Today Food card updated (NO 7-day static chart & NO chat card)
     const rFruitToday = await callChatStream(baseUrl, {
       userId: testUserId,
       userName: 'Aarav',
@@ -614,13 +629,41 @@ async function main() {
       history: [],
     });
     console.log('REPLY FruitToday:', rFruitToday.fullText);
-    assert.ok(!rFruitToday.mealChart, 'Must NOT return a 7-day static chart when adding fruits to today meal plan routine');
+    assert.ok(!rFruitToday.mealChart && !rFruitToday.mealRecommendation, 'Must NOT return a 7-day static chart or chat card when adding fruits to today meal plan routine');
     assert.equal(rFruitToday.actionLink?.targetDateIso, todayIso);
     assert.equal(rFruitToday.actionLink?.cardKind, 'food');
     assert.ok(
       (rFruitToday.routinePatch?.dailyPlans?.[todayIso]?.recommended_meals || []).length > 0,
       'Today routinePatch must immediately include updated Food card meals'
     );
+
+    // Exact phrases from user screenshots ("add some heigh protien non veg diets into the weekly plan" & "add the diets to my routine plan")
+    const rWeeklyDiets = await callChatStream(baseUrl, {
+      userId: testUserId,
+      userName: 'Aarav',
+      message: 'add some heigh protien non veg diets into the weekly plan',
+      history: [],
+    });
+    console.log('REPLY WeeklyDiets:', rWeeklyDiets.fullText);
+    assert.ok(!rWeeklyDiets.workoutActivity && !rWeeklyDiets.mealChart && !rWeeklyDiets.mealRecommendation, 'Weekly diets ask must update Routine Food cards only (no workout/chart cards)');
+    assert.equal(rWeeklyDiets.actionLink?.cardKind, 'food');
+    assert.ok((rWeeklyDiets.routinePatch?.dailyPlans?.[todayIso]?.recommended_meals || []).length >= 2);
+    assert.ok((rWeeklyDiets.routinePatch?.dailyPlans?.[tomorrowIso]?.recommended_meals || []).length >= 2);
+
+    const rAddDiets = await callChatStream(baseUrl, {
+      userId: testUserId,
+      userName: 'Aarav',
+      message: 'add the diets to my routine plan',
+      history: [
+        { role: 'user', content: 'add some high protein non veg diets' },
+        { role: 'assistant', content: 'Routine me high protein non veg dishes set kar diya hai.' },
+      ],
+    });
+    console.log('REPLY AddDiets:', rAddDiets.fullText);
+    assert.ok(!rAddDiets.workoutActivity && !rAddDiets.mealChart && !rAddDiets.mealRecommendation, 'add the diets to my routine plan must NEVER generate a workoutActivity or chat chart');
+    assert.equal(rAddDiets.actionLink?.type, 'check_routine');
+    assert.equal(rAddDiets.actionLink?.cardKind, 'food');
+    assert.ok((rAddDiets.routinePatch?.dailyPlans?.[todayIso]?.recommended_meals || []).length >= 4);
 
     // Exact phrase: "update it in routine" after coach suggested papaya / apple in history
     const rUpdateIt = await callChatStream(baseUrl, {
@@ -633,7 +676,7 @@ async function main() {
       ],
     });
     console.log('REPLY UpdateIt:', rUpdateIt.fullText);
-    assert.ok(!rUpdateIt.mealChart, 'Follow-up "update it in routine" must update routine card instead of generating 7-day chart');
+    assert.ok(!rUpdateIt.mealChart && !rUpdateIt.mealRecommendation, 'Follow-up "update it in routine" must update routine card instead of generating chat plan card');
     assert.equal(rUpdateIt.actionLink?.targetDateIso, todayIso);
     assert.ok((rUpdateIt.routinePatch?.dailyPlans?.[todayIso]?.recommended_meals || []).length > 0);
 

@@ -1779,7 +1779,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     setActiveTab,
     saveMealToDiary,
     toggleActivityCompletion,
-    openWorkoutActivity,
+    openRoutineWorkoutSession,
     completeActiveWorkout,
     sendChatMessage,
     startCall,
@@ -3549,11 +3549,30 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
 
   const handleLaunchWorkoutSession = () => {
     collapseActiveDeck();
-    if (latestWorkoutActivity) {
-      openWorkoutActivity(latestWorkoutActivity, true);
-    } else {
-      setActiveModal('activity_session');
-    }
+    openRoutineWorkoutSession({
+      id: `routine_${routineDateKey}_${todayWorkout.workoutSignature}`,
+      workoutActivityId: isViewingToday ? todayWorkout.workoutActivityId : undefined,
+      title: todayWorkout.planName,
+      subtitle: todayWorkout.primaryFocus,
+      timeSlot: todayWorkout.locationLabel,
+      durationMinutes: todayWorkout.durationMin,
+      intensity: 'Tailored',
+      trainerName: 'Coach Mack',
+      tags: [todayWorkout.locationLabel, `${todayWorkout.exercises.length} Exercises`],
+      steps: todayWorkout.exercises.map((ex) => ({
+        title: ex.name,
+        sourceId: ex.sourceId,
+        targetMuscle: ex.targetMuscle,
+        secondaryMuscles: ex.secondaryMuscles,
+        equipment: ex.equipment,
+        sets: ex.sets,
+        reps: ex.reps ?? undefined,
+        durationSeconds: ex.durationSeconds || (ex.reps ? Math.max(30, ex.reps * 4) : 45),
+        restSeconds: ex.restSeconds || 45,
+        instructions: ex.instructions,
+        postureTip: 'Control the movement and keep steady breathing.',
+      })),
+    });
   };
 
   const handleScheduleWaterReminderClick = async () => {

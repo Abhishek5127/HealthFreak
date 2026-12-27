@@ -17,21 +17,22 @@ function isWorkoutCreationRequest(message) {
     const m = String(message || '').toLowerCase();
     if (!m.trim())
         return false;
-    // Never hijack meal, diet, nutrition, food, skincare, or sleep chart/routine requests as workouts
-    const hasExplicitWorkoutKeyword = /\b(workout|exercise|exercises|gym|lift|lifting|weights|pushup|push-up|squat|plank|biceps?|triceps?|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|abs|core|legs?|quads?|hamstrings?|glutes?|calves|cardio|hiit|yoga|asana|meditat\w*|pranayam\w*|breath(?:ing|work)?|mindful\w*|pilates|calisthenics|stretch\w*|flexib\w*|mobility|athletic\w*|agility)\b/i.test(m);
-    const isNonWorkoutChartOrRoutine = /\b(meal|diet|food|khana|sabji|sabzi|skincare|skin\s*care|glow|nutrition|breakfast|lunch|snacks?|dinner|sleep\s*routine|bedtime\s*routine|morning\s*routine|skin\s*routine)\b/i.test(m);
+    // Never hijack meal, diet, nutrition, food, skincare, or sleep requests as workouts (plural-aware)
+    const hasExplicitWorkoutKeyword = /\b(workouts?|exercises?|gym|lift|lifting|weights|pushups?|push-ups?|squats?|planks?|biceps?|triceps?|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|abs|core|legs?|quads?|hamstrings?|glutes?|calves|cardio|hiit|yoga|asanas?|meditat\w*|pranayam\w*|breath(?:ing|work)?|mindful\w*|pilates|calisthenics|stretch\w*|flexib\w*|mobility|athletic\w*|agility)\b/i.test(m);
+    const isNonWorkoutChartOrRoutine = /\b(meals?|diets?|foods?|fruits?|dishes?|recipes?|khana|sabji|sabzi|skincare|skin\s*care|glow|nutrition|breakfasts?|lunches?|snacks?|dinners?|sleep\s*routine|bedtime\s*routine|morning\s*routine|skin\s*routine)\b/i.test(m);
     if (isNonWorkoutChartOrRoutine && !hasExplicitWorkoutKeyword) {
         return false;
     }
     if (/\b(something different|another workout|another one|different routine|new workout|make another|regenerate|swap(?:\s+this|\s+out|\s+exercise|\s+it)?|replace(?:\s+this|\s+one|\s+exercise|\s+it)?)\b/i.test(m)) {
         return true;
     }
-    const hasWorkoutNoun = /\b(workout|exercise|exercises|routine|training|gym session|fitness plan|split|biceps?|triceps?|fore[- ]?arms?|forarms?|wrists?|grip|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|core|abs|waist|legs?|quads?|hamstrings?|glutes?|calves|calf|neck|cardio|hiit|push day|pull day|leg day|upper body|full body|yoga|asana|meditat\w*|pranayam\w*|breath(?:ing|work)?|mindful\w*|stretch\w*|flexib\w*|mobility|athletic\w*|agility|posture)\b/i.test(m);
+    // Require real movement/muscle/workout nouns (NOT bare "routine" or "plan" which also mean food/skincare routines)
+    const hasWorkoutNoun = /\b(workouts?|exercises?|training|gym\s+session|split|biceps?|triceps?|fore[- ]?arms?|forarms?|wrists?|grip|chest|pectorals?|pecs?|back|lats?|shoulders?|delts?|core|abs|waist|legs?|quads?|hamstrings?|glutes?|calves|calf|neck|cardio|hiit|push\s+day|pull\s+day|leg\s+day|upper\s+body|full\s+body|yoga|asanas?|meditat\w*|pranayam\w*|breath(?:ing|work)?|mindful\w*|stretch\w*|flexib\w*|mobility|athletic\w*|agility|posture)\b/i.test(m);
     const hasRequestVerb = /\b(create|make|build|generate|suggest|recommend|give|plan|design|prepare|show|want|need|chahiye|banao|batao|do|karna|karni|start|today'?s|switch to|only|just|please|try|instead)\b/i.test(m);
-    const explicitPlanPhrase = /\b(workout plan|exercise plan|yoga plan|meditation plan|stretching plan|athletic plan|recommend\s+(?:me\s+)?exercise|suggest\s+(?:me\s+)?workout|exercises?\s+(?:can i do|for me|should i)|make\s+(?:a|me)\s+(?:\w+\s+)?(?:workout|yoga|meditation|stretch|routine)|today'?s\s+(?:workout|yoga|meditation|practice))\b/i.test(m);
+    const explicitPlanPhrase = /\b(workout\s+plan|workouts?\s+routine|exercise\s+plan|yoga\s+plan|meditation\s+plan|stretching\s+plan|athletic\s+plan|recommend\s+(?:me\s+)?exercises?|suggest\s+(?:me\s+)?workouts?|exercises?\s+(?:can i do|for me|should i)|make\s+(?:a|me)\s+(?:\w+\s+)?(?:workout|yoga|meditation|stretch)|today'?s\s+(?:workout|yoga|meditation|practice))\b/i.test(m);
     // Avoid triggering workout creation on pure symptom/pain questions that don't mention workout/exercise/routine/plan
     const isPureQuestionAboutPain = PAIN_SIGNAL_REGEX.test(m) &&
-        !/\b(workout|exercise|exercises|routine|plan|stretch\w*|mobility|yoga|meditat\w*)\b/i.test(m);
+        !/\b(workouts?|exercises?|workout\s+routine|workout\s+plan|stretch\w*|mobility|yoga|meditat\w*)\b/i.test(m);
     if (isPureQuestionAboutPain)
         return false;
     return explicitPlanPhrase || (hasWorkoutNoun && hasRequestVerb);
@@ -1805,12 +1806,12 @@ class WorkoutPlanService {
             const fresh = await this.generateRoutineWorkoutPayload({
                 userId: params.userId,
                 focusPrompt: 'high intensity strength progressive overload workout',
-                persistAsTodayWorkout: true,
+                persistAsTodayWorkout: Boolean(params.persistGlobal),
                 source: 'ai_coach',
             });
             return {
                 workoutOverride: fresh.workoutOverride,
-                workoutActivity: fresh.workoutActivity,
+                ...(params.persistGlobal && fresh.workoutActivity ? { workoutActivity: fresh.workoutActivity } : {}),
                 boostSummary: `Built a fresh high-intensity strength session (${fresh.workoutOverride.exercises.length} exercises, ~${fresh.workoutOverride.durationMin} min).`,
             };
         }
@@ -1840,7 +1841,7 @@ class WorkoutPlanService {
             updatedAt: new Date().toISOString(),
         };
         const pool = supabaseClient_js_1.SupabaseDb.getPool();
-        if (pool && latestAct?.id) {
+        if (params.persistGlobal && pool && latestAct?.id) {
             await pool
                 .query(`UPDATE public.workout_activities
            SET title = $1, exercises = $2::jsonb, total_duration_min = $3, updated_at = NOW()
@@ -1861,7 +1862,7 @@ class WorkoutPlanService {
         }
         return {
             workoutOverride: upgradedOverride,
-            ...(latestAct ? { workoutActivity: latestAct } : {}),
+            ...(params.persistGlobal && latestAct ? { workoutActivity: latestAct } : {}),
             boostSummary: `Increased volume & strength progression across ${upgradedExercises.length} exercises (+1 set each, +2 reps / +10s holds, crisp rest intervals).`,
         };
     }

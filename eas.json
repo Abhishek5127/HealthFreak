@@ -18,7 +18,8 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://healthfreak-1.onrender.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://healthfreak-1.onrender.com",
+        "EXPO_PUBLIC_USE_LOCAL_BACKEND": "false"
       }
     },
     "production": {
@@ -27,7 +28,8 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_BACKEND_URL": "https://healthfreak-1.onrender.com"
+        "EXPO_PUBLIC_BACKEND_URL": "https://healthfreak-1.onrender.com",
+        "EXPO_PUBLIC_USE_LOCAL_BACKEND": "false"
       }
     }
   }

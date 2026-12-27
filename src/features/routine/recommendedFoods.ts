@@ -161,11 +161,11 @@ function matchDishImage(name: string, ingredients: string[]): ImageSource | numb
   if (/chilla|cheela|besan|dosa|crepe|idli|roti|paratha/.test(haystack)) {
     return FOOD_DAL_CHILLA;
   }
+  if (/papaya|apple|banana|guava|orange|kiwi|melon|pomegranate|mango|berry|berries|curd|yogurt|dahi|chia|flax/.test(haystack)) {
+    return FOOD_CURD_BERRIES;
+  }
   if (/sprout|chaat|salad|moong.*cucumber|fruit/.test(haystack)) {
     return FOOD_MOONG_CHAAT;
-  }
-  if (/curd|yogurt|dahi|berry|berries|chia|flax/.test(haystack)) {
-    return FOOD_CURD_BERRIES;
   }
   return FOOD_SOYA_PULAO;
 }
@@ -188,11 +188,13 @@ function mapMasterMealToRoutineFood(meal: MasterPlanMeal, idx: number, diet: Die
     meal.why_this_meal?.trim() ||
     (ingNames.length > 0 ? `Made with ${ingNames.slice(0, 3).join(', ')}.` : 'Balanced whole-food meal.');
 
-  const primaryTitle = String(meal.name || 'Coach Meal').split(/\s+with\s+|\s*&\s*/i)[0]?.trim() || 'Coach Meal';
+  const rawName = String(meal.name || 'Coach Meal').trim();
+  const primaryTitle = rawName.length <= 24 ? rawName : rawName.split(/\s+with\s+/i)[0]?.trim() || rawName;
+  const nameSlug = primaryTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24);
 
   return {
-    id: `plan_${meal.meal_id || idx}`,
-    name: clampShortText(primaryTitle, 22),
+    id: `plan_${meal.meal_id || idx}_${nameSlug || idx}`,
+    name: clampShortText(primaryTitle, 24),
     shortDescription: clampShortText(rawDesc, 68),
     calories: Math.max(40, Math.round(meal.nutrition?.calories || 300)),
     proteinGrams: Math.round(meal.nutrition?.protein_g || 18),
@@ -361,7 +363,7 @@ export function buildRoutineFoodItems(options: {
       id: `logged_${meal.id}`,
       loggedMealId: meal.id,
       isLogged: true,
-      name: clampShortText(meal.mealName, 22),
+      name: clampShortText(meal.mealName, 24),
       shortDescription: clampShortText(descText, 68),
       calories: Math.max(0, Math.round(meal.totalNutrition?.calories || 0)),
       proteinGrams: Math.max(0, Math.round(meal.totalNutrition?.proteinGrams || 0)),

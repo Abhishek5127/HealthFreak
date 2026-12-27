@@ -14,25 +14,21 @@ const DAY_LIST = [
 ];
 function isMealChartRequest(message, history) {
     const lower = message.toLowerCase();
-    // Never hijack single-day routine edits/additions ("suggest me some fruits in my today's meal plan routine", "update it in routine")
-    const explicitMultiDayChart = /\b(7\s*day|7-day|weekly\s+chart|meal\s+chart|diet\s+chart|full\s+week\s+meal|next\s*\d+\s*days|agle\s*\d+\s*din)\b/i.test(lower);
-    const targetsSingleDayOrRoutine = /\b(today['’]?s?|tomorrow['’]?s?|tommorow['’]?s?|in\s+(?:my\s+)?(?:today['’]?s?\s+)?(?:meal\s+plan\s+)?routine|update\s+(?:it|this|that)\s+in\s+routine|breakfast|lunch|dinner|snack)\b/i.test(lower);
-    if (targetsSingleDayOrRoutine && !explicitMultiDayChart) {
-        return false;
-    }
-    // Direct meal/diet chart keywords
-    const hasChartWord = /\b(chart|plan|schedule|routine|table|menu|7\s*day|7-day|weekly|week\s*ka|next\s*\d+\s*days|agle\s*\d+\s*din)\b/i.test(lower);
-    const hasMealWord = /\b(meal|diet|food|khana|sabji|sabzi|skincare|skin\s*care|glow|weight|nutrition|breakfast|lunch|snacks?|dinner|eat|protein|veg|vegan)\b/i.test(lower);
-    const isWorkout = /\b(workout|exercise|gym|pushup|squat|leg\s*day|chest|back|biceps|triceps|cardio|abs)\b/i.test(lower);
-    if (isWorkout && !hasMealWord)
-        return false;
-    if (hasChartWord && hasMealWord)
+    // Only show an inline 7-day chart in chat when user explicitly requests a visual "chart" / "table" outside Routine updates.
+    // General meal/fruit/diet/workout plans update Routine directly instead of generating chat charts.
+    const explicitChartOrTable = /\b(?:7[- ]?day\s+)?(?:meal\s+chart|diet\s+chart|food\s+chart|eating\s+chart|nutrition\s+chart|printable\s+chart|chart\s+table)\b/i.test(lower);
+    if (explicitChartOrTable) {
         return true;
-    // Follow-up like "I want chart", "chart banao", "chart do" when recent history discussed meals/skincare/diet
-    if (hasChartWord && !isWorkout && Array.isArray(history) && history.length > 0) {
-        const recentText = history.slice(-4).map((h) => h.content || '').join(' ').toLowerCase();
-        if (/\b(meal|diet|food|khana|sabji|sabzi|skincare|skin|breakfast|lunch|dinner|protein|paneer|dal)\b/i.test(recentText)) {
+    }
+    if (/\b(?:chart|table)\b/i.test(lower) && !/\b(?:routine|today|tomorrow|tmrw|tommorow)\b/i.test(lower)) {
+        const hasMealWord = /\b(meal|diet|food|khana|nutrition|breakfast|lunch|dinner)\b/i.test(lower);
+        if (hasMealWord)
             return true;
+        if (Array.isArray(history) && history.length > 0) {
+            const recentText = history.slice(-4).map((h) => h.content || '').join(' ').toLowerCase();
+            if (/\b(meal|diet|food|khana|nutrition)\b/i.test(recentText)) {
+                return true;
+            }
         }
     }
     return false;

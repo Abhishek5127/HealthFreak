@@ -517,10 +517,10 @@ Return JSON:
         }).catch(() => null);
 
         if (actionHandled?.handled && (actionHandled.actionLink || actionHandled.removedMeal || actionHandled.waterPrompt || actionHandled.profileUpdatePrompt)) {
-          if (actionHandled.actionLink?.cardKind === 'workout' || actionHandled.workoutActivity) {
+          if (actionHandled.actionLink?.cardKind === 'workout') {
             handledRoutineCardInLoop = true;
           }
-          if (actionHandled.actionLink?.cardKind === 'food' || actionHandled.mealRecommendation) {
+          if (actionHandled.actionLink?.cardKind === 'food') {
             handledRoutineCardInLoop = true;
           }
           await ChatPersistenceService.saveMessage({
@@ -532,18 +532,17 @@ Return JSON:
               actionHandled.actionLink?.cardKind === 'workout'
                 ? 'I updated your Workout Routine from our call — tap below to view that day.'
                 : actionHandled.actionLink?.cardKind === 'food'
-                ? 'I updated your Routine food recommendations from our call.'
+                ? 'I updated your Routine food recommendations from our call — tap below to check them.'
                 : actionHandled.removedMeal
                 ? `Removed "${actionHandled.removedMeal.mealName}" from your food diary.`
                 : 'I updated your routine details from our call.',
             metadata: {
-              ...(actionHandled.workoutActivity ? { workoutActivity: actionHandled.workoutActivity } : {}),
-              ...(actionHandled.mealRecommendation ? { mealRecommendation: actionHandled.mealRecommendation } : {}),
               ...(actionHandled.waterPrompt ? { waterPrompt: actionHandled.waterPrompt } : {}),
               ...(actionHandled.profileUpdatePrompt ? { profileUpdatePrompt: actionHandled.profileUpdatePrompt } : {}),
               ...(actionHandled.removedMeal ? { removedMeal: actionHandled.removedMeal } : {}),
               ...(actionHandled.actionLink ? { actionLink: actionHandled.actionLink } : {}),
               ...(actionHandled.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
+              ...(actionHandled.routinePatch ? { routinePatch: actionHandled.routinePatch } : {}),
             },
           }).catch(() => {});
           continue;

@@ -552,6 +552,7 @@ export class CoachActionService {
     targetDateHint?: string;
     slot?: MealSlotKey | 'full_day';
     mergeItems?: boolean;
+    mealsOnly?: boolean;
     details?: string;
     dietOverride?: string;
     distanceKm?: number;
@@ -575,11 +576,11 @@ export class CoachActionService {
       switch (params.actionType) {
         case 'update_workout': {
           RoutinePlanStoreService.assertEditablePlanDate(targetDateIso, todayIso);
-          const { workoutOverride, workoutActivity } =
+          const { workoutOverride } =
             await WorkoutPlanService.generateRoutineWorkoutPayload({
               userId: params.userId,
               focusPrompt: params.details || 'balanced workout',
-              persistAsTodayWorkout: targetDateIso === todayIso,
+              persistAsTodayWorkout: false,
               source: 'ai_coach',
             });
           const savedWorkoutRow = await RoutinePlanStoreService.saveDailyWorkoutOverride({
@@ -597,15 +598,14 @@ export class CoachActionService {
               todayIso,
               dailyPlans: { [targetDateIso]: savedWorkoutRow },
             },
-            workoutActivity: targetDateIso === todayIso ? workoutActivity : undefined,
             actionLink: {
               type: 'check_routine',
               label: 'Check out routine',
               targetDateIso,
               cardKind: 'workout',
             },
-            promptDirective: `\n[ROUTINE WORKOUT UPDATED FOR ${targetDateIso} ONLY — ALL OTHER DAYS LEFT UNTOUCHED]: Updated ${dayLabel}'s workout plan in Routine to focus on "${workoutOverride.primaryFocus}" (${workoutOverride.exercises.length} exercises). A "Check out routine" button opening ${targetDateIso} is attached.`,
-            customStyleRule: `2. Reply in 1-2 short friendly sentences confirming you updated ONLY ${dayLabel}'s Routine workout to focus on ${workoutOverride.primaryFocus} (without changing other days) and point to "Check out routine".`,
+            promptDirective: `\n[ROUTINE WORKOUT UPDATED FOR ${targetDateIso} ONLY — ALL OTHER DAYS LEFT UNTOUCHED]: Updated ${dayLabel}'s workout plan in Routine to focus on "${workoutOverride.primaryFocus}" (${workoutOverride.exercises.length} exercises). Do NOT print an exercise list or plan in chat — just confirm briefly and point to the "Check out routine" button opening ${targetDateIso}.`,
+            customStyleRule: `2. Reply in 1-2 short friendly sentences confirming you updated ONLY ${dayLabel}'s Routine workout to focus on ${workoutOverride.primaryFocus} (without changing other days) and point to "Check out routine". NEVER write a list of exercises or workout plan in chat.`,
           };
         }
 
@@ -615,10 +615,11 @@ export class CoachActionService {
             params.userId,
             targetDateIso
           );
-          const { workoutOverride, boostSummary, workoutActivity } =
+          const { workoutOverride, boostSummary } =
             await WorkoutPlanService.boostWorkoutIntensity({
               userId: params.userId,
               existingOverride: existingDaily?.workout_override,
+              persistGlobal: false,
             });
           const savedBoostRow = await RoutinePlanStoreService.saveDailyWorkoutOverride({
             userId: params.userId,
@@ -634,15 +635,14 @@ export class CoachActionService {
               todayIso,
               dailyPlans: { [targetDateIso]: savedBoostRow },
             },
-            workoutActivity: targetDateIso === todayIso ? workoutActivity : undefined,
             actionLink: {
               type: 'check_routine',
               label: 'Check out routine',
               targetDateIso,
               cardKind: 'workout',
             },
-            promptDirective: `\n[WORKOUT STRENGTH INCREASED FOR ${targetDateIso}]: ${boostSummary}`,
-            customStyleRule: `2. Reply in 1-2 short energetic sentences confirming you dialed up the strength & volume for ${targetDateIso === todayIso ? 'today' : targetDateIso} (${boostSummary}) and point to the "Check out routine" button.`,
+            promptDirective: `\n[WORKOUT STRENGTH INCREASED FOR ${targetDateIso} ONLY]: ${boostSummary}`,
+            customStyleRule: `2. Reply in 1-2 short energetic sentences confirming you dialed up the strength & volume for ${targetDateIso === todayIso ? 'today' : targetDateIso} in Routine (${boostSummary}) and point to the "Check out routine" button. NEVER list exercises in chat.`,
           };
         }
 
@@ -733,7 +733,6 @@ export class CoachActionService {
               todayIso,
               dailyPlans: { [targetDateIso]: savedMealRow },
             },
-            mealRecommendation: mealRec,
             profileUpdatePrompt,
             actionLink: {
               type: 'check_routine',
@@ -741,15 +740,115 @@ export class CoachActionService {
               targetDateIso,
               cardKind: 'food',
             },
-            promptDirective: `\n[FOOD ROUTINE CARD UPDATED FOR ${targetDateIso} (${mealMode}/${slotScope}) | DIET=${effectiveAppliedDiet}]: Added/updated dishes in Food card: ${generatedDishNames}. Reason: ${mealRec.subtitle}${profileUpdatePrompt ? ' ALSO ask the user if they want you to permanently update their profile diet preference to Non-Vegetarian (buttons attached).' : ''}`,
+            promptDirective: `\n[FOOD ROUTINE CARD UPDATED FOR ${targetDateIso} ONLY (${mealMode}/${slotScope}) | DIET=${effectiveAppliedDiet}]: Added/updated dishes directly inside the Routine Food card: ${generatedDishNames}. Reason: ${mealRec.subtitle}${profileUpdatePrompt ? ' ALSO ask the user if they want you to permanently update their profile diet preference to Non-Vegetarian (buttons attached).' : ''} Do NOT output a meal chart, table, or multi-day schedule in chat.`,
             customStyleRule: profileUpdatePrompt
-              ? `2. In 2 short sentences: confirm the Non-Vegetarian meals (${generatedDishNames}) are updated in today's Food Routine card AND ask if you should update their saved profile diet preference to Non-Vegetarian permanently.`
-              : `2. Reply in 1-2 short sentences confirming you added/updated (${generatedDishNames}) inside ${targetDateIso === todayIso ? "today's" : targetDateIso} Food Routine card & why they match body needs. Strictly follow ${effectiveAppliedDiet} and point to "Check out routine" — NEVER mention Workouts.`,
+              ? `2. In 2 short sentences: confirm the Non-Vegetarian meals (${generatedDishNames}) are updated in ${targetDateIso === todayIso ? "today's" : targetDateIso} Routine Food card AND ask if you should update their saved profile diet preference to Non-Vegetarian permanently. Never write a meal chart in chat.`
+              : `2. Reply in 1-2 short sentences confirming you updated ${targetDateIso === todayIso ? "today's" : targetDateIso} Routine Food card with (${generatedDishNames}) & why it matches their body needs/goal. Strictly follow ${effectiveAppliedDiet}, point to "Check out routine", and NEVER dump a meal plan/chart in chat or mention Workouts.`,
           };
         }
 
         case 'generate_weekly_plan': {
           RoutinePlanStoreService.assertEditablePlanDate(targetDateIso, todayIso);
+          const poolWk = SupabaseDb.getPool();
+          let currentDietWk = 'vegetarian';
+          if (poolWk) {
+            const pRes = await poolWk
+              .query(`SELECT diet_type FROM public.profiles WHERE id = $1 LIMIT 1;`, [params.userId])
+              .catch(() => ({ rows: [] }));
+            if (pRes.rows[0]?.diet_type) currentDietWk = String(pRes.rows[0].diet_type);
+          }
+          const wantsNonVegWk =
+            Boolean(params.dietOverride && /non.?veg/i.test(params.dietOverride)) ||
+            /\b(non[- ]?veg(?:etarian|iterian|eterian)?|chicken|fish|mutton|prawn|eggs?)\b/i.test(params.details || '');
+          const isCurrentlyVegWk = /^(vegetarian|vegan)$/i.test(currentDietWk.trim());
+          const weeklyDailyPlans: Record<string, RoutineDailyPlanRow> = {};
+
+          if (params.mealsOnly) {
+            const mealRec = await MealRecommendationService.generateMealRecommendation({
+              userId: params.userId,
+              userMessage: params.details || 'personalized high-protein weekly meals',
+              dietOverride: wantsNonVegWk ? 'non_vegetarian' : params.dietOverride,
+              slotOverride: 'full_day',
+              requestedCount: 6,
+            });
+            const mappedWkMeals = mealRec.meals.map((m) => ({
+              meal_id: m.id,
+              meal_type: m.mealType,
+              suggested_time: m.suggestedTime,
+              name: m.name,
+              description: m.description,
+              why_this_meal: m.whyChosen,
+              servings: m.servings,
+              ingredients: m.ingredients,
+              instructions: m.instructions,
+              nutrition: {
+                calories: m.calories,
+                protein_g: m.proteinGrams,
+                carbs_g: m.carbsGrams,
+                fat_g: m.fatGrams,
+                fiber_g: m.fiberGrams,
+              },
+            }));
+
+            for (let d = 0; d < 7; d++) {
+              const dateIso = RoutinePlanStoreService.addDaysToIso(todayIso, d);
+              const rotated =
+                mappedWkMeals.length > 0
+                  ? mappedWkMeals.map((_, idx) => mappedWkMeals[(idx + d) % mappedWkMeals.length])
+                  : [];
+              if (rotated.length > 0) {
+                weeklyDailyPlans[dateIso] = await RoutinePlanStoreService.saveDailyMealOverride({
+                  userId: params.userId,
+                  localDate: dateIso,
+                  todayIso,
+                  mode: 'all_day',
+                  meals: rotated,
+                  reason: mealRec.subtitle,
+                });
+              }
+            }
+
+            let wkProfilePrompt: ProfileUpdatePrompt | undefined;
+            if (wantsNonVegWk && isCurrentlyVegWk) {
+              pendingDietSwitches.set(params.userId, {
+                proposedDiet: 'non_vegetarian',
+                createdAt: Date.now(),
+              });
+              wkProfilePrompt = {
+                id: `prof_upd_${Date.now()}`,
+                field: 'diet_type',
+                proposedValue: 'non_vegetarian',
+                title: 'Switch diet preference to Non-Vegetarian?',
+                description: `Your profile is currently saved as ${currentDietWk}. Would you like me to permanently update your profile to Non-Vegetarian for future plans?`,
+                confirmLabel: 'Yes, Update Profile',
+                declineLabel: 'Keep Current',
+                status: 'pending',
+              };
+            }
+
+            const sampleDishes = mappedWkMeals.slice(0, 4).map((m) => m.name).join(', ');
+            return {
+              handled: true,
+              routineSyncNeeded: true,
+              routinePatch: {
+                todayIso,
+                dailyPlans: weeklyDailyPlans,
+              },
+              profileUpdatePrompt: wkProfilePrompt,
+              weeklyPlanGenerated: true,
+              actionLink: {
+                type: 'check_routine',
+                label: 'Check out routine',
+                targetDateIso: todayIso,
+                cardKind: 'food',
+              },
+              promptDirective: `\n[7-DAY WEEKLY RECOMMENDED DISHES UPDATED FOR ${todayIso}..+6d ONLY — WORKOUTS UNCHANGED]: Added dishes (${sampleDishes}) across all 7 days of Your Routine Food cards.${wkProfilePrompt ? ' ALSO ask if they want to switch their profile diet preference to Non-Vegetarian permanently.' : ''}`,
+              customStyleRule: wkProfilePrompt
+                ? `2. In 2 short sentences: confirm all 7 days of Routine Recommended dishes now feature (${sampleDishes}) AND ask if they want you to save Non-Vegetarian to their profile permanently. NEVER dump a meal chart in chat.`
+                : `2. Confirm in 1-2 sentences that you updated all 7 days of Recommended dishes in Your Routine (${sampleDishes}) without changing workouts, and point to "Check out routine".`,
+            };
+          }
+
           const masterRes = await MasterPlanService.generatePlan({
             userId: params.userId,
             mode: 'MEAL_AND_WORKOUT',
@@ -760,7 +859,6 @@ export class CoachActionService {
           const splits = ['push & core', 'pull & posture', 'legs & glutes', 'active yoga & mobility', 'upper strength', 'athletic conditioning & abs', 'stretching & recovery'];
           const mealsList = masterRes.masterPlan?.meal_plan?.meals || [];
           const weeklySchedule = masterRes.masterPlan?.workout_plan?.weekly_schedule || [];
-          const weeklyDailyPlans: Record<string, RoutineDailyPlanRow> = {};
 
           // Populate 7 forward days (Day 0..Day 6) with varied non-repeating dishes & split workouts
           for (let d = 0; d < 7; d++) {
@@ -801,7 +899,7 @@ export class CoachActionService {
               const genW = await WorkoutPlanService.generateRoutineWorkoutPayload({
                 userId: params.userId,
                 focusPrompt: `${splits[d % splits.length]} ${params.details || ''}`,
-                persistAsTodayWorkout: d === 0,
+                persistAsTodayWorkout: false,
                 source: 'plan_engine',
               }).catch(() => null);
               if (genW?.workoutOverride) {
@@ -823,15 +921,14 @@ export class CoachActionService {
               dailyPlans: weeklyDailyPlans,
             },
             weeklyPlanGenerated: true,
-            workoutActivity: masterRes.workoutActivity,
             actionLink: {
               type: 'check_routine',
               label: 'Check out routine',
               targetDateIso: todayIso,
               cardKind: 'food',
             },
-            promptDirective: `\n[7-DAY WEEKLY PLAN GENERATED & SAVED]: Personalized meals and 7-day rotating workouts are now populated across all upcoming days in Your Routine.`,
-            customStyleRule: `2. Confirm in 2 warm sentences that the complete fresh 7-day workout & nutrition plan is ready across Your Routine, mentioning why it fits their deficiencies/training balance.`,
+            promptDirective: `\n[7-DAY WEEKLY PLAN GENERATED & SAVED TO ROUTINE]: Personalized meals and 7-day rotating workouts are now populated across all upcoming days in Your Routine. Do NOT write out the 7-day plan in chat.`,
+            customStyleRule: `2. Confirm in 2 warm sentences that the complete fresh 7-day workout & nutrition plan is now saved across Your Routine (mentioning why it fits their deficiencies/training balance) and point to "Check out routine".`,
           };
         }
 
@@ -1346,19 +1443,27 @@ export class CoachActionService {
       };
     }
 
-    // 10. Full 7-day weekly plan overhaul (#4)
-    if (/\b(?:complete|entire|whole|full|fresh)\b.{0,20}\b(?:week|7[- ]?day|weekly)\b.{0,20}\b(?:plan|routine|schedule)\b|\b(?:new\s+plan\s+for\s+(?:the\s+)?(?:entire|whole)\s+week)\b/i.test(lower)) {
+    // 10. Full 7-day weekly plan overhaul OR weekly diet updates ("add some heigh protien non veg diets into the weekly plan")
+    const isWeeklyMealsOnlyAsk =
+      /\b(?:week|7[- ]?day|weekly)\b/i.test(lower) &&
+      /\b(?:diets?|meals?|foods?|dishes?|nutrition)\b/i.test(lower) &&
+      !/\b(?:workouts?|exercises?|training|complete|entire|whole|full)\b/i.test(lower);
+    if (
+      isWeeklyMealsOnlyAsk ||
+      /\b(?:complete|entire|whole|full|fresh)\b.{0,20}\b(?:week|7[- ]?day|weekly)\b.{0,20}\b(?:plan|routine|schedule)\b|\b(?:new\s+plan\s+for\s+(?:the\s+)?(?:entire|whole)\s+week)\b/i.test(lower)
+    ) {
       return this.executeRoutineMutation({
         userId: params.userId,
         actionType: 'generate_weekly_plan',
         targetDateHint: dateHint,
+        mealsOnly: isWeeklyMealsOnlyAsk,
         details: msg,
       });
     }
 
-    // 10b. Anaphoric "update it in routine" / "add it to my routine" / "put that in routine"
+    // 10b. Anaphoric "update it in routine" / "add the diets to my routine plan" / "add it to my routine"
     if (
-      /^\s*(?:please\s+|can\s+you\s+)?(?:update|add|put|save|sync|apply|set|keep|make)\s+(?:it|this|that|those|them)\s+(?:in|to|into|on)\s+(?:my\s+)?(?:today['’]?s?\s+|tomorrow['’]?s?\s+|tommorow['’]?s?\s+)?(?:routine|plan|card)\b/i.test(lower) ||
+      /^\s*(?:please\s+|can\s+you\s+)?(?:update|add|put|save|sync|apply|set|keep|make)\s+(?:it|this|that|those|them|(?:the\s+|these\s+|those\s+)?(?:diets?|meals?|foods?|dishes?|fruits?|workouts?|exercises?))\s+(?:in|to|into|on)\s+(?:my\s+)?(?:today['’]?s?\s+|tomorrow['’]?s?\s+|tommorow['’]?s?\s+)?(?:routine|plan)(?:\s+plan)?\b/i.test(lower) ||
       /^\s*(?:update|apply|sync|save)\s+(?:in|to)\s+(?:my\s+)?routine\b/i.test(lower)
     ) {
       const recentTurns = (params.cleanHistory || [])
@@ -1368,21 +1473,23 @@ export class CoachActionService {
       const { hint: histDateHint } = extractDateHintFromText(recentTurns);
       const resolvedHint = dateHint || histDateHint;
 
-      if (/\b(fruit|fruits|papaya|apple|banana|berry|meal|breakfast|lunch|dinner|snack|diet|oats|paneer|salad|chilla|food|dish)\b/i.test(recentTurns)) {
-        const additiveFood = /\b(fruit|fruits|papaya|apple|banana|berry|add|include|suggest|extra)\b/i.test(recentTurns);
-        return this.executeRoutineMutation({
-          userId: params.userId,
-          actionType: 'update_meals',
-          targetDateHint: resolvedHint,
-          mergeItems: additiveFood,
-          details: `${msg} | context: ${recentTurns.slice(-300)}`,
-        });
-      }
-      if (/\b(workout|exercise|training|abs|back|chest|legs|biceps|triceps|shoulders|yoga|stretch|strength)\b/i.test(recentTurns)) {
+      if (/\b(workouts?|exercises?|training|abs|back|chest|legs?|biceps?|triceps?|shoulders?|yoga|stretch|strength)\b/i.test(`${lower} ${recentTurns}`) && !/\b(diets?|meals?|foods?|fruits?|dishes?|non[- ]?veg|prot[ei]+n)\b/i.test(lower)) {
         return this.executeRoutineMutation({
           userId: params.userId,
           actionType: 'update_workout',
           targetDateHint: resolvedHint,
+          details: `${msg} | context: ${recentTurns.slice(-300)}`,
+        });
+      }
+      if (/\b(diets?|meals?|foods?|dishes?|fruits?|papaya|apple|banana|berry|breakfasts?|lunches?|dinners?|snacks?|oats|paneer|chicken|eggs?|fish|non[- ]?veg|prot[ei]+n)\b/i.test(`${lower} ${recentTurns}`)) {
+        const additiveOnlyFruit =
+          !/\b(diets?|meals?|non[- ]?veg|prot[ei]+n)\b/i.test(lower) &&
+          /\b(fruit|fruits|papaya|apple|banana|berry|extra)\b/i.test(`${lower} ${recentTurns}`);
+        return this.executeRoutineMutation({
+          userId: params.userId,
+          actionType: 'update_meals',
+          targetDateHint: resolvedHint,
+          mergeItems: additiveOnlyFruit,
           details: `${msg} | context: ${recentTurns.slice(-300)}`,
         });
       }
@@ -1398,9 +1505,16 @@ export class CoachActionService {
       });
     }
 
-    // 12. Change workout plan for specific date / focus (#1, #6, #9, plus "turn my tommorow's workout to back focused", "plan my tommorow's workout to be back focused in routine section")
+    const isPurePainOrFormQuestion =
+      (/\b(pain|hurt|hurts|hurting|ache|aching|injur\w*|sore|stiff|dard|takleef)\b/i.test(lower) &&
+        !/\b(change|update|modify|turn|plan|focus|set|customize|tailor|build|create|generate|give|suggest|recommend|workout\s+plan)\b/i.test(lower)) ||
+      /^\s*(?:how\s+(?:to|do\s+i)|what\s+is\s+(?:the\s+)?proper|is\s+\w+\s+safe|why\s+does)\b/i.test(lower);
+
+    // 12. Workout / Exercise routine plan updates (#1, #6, #9, plus noun-phrase requests like "abs workout", "back focused workout")
     if (
-      /\b(?:change|update|modify|switch|make|turn|plan|focus|set|customize|tailor|build)\b.{0,55}\b(?:workout|exercise|training)\b|\b(?:tomorrow|tmrw|tommorow|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:'s|’s)?\s+(?:workout|exercise)\b|\bworkout\s+(?:plan\s+)?for\s+(?:tomorrow|tmrw|tommorow|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(lower)
+      !isPurePainOrFormQuestion &&
+      (/\b(?:change|update|modify|switch|make|turn|plan|focus|set|customize|tailor|build|create|generate|give|suggest|recommend|add)\b.{0,55}\b(?:workouts?|exercises?|training|yoga|stretching|abs|core|back|chest|legs?|arms?|biceps?|triceps?|shoulders?)\b|\b(?:tomorrow|tmrw|tommorow|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:'s|’s)?\s+(?:workouts?|exercises?|training)\b|\b(?:workouts?|exercises?)\s+(?:plan|routine|for)\b|\b(?:back|abs|core|chest|leg|legs|arm|arms|biceps?|triceps?|shoulder|shoulders|full\s*body|upper\s*body|lower\s*body|muscle\s+gain|fat\s+loss)\s+(?:focused\s+)?(?:workouts?|exercises?|routine)\b/i.test(lower)) &&
+      !/\b(meals?|breakfasts?|lunches?|dinners?|snacks?|diets?|foods?|dishes?|fruits?)\b/i.test(lower)
     ) {
       return this.executeRoutineMutation({
         userId: params.userId,
@@ -1410,12 +1524,20 @@ export class CoachActionService {
       });
     }
 
-    // 13. Change or add recommended meals / fruits (full day #2, breakfast/slot #3, additive fruits, non-veg #5, or past-date #9)
+    const isPastFoodIntakeOrQA =
+      /\b(?:i\s+(?:just\s+)?(?:ate|eaten|had|finished|consumed|drank|took|grabbed)|already\s+(?:ate|had)|forgot\s+to\s+log|forget\s+to\s+log|maine\s+.*?(?:khaya|khayi|khaye|piya|liya)|slept\s+(?:from|at)|woke\s+up|soya\s+tha|log\s+(?:this|my|a|the)\s+(?:meal|food|breakfast|lunch|dinner|snack|apple|banana|fruit))\b/i.test(lower) ||
+      /^\s*(?:how\s+many|how\s+much|kitn[aei]|is\s+\w+\s+good|are\s+\w+\s+good|can\s+i\s+eat|why\s+(?:do|should)|what\s+(?:is|are)\s+the\s+(?:calories|protein|carbs|benefits)|what\s+should\s+i\s+avoid)\b/i.test(lower) ||
+      /\b(whey|creatine|protein\s+powder|supplement|medicine|tablet|dosage|prescription|lab\s+report)\b/i.test(lower);
+
+    // 13. Food / Meal / Diet / Fruit updates directly into Routine Food card (supports plural "diets", typos like "heigh protien", etc.)
     const isAdditiveFoodRequest =
-      /\b(?:suggest|add|include|put|recommend)\b.{0,45}\b(?:fruit|fruits|berry|berries|dish|dishes|snack|salad|protein|option|options)\b.{0,35}\b(?:meal|meals|diet|routine|plan|today|tomorrow|tmrw|tommorow|breakfast|lunch|dinner|snack)\b/i.test(lower);
+      (/\b(?:suggest|add|include|put|recommend)\b.{0,45}\b(?:fruits?|berries|papaya|apple|banana|salad|smoothies?)\b.{0,40}\b(?:meals?|diets?|routine|plan|today|tomorrow|tmrw|tommorow|breakfast|lunch|dinner|snack)?\b/i.test(lower) ||
+        /^\s*(?:suggest|add|include)\s+(?:me\s+)?(?:some\s+)?(?:more\s+)?(?:fruits?|berries|salads?)\b/i.test(lower)) &&
+      !/\b(diets?|meals?|non[- ]?veg|prot[ei]+n)\b/i.test(lower);
     if (
-      isAdditiveFoodRequest ||
-      /\b(?:change|update|replace|swap|refresh|give|switch|set|suggest|add|include|modify)\b.{0,50}\b(?:meal|meals|breakfast|lunch|dinner|snack|diet\s*plan|meal\s*plan|food\s*recomm?[ae]nd\w*|recomm?[ae]nd\w*\s+food|fruits?)\b|\b(?:non[- ]?veg\w*\s+diet\s+plan|give\s+me\s+(?:a\s+)?non[- ]?veg\w*)\b/i.test(lower)
+      !isPastFoodIntakeOrQA &&
+      (isAdditiveFoodRequest ||
+        /\b(?:change|update|replace|swap|refresh|give|switch|set|suggest|add|include|modify|build|create|make|plan|prepare|generate)\b.{0,65}\b(?:meals?|breakfasts?|lunches?|dinners?|snacks?|diets?(?:\s+plans?)?|meal\s*plans?|foods?(?:\s+recomm?[ae]nd\w*)?|dishes?|recomm?[ae]nd\w*\s+(?:foods?|dishes?|meals?)|fruits?)\b|\b(?:meals?|diets?|foods?|breakfasts?|lunches?|dinners?|snacks?|dishes?)\s+(?:plans?|ideas?|options?|recomm?[ae]nd\w*)\b|\b(?:h[ie]+gh[- ]?prot[ei]+n|muscle\s*gain|weight\s*loss|fat\s*loss|healthy)\b.{0,25}\b(?:meals?|diets?|breakfasts?|lunches?|dinners?|snacks?|foods?|dishes?)\b|\b(?:non[- ]?veg\w*\s+diets?(?:\s+plans?)?|give\s+me\s+(?:a\s+)?non[- ]?veg\w*)\b/i.test(lower))
     ) {
       return this.executeRoutineMutation({
         userId: params.userId,

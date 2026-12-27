@@ -274,6 +274,8 @@ interface AppContextType {
   metricsStatus: DataSyncStatus;
   fetchActivePlan: () => Promise<void>;
   openActivityDetail: () => void;
+  routineLaunchSession: ActivitySession | null;
+  openRoutineWorkoutSession: (session: ActivitySession) => void;
   openWorkoutActivity: (workout: WorkoutActivityData, autoLaunch?: boolean) => void;
   swapWorkoutExercise: (workoutId: string, exerciseIndex: number) => Promise<WorkoutActivityData | null>;
   completeActiveWorkout: (workoutActivityId?: string) => Promise<void>;
@@ -468,6 +470,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activitiesStatus, setActivitiesStatus] = useState<DataSyncStatus>('loading');
   const [featuredWorkout, setFeaturedWorkout] = useState<ActivitySession | null>(null);
   const [featuredWorkoutStatus, setFeaturedWorkoutStatus] = useState<DataSyncStatus>('loading');
+  const [routineLaunchSession, setRoutineLaunchSession] = useState<ActivitySession | null>(null);
   const [activeMasterPlan, setActiveMasterPlan] = useState<MasterPlanDetails | null>(null);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState<boolean>(false);
   const [latestWorkoutActivity, setLatestWorkoutActivity] = useState<WorkoutActivityData | null>(null);
@@ -1063,6 +1066,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } else {
       navManagerRef.current.dismissAllModals();
       setActiveModalState(null);
+      setRoutineLaunchSession(null);
     }
   };
 
@@ -1405,6 +1409,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return { session, item };
   }, []);
+
+  const openRoutineWorkoutSession = useCallback(
+    (session: ActivitySession) => {
+      setRoutineLaunchSession(session);
+      setActiveModal('activity_session');
+    },
+    [setActiveModal]
+  );
 
   const openWorkoutActivity = useCallback((workout: WorkoutActivityData, autoLaunch = true) => {
     const { session, item } = workoutToSessionAndItem(workout);
@@ -3796,6 +3808,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         metricsStatus,
         fetchActivePlan,
         openActivityDetail: () => setActiveModal('activity_detail'),
+        routineLaunchSession,
+        openRoutineWorkoutSession,
         openWorkoutActivity,
         swapWorkoutExercise,
         completeActiveWorkout,

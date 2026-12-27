@@ -64,6 +64,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   const insets = useSafeAreaInsets();
   const {
     featuredWorkout,
+    routineLaunchSession,
     setActiveModal,
     toggleActivityCompletion,
     completeActiveWorkout,
@@ -127,7 +128,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     return mockFeaturedWorkout;
   }, [currentMood]);
 
-  const activeWorkout = featuredWorkout || fallbackWorkout;
+  const activeWorkout = routineLaunchSession || featuredWorkout || fallbackWorkout;
   const rawSteps = useMemo<ActivitySessionStep[]>(
     () => activeWorkout.steps || [],
     [activeWorkout.steps]

@@ -218,17 +218,17 @@ export class RoutinePlanStoreService {
       ? [...existing!.recommended_meals]
       : [];
 
-    // Seed non-edited slots from active MasterPlan when partially modifying a day (#3 or additive fruit/dish merge)
+    // Seed non-edited slots from active health_plans when partially modifying a day (#3 or additive fruit/dish merge)
     const poolForSeed = SupabaseDb.getPool();
     if ((mode === 'single_slot' || mode === 'merge_items') && baseRecommended.length === 0 && poolForSeed) {
       try {
-        const mpRes = await poolForSeed.query(
-          `SELECT plan_json FROM public.master_plans
+        const hpRes = await poolForSeed.query(
+          `SELECT plan_details FROM public.health_plans
            WHERE user_id = $1 AND status = 'active'
-           ORDER BY updated_at DESC LIMIT 1;`,
+           ORDER BY version_number DESC LIMIT 1;`,
           [userId]
         );
-        const masterMeals = mpRes.rows[0]?.plan_json?.meal_plan?.meals;
+        const masterMeals = hpRes.rows[0]?.plan_details?.meal_plan?.meals;
         if (Array.isArray(masterMeals) && masterMeals.length > 0) {
           baseRecommended = [...masterMeals];
           for (const mm of masterMeals) {
