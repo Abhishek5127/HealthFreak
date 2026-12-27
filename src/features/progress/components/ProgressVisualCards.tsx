@@ -45,7 +45,6 @@ import {
 } from '../progressAnalytics';
 import type { ProgressThemePalette } from '../progressThemes';
 
-const ROUTINE_ACTIVITY_BG = require('../../../../assets/images/routine_activity_bg.jpg');
 const SLEEP_MOON_IMAGE = require('../../../../assets/images/sleep_moon.png');
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
@@ -197,7 +196,7 @@ function cardElevation(theme: ProgressThemePalette) {
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: theme.cardShadowOpacity,
     shadowRadius: theme.cardShadowRadius,
-    elevation: theme.isLightScreen ? 5 : 8,
+    elevation: 8,
   };
 }
 
@@ -229,7 +228,7 @@ export const ProgressSectionHeading: React.FC<{
 );
 
 /* -------------------------------------------------------------------------- */
-/* 1. Hero Consistency & Streak Card                                          */
+/* 1. Hero Consistency & Streak Card (Botanical Canopy + Diagonal Coral Glow) */
 /* -------------------------------------------------------------------------- */
 
 export const HeroConsistencyCard: React.FC<{
@@ -242,134 +241,11 @@ export const HeroConsistencyCard: React.FC<{
   const [selectedIdx, setSelectedIdx] = useState<number>(Math.max(0, visibleDots.length - 1));
   const focusedDay = visibleDots[selectedIdx] || visibleDots[visibleDots.length - 1];
 
-  const innerContent = (
-    <View style={styles.orangeHeroContent}>
-      {!theme.heroUseRibbon ? (
-        <View style={styles.heroNonRibbonTopRow}>
-          <View style={styles.badgeRow}>
-            <Flame
-              size={14}
-              color={theme.id === 'botanical_green' ? '#FF715F' : '#FF5E1A'}
-              fill={theme.id === 'botanical_green' ? '#FF715F' : '#FF5E1A'}
-            />
-            <Text style={[styles.nonRibbonEyebrow, { color: theme.heroBodyColor }]}>
-              CONSISTENCY &amp; STREAK
-            </Text>
-          </View>
-          <View style={[styles.obsidianChip, { backgroundColor: theme.heroBadgeBg, borderWidth: 1, borderColor: theme.heroBadgeBorder }]}>
-            <Text style={[styles.obsidianChipText, { color: theme.heroBadgeNumColor }]}>
-              {consistency.streakDays} Day{consistency.streakDays === 1 ? '' : 's'}
-            </Text>
-          </View>
-        </View>
-      ) : null}
-
-      <View style={styles.heroSplitRow}>
-        <View style={{ flex: 1, paddingRight: 12 }}>
-          <Text style={[styles.heroHeadlineSerif, { color: theme.heroHeadlineColor }]}>
-            {consistency.streakDays > 0
-              ? `${consistency.streakDays}-Day Momentum`
-              : 'Start Your Streak'}
-          </Text>
-          <Text style={[styles.heroBodyCopy, { color: theme.heroBodyColor }]}>
-            {consistency.streakDays > 0
-              ? `${consistency.activeDaysCount} active days in this ${data.horizon.days}d window · ${consistency.periodAvgPct}% avg adherence.`
-              : "Complete today's core sessions to lock in day one."}
-          </Text>
-        </View>
-
-        <View
-          style={[
-            styles.scoreSquareBadge,
-            {
-              backgroundColor: theme.heroBadgeBg,
-              borderColor: theme.heroBadgeBorder,
-            },
-          ]}
-        >
-          <Text
-            style={[styles.scoreHeroNum, { color: theme.heroBadgeNumColor }]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-          >
-            {consistency.todayPct}%
-          </Text>
-          <Text style={[styles.scoreHeroLbl, { color: theme.heroBadgeLblColor }]}>TODAY</Text>
-        </View>
-      </View>
-
-      <View style={styles.heroDotsFooter}>
-        <View style={styles.dotsRowCompact}>
-          {visibleDots.map((d, idx) => {
-            const isSelected = idx === selectedIdx;
-            const filled = d.pct > 0;
-            return (
-              <Pressable
-                key={d.dateIso}
-                onPress={() => {
-                  playWatchTickSound();
-                  setSelectedIdx(idx);
-                }}
-                style={styles.dotTapCol}
-              >
-                <View
-                  style={[
-                    styles.orbDot,
-                    {
-                      backgroundColor: filled
-                        ? d.pct >= 80
-                          ? theme.heroDotStrongBg
-                          : theme.heroDotFilledBg
-                        : theme.heroDotIdleBg,
-                      borderColor: isSelected
-                        ? theme.heroDotRingColor
-                        : filled
-                        ? theme.heroDotStrongBg
-                        : theme.heroDotIdleBorder,
-                      borderWidth: isSelected ? 2 : 1.5,
-                    },
-                  ]}
-                />
-                <Text
-                  style={[
-                    styles.orbLbl,
-                    { color: theme.heroBodyColor },
-                    isSelected && { fontFamily: Typography.fontFamilies.sansBold, color: theme.heroHeadlineColor },
-                  ]}
-                >
-                  {d.dayShort.slice(0, 1)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <Pressable
-          onPress={onAskCoach}
-          style={({ pressed }) => [
-            styles.obsidianActionPill,
-            { backgroundColor: theme.heroCtaBg },
-            pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
-          ]}
-        >
-          <Text style={[styles.obsidianActionText, { color: theme.heroCtaText }]}>Coach Review</Text>
-          <ArrowUpRight size={13} color={theme.heroCtaText} strokeWidth={2.4} />
-        </Pressable>
-      </View>
-
-      <Text style={[styles.focusedCaptionLight, { color: theme.heroBodyColor, borderTopColor: theme.heroFooterRuleColor }]}>
-        {focusedDay
-          ? `${focusedDay.dateLabel} · ${focusedDay.completedCount}/${focusedDay.totalCount} sessions (${focusedDay.pct}%)`
-          : `${consistency.todayDone}/${consistency.todayTotal} sessions completed today`}
-      </Text>
-    </View>
-  );
-
   return (
     <View style={cardElevation(theme)}>
       <View
         style={[
-          styles.orangeHeroCard,
+          styles.heroCardFrame,
           {
             backgroundColor: theme.heroCardBg,
             borderColor: theme.heroBorderColor,
@@ -377,46 +253,155 @@ export const HeroConsistencyCard: React.FC<{
           },
         ]}
       >
-        {theme.heroGradient ? (
-          <LinearGradient
-            colors={theme.heroGradient}
-            start={{ x: 1, y: 1 }}
-            end={{ x: 0, y: 0 }}
-            style={StyleSheet.absoluteFill}
-          />
-        ) : null}
+        <LinearGradient
+          colors={theme.heroGradient}
+          start={{ x: 1, y: 1 }}
+          end={{ x: 0, y: 0 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <LinearGradient
+          colors={['rgba(255, 113, 95, 0.20)', 'rgba(234, 214, 111, 0.08)', 'transparent']}
+          start={{ x: 1, y: 1 }}
+          end={{ x: 0.2, y: 0.1 }}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
 
-        {theme.id === 'botanical_green' ? (
-          <LinearGradient
-            colors={['rgba(255, 113, 95, 0.20)', 'rgba(234, 214, 111, 0.08)', 'transparent']}
-            start={{ x: 1, y: 1 }}
-            end={{ x: 0.2, y: 0.1 }}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
-        ) : null}
-
-        {theme.heroUseRibbon ? (
-          <View style={[styles.orangeRibbonHeader, { backgroundColor: theme.heroRibbonBg }]}>
+        <View style={styles.heroCardBody}>
+          <View style={styles.heroTopEyebrowRow}>
             <View style={styles.badgeRow}>
-              <Flame
-                size={15}
-                color={theme.heroRibbonText}
-                fill={theme.heroRibbonText}
-              />
-              <Text style={[styles.orangeRibbonTitle, { color: theme.heroRibbonText }]}>
-                Consistency &amp; Streak
+              <Flame size={14} color="#FF715F" fill="#FF715F" />
+              <Text style={[styles.eyebrowCapsText, { color: theme.heroBodyColor }]}>
+                CONSISTENCY &amp; STREAK
               </Text>
             </View>
-            <View style={styles.obsidianChip}>
-              <Text style={styles.obsidianChipText}>
+            <View
+              style={[
+                styles.streakBadgePill,
+                {
+                  backgroundColor: theme.heroBadgeBg,
+                  borderColor: theme.heroBadgeBorder,
+                },
+              ]}
+            >
+              <Text style={[styles.streakBadgeText, { color: theme.heroBadgeNumColor }]}>
                 {consistency.streakDays} Day{consistency.streakDays === 1 ? '' : 's'}
               </Text>
             </View>
           </View>
-        ) : null}
 
-        {innerContent}
+          <View style={styles.heroSplitRow}>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={[styles.heroHeadlineSerif, { color: theme.heroHeadlineColor }]}>
+                {consistency.streakDays > 0
+                  ? `${consistency.streakDays}-Day Momentum`
+                  : 'Start Your Streak'}
+              </Text>
+              <Text style={[styles.heroBodyCopy, { color: theme.heroBodyColor }]}>
+                {consistency.streakDays > 0
+                  ? `${consistency.activeDaysCount} active days in this ${data.horizon.days}d window · ${consistency.periodAvgPct}% avg adherence.`
+                  : "Complete today's core sessions to lock in day one."}
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.scoreSquareBadge,
+                {
+                  backgroundColor: theme.heroBadgeBg,
+                  borderColor: theme.heroBadgeBorder,
+                },
+              ]}
+            >
+              <Text
+                style={[styles.scoreHeroNum, { color: theme.heroBadgeNumColor }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {consistency.todayPct}%
+              </Text>
+              <Text style={[styles.scoreHeroLbl, { color: theme.heroBadgeLblColor }]}>TODAY</Text>
+            </View>
+          </View>
+
+          <View style={styles.heroDotsFooter}>
+            <View style={styles.dotsRowCompact}>
+              {visibleDots.map((d, idx) => {
+                const isSelected = idx === selectedIdx;
+                const filled = d.pct > 0;
+                return (
+                  <Pressable
+                    key={d.dateIso}
+                    onPress={() => {
+                      playWatchTickSound();
+                      setSelectedIdx(idx);
+                    }}
+                    style={styles.dotTapCol}
+                  >
+                    <View
+                      style={[
+                        styles.orbDot,
+                        {
+                          backgroundColor: filled
+                            ? d.pct >= 80
+                              ? theme.heroDotStrongBg
+                              : theme.heroDotFilledBg
+                            : theme.heroDotIdleBg,
+                          borderColor: isSelected
+                            ? theme.heroDotRingColor
+                            : filled
+                            ? theme.heroDotStrongBg
+                            : theme.heroDotIdleBorder,
+                          borderWidth: isSelected ? 2 : 1.5,
+                        },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.orbLbl,
+                        { color: theme.heroBodyColor },
+                        isSelected && {
+                          fontFamily: Typography.fontFamilies.sansBold,
+                          color: theme.heroHeadlineColor,
+                        },
+                      ]}
+                    >
+                      {d.dayShort.slice(0, 1)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Pressable
+              onPress={onAskCoach}
+              style={({ pressed }) => [
+                styles.heroCtaPill,
+                { backgroundColor: theme.heroCtaBg },
+                pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
+              ]}
+            >
+              <Text style={[styles.heroCtaText, { color: theme.heroCtaText }]}>
+                Coach Review
+              </Text>
+              <ArrowUpRight size={13} color={theme.heroCtaText} strokeWidth={2.4} />
+            </Pressable>
+          </View>
+
+          <Text
+            style={[
+              styles.focusedCaption,
+              {
+                color: theme.heroBodyColor,
+                borderTopColor: theme.heroFooterRuleColor,
+              },
+            ]}
+          >
+            {focusedDay
+              ? `${focusedDay.dateLabel} · ${focusedDay.completedCount}/${focusedDay.totalCount} sessions (${focusedDay.pct}%)`
+              : `${consistency.todayDone}/${consistency.todayTotal} sessions completed today`}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -452,7 +437,7 @@ export const ActivityTrendCard: React.FC<{
     <View style={cardElevation(theme)}>
       <View
         style={[
-          styles.darkPhotoCard,
+          styles.botanicalCard,
           {
             backgroundColor: theme.activityCardBg,
             borderColor: theme.activityBorderColor,
@@ -460,34 +445,26 @@ export const ActivityTrendCard: React.FC<{
           },
         ]}
       >
-        {theme.activityUsePhotoBg ? (
-          <>
-            <Image source={ROUTINE_ACTIVITY_BG} style={StyleSheet.absoluteFill} contentFit="cover" />
-            <LinearGradient
-              colors={['rgba(5,6,8,0.52)', 'rgba(5,6,8,0.74)', 'rgba(5,6,8,0.94)']}
-              locations={[0, 0.42, 1]}
-              style={StyleSheet.absoluteFill}
-            />
-          </>
-        ) : null}
-
-        <View style={styles.darkHeaderRow}>
+        <View style={styles.cardHeaderRow}>
           <View>
             <Text
-              style={[styles.darkMetricHuge, { color: theme.activityTextPrimary }]}
+              style={[styles.cardMetricHuge, { color: theme.activityTextPrimary }]}
               numberOfLines={1}
               adjustsFontSizeToFit
             >
               {activity.todaySteps.toLocaleString()}
-              <Text style={[styles.darkMetricUnit, { color: theme.activityTextMuted }]}> today</Text>
+              <Text style={[styles.cardMetricUnit, { color: theme.activityTextMuted }]}>
+                {' '}
+                today
+              </Text>
             </Text>
-            <Text style={[styles.darkSubLine, { color: theme.activityTextMuted }]}>
+            <Text style={[styles.cardSubLine, { color: theme.activityTextMuted }]}>
               {activity.totalSteps.toLocaleString()} steps total · Avg {activity.avgSteps.toLocaleString()}/day
             </Text>
           </View>
           <View
             style={[
-              styles.coralDarkPill,
+              styles.statusPillBadge,
               {
                 backgroundColor: theme.activityPillBg,
                 borderColor: theme.activityPillBorder,
@@ -495,7 +472,7 @@ export const ActivityTrendCard: React.FC<{
             ]}
           >
             <Zap size={12} color={theme.activityStroke} fill={theme.activityStroke} />
-            <Text style={[styles.coralDarkPillText, { color: theme.activityPillText }]}>
+            <Text style={[styles.statusPillText, { color: theme.activityPillText }]}>
               {activity.totalBurnKcal.toLocaleString()} kcal
             </Text>
           </View>
@@ -504,12 +481,12 @@ export const ActivityTrendCard: React.FC<{
         <View style={styles.chartCenterBox}>
           <Svg width={chartW} height={chartH}>
             <Defs>
-              <SvgLinearGradient id={`actStructGrad_${theme.id}`} x1="0" y1="0" x2="0" y2="1">
+              <SvgLinearGradient id="actGreenGrad" x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0%" stopColor={theme.activityStroke} stopOpacity="0.42" />
                 <Stop offset="100%" stopColor={theme.activityStroke} stopOpacity="0" />
               </SvgLinearGradient>
             </Defs>
-            {areaPath ? <Path d={areaPath} fill={`url(#actStructGrad_${theme.id})`} /> : null}
+            {areaPath ? <Path d={areaPath} fill="url(#actGreenGrad)" /> : null}
             {linePath ? (
               <Path
                 d={linePath}
@@ -537,7 +514,7 @@ export const ActivityTrendCard: React.FC<{
           </Svg>
         </View>
 
-        <View style={styles.darkBarsSelectorRow}>
+        <View style={styles.daySelectorRow}>
           {displaySeries.slice(-7).map((pt, sIdx) => {
             const actualIdx = Math.max(0, displaySeries.length - 7) + sIdx;
             const isSel = actualIdx === selectedIdx;
@@ -549,7 +526,7 @@ export const ActivityTrendCard: React.FC<{
                   setSelectedIdx(actualIdx);
                 }}
                 style={[
-                  styles.miniDayChipDark,
+                  styles.miniDayChip,
                   { backgroundColor: isSel ? theme.activityChipActiveBg : theme.activityChipBg },
                 ]}
               >
@@ -572,7 +549,7 @@ export const ActivityTrendCard: React.FC<{
         </View>
 
         <View style={[styles.cardBottomActionBar, { borderTopColor: theme.activityRuleColor }]}>
-          <Text style={[styles.darkSubLine, { color: theme.activityTextMuted }]} numberOfLines={1}>
+          <Text style={[styles.cardSubLine, { color: theme.activityTextMuted }]} numberOfLines={1}>
             {focusedPt
               ? `${focusedPt.dateLabel}: ${focusedPt.steps.toLocaleString()} steps · ${focusedPt.kcal} kcal`
               : `Peak ${activity.bestDaySteps.toLocaleString()} (${activity.bestDayLabel})`}
@@ -580,12 +557,12 @@ export const ActivityTrendCard: React.FC<{
           <Pressable
             onPress={onOpenDetailedLog}
             style={({ pressed }) => [
-              styles.whiteActionPill,
+              styles.solidActionPill,
               { backgroundColor: theme.activityCtaBg },
               pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
             ]}
           >
-            <Text style={[styles.whiteActionPillText, { color: theme.activityCtaText }]}>
+            <Text style={[styles.solidActionPillText, { color: theme.activityCtaText }]}>
               Detailed Log
             </Text>
             <ArrowUpRight size={13} color={theme.activityCtaText} strokeWidth={2.4} />
@@ -612,10 +589,6 @@ export const NutritionInsightsCard: React.FC<{
   const cPct = Math.round((nutrition.avgCarbsG / macroTotalG) * 100);
   const fPct = Math.max(0, 100 - pPct - cPct);
 
-  const ruleColor = theme.id === 'swiss_print' ? '#E4E4E7' : 'rgba(255, 255, 255, 0.1)';
-  const topFoodPanelBg =
-    theme.id === 'swiss_print' ? '#F4F4F5' : 'rgba(255, 255, 255, 0.07)';
-
   return (
     <View style={cardElevation(theme)}>
       <LinearGradient
@@ -623,27 +596,27 @@ export const NutritionInsightsCard: React.FC<{
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[
-          styles.darkGradientCard,
+          styles.botanicalCard,
           {
             borderColor: theme.nutritionBorderColor,
             borderWidth: theme.nutritionBorderWidth,
           },
         ]}
       >
-        <View style={styles.darkHeaderRow}>
+        <View style={styles.cardHeaderRow}>
           <View>
             <Text
-              style={[styles.darkMetricHuge, { color: theme.nutritionTextPrimary }]}
+              style={[styles.cardMetricHuge, { color: theme.nutritionTextPrimary }]}
               numberOfLines={1}
               adjustsFontSizeToFit
             >
               {nutrition.avgCalories.toLocaleString()}
-              <Text style={[styles.darkMetricUnit, { color: theme.nutritionTextMuted }]}>
+              <Text style={[styles.cardMetricUnit, { color: theme.nutritionTextMuted }]}>
                 {' '}
                 kcal/day
               </Text>
             </Text>
-            <Text style={[styles.darkSubLine, { color: theme.nutritionTextMuted }]}>
+            <Text style={[styles.cardSubLine, { color: theme.nutritionTextMuted }]}>
               {nutrition.daysTracked > 0
                 ? `${nutrition.daysTracked} day${nutrition.daysTracked > 1 ? 's' : ''} verified in ${data.horizon.days}d window`
                 : 'Log meals with AI scanner to unlock nutrition trends'}
@@ -651,7 +624,7 @@ export const NutritionInsightsCard: React.FC<{
           </View>
           <View
             style={[
-              styles.emeraldDarkPill,
+              styles.statusPillBadge,
               {
                 backgroundColor: theme.nutritionBadgeBg,
                 borderColor: theme.nutritionBadgeBorder,
@@ -659,7 +632,7 @@ export const NutritionInsightsCard: React.FC<{
             ]}
           >
             <Utensils size={11} color={theme.nutritionBadgeText} />
-            <Text style={[styles.emeraldDarkPillText, { color: theme.nutritionBadgeText }]}>
+            <Text style={[styles.statusPillText, { color: theme.nutritionBadgeText }]}>
               {nutrition.coveragePct}% Logged
             </Text>
           </View>
@@ -669,11 +642,7 @@ export const NutritionInsightsCard: React.FC<{
           <View
             style={[
               styles.macroTileBox,
-              {
-                backgroundColor: theme.nutritionTileBg,
-                borderColor: theme.nutritionTileBorder,
-                borderWidth: theme.nutritionTileBorder === 'transparent' ? 0 : 1,
-              },
+              { backgroundColor: theme.nutritionTileBg, borderColor: theme.nutritionTileBorder },
             ]}
           >
             <Text style={[styles.macroTileVal, { color: theme.nutritionTextPrimary }]}>
@@ -684,11 +653,7 @@ export const NutritionInsightsCard: React.FC<{
           <View
             style={[
               styles.macroTileBox,
-              {
-                backgroundColor: theme.nutritionTileBg,
-                borderColor: theme.nutritionTileBorder,
-                borderWidth: theme.nutritionTileBorder === 'transparent' ? 0 : 1,
-              },
+              { backgroundColor: theme.nutritionTileBg, borderColor: theme.nutritionTileBorder },
             ]}
           >
             <Text style={[styles.macroTileVal, { color: theme.nutritionProteinColor }]}>
@@ -699,11 +664,7 @@ export const NutritionInsightsCard: React.FC<{
           <View
             style={[
               styles.macroTileBox,
-              {
-                backgroundColor: theme.nutritionTileBg,
-                borderColor: theme.nutritionTileBorder,
-                borderWidth: theme.nutritionTileBorder === 'transparent' ? 0 : 1,
-              },
+              { backgroundColor: theme.nutritionTileBg, borderColor: theme.nutritionTileBorder },
             ]}
           >
             <Text style={[styles.macroTileVal, { color: theme.nutritionCarbsColor }]}>
@@ -714,11 +675,7 @@ export const NutritionInsightsCard: React.FC<{
           <View
             style={[
               styles.macroTileBox,
-              {
-                backgroundColor: theme.nutritionTileBg,
-                borderColor: theme.nutritionTileBorder,
-                borderWidth: theme.nutritionTileBorder === 'transparent' ? 0 : 1,
-              },
+              { backgroundColor: theme.nutritionTileBg, borderColor: theme.nutritionTileBorder },
             ]}
           >
             <Text style={[styles.macroTileVal, { color: theme.nutritionFiberColor }]}>
@@ -734,18 +691,18 @@ export const NutritionInsightsCard: React.FC<{
           <View style={{ backgroundColor: theme.nutritionFiberColor, borderRadius: 4, flex: Math.max(8, fPct) }} />
         </View>
 
-        <View style={[styles.topFoodsPanel, { backgroundColor: topFoodPanelBg }]}>
+        <View style={styles.infoPanelBox}>
           <Text style={[styles.eyebrowItalicLight, { color: theme.nutritionTextMuted }]}>
             Top Logged Foods
           </Text>
-          <Text style={[styles.topFoodsLine, { color: theme.nutritionTextPrimary }]} numberOfLines={2}>
+          <Text style={[styles.infoPanelText, { color: theme.nutritionTextPrimary }]} numberOfLines={2}>
             {nutrition.topFoods.length > 0
               ? nutrition.topFoods.map((f) => `${f.name} (${f.proteinG}g P)`).join(' · ')
               : 'No foods logged yet. Tap Scan Meal to log your first dish.'}
           </Text>
         </View>
 
-        <View style={[styles.cardBottomActionBar, { borderTopColor: ruleColor }]}>
+        <View style={[styles.cardBottomActionBar, { borderTopColor: 'rgba(201, 217, 202, 0.14)' }]}>
           <Pressable
             onPress={onScanMeal}
             style={({ pressed }) => [
@@ -766,12 +723,12 @@ export const NutritionInsightsCard: React.FC<{
           <Pressable
             onPress={onOpenDiary}
             style={({ pressed }) => [
-              styles.whiteActionPill,
+              styles.solidActionPill,
               { backgroundColor: theme.nutritionPrimaryCtaBg },
               pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
             ]}
           >
-            <Text style={[styles.whiteActionPillText, { color: theme.nutritionPrimaryCtaText }]}>
+            <Text style={[styles.solidActionPillText, { color: theme.nutritionPrimaryCtaText }]}>
               Food Diary
             </Text>
             <ArrowUpRight size={13} color={theme.nutritionPrimaryCtaText} strokeWidth={2.4} />
@@ -797,9 +754,6 @@ export const SleepRecoveryCard: React.FC<{
   const [selectedIdx, setSelectedIdx] = useState<number>(Math.max(0, sleep.nights.length - 1));
   const focusedNight = sleep.nights[selectedIdx] || sleep.nights[sleep.nights.length - 1];
 
-  const ruleColor = theme.id === 'swiss_print' ? '#E2E8F0' : 'rgba(255, 255, 255, 0.1)';
-  const panelBg = theme.id === 'swiss_print' ? '#F1F5F9' : 'rgba(255, 255, 255, 0.07)';
-
   return (
     <View style={cardElevation(theme)}>
       <LinearGradient
@@ -807,21 +761,19 @@ export const SleepRecoveryCard: React.FC<{
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[
-          styles.darkGradientCard,
+          styles.botanicalCard,
           {
             borderColor: theme.sleepBorderColor,
             borderWidth: theme.sleepBorderWidth,
           },
         ]}
       >
-        {theme.sleepShowMoonWatermark ? (
-          <Image source={SLEEP_MOON_IMAGE} style={styles.sleepMoonWatermark} contentFit="contain" />
-        ) : null}
+        <Image source={SLEEP_MOON_IMAGE} style={styles.sleepMoonWatermark} contentFit="contain" />
 
-        <View style={styles.darkHeaderRow}>
+        <View style={styles.cardHeaderRow}>
           <View>
             <Text
-              style={[styles.darkMetricHuge, { color: theme.sleepTextPrimary }]}
+              style={[styles.cardMetricHuge, { color: theme.sleepTextPrimary }]}
               numberOfLines={1}
               adjustsFontSizeToFit
             >
@@ -829,7 +781,7 @@ export const SleepRecoveryCard: React.FC<{
                 ? 'Sleeping'
                 : formatMinutesAsHoursText(sleep.lastNightDurationMin || sleep.avgDurationMin)}
             </Text>
-            <Text style={[styles.darkSubLine, { color: theme.sleepTextMuted }]}>
+            <Text style={[styles.cardSubLine, { color: theme.sleepTextMuted }]}>
               {sleep.isSleeping
                 ? 'Active overnight tracking session'
                 : `${sleep.avgRecoveryScore}% avg recovery · ${sleep.nightsLogged}/7 nights logged`}
@@ -837,7 +789,7 @@ export const SleepRecoveryCard: React.FC<{
           </View>
           <View
             style={[
-              styles.emeraldDarkPill,
+              styles.statusPillBadge,
               {
                 backgroundColor: theme.sleepBadgeBg,
                 borderColor: theme.sleepBadgeBorder,
@@ -845,7 +797,7 @@ export const SleepRecoveryCard: React.FC<{
             ]}
           >
             <Moon size={11} color={theme.sleepBadgeText} />
-            <Text style={[styles.emeraldDarkPillText, { color: theme.sleepBadgeText }]}>
+            <Text style={[styles.statusPillText, { color: theme.sleepBadgeText }]}>
               Avg {formatMinutesAsHoursText(sleep.avgDurationMin)}
             </Text>
           </View>
@@ -893,27 +845,27 @@ export const SleepRecoveryCard: React.FC<{
           })}
         </View>
 
-        <View style={[styles.topFoodsPanel, { backgroundColor: panelBg }]}>
+        <View style={styles.infoPanelBox}>
           <Text style={[styles.eyebrowItalicLight, { color: theme.sleepTextMuted }]}>
             {focusedNight
               ? `${focusedNight.dayLabel} · ${focusedNight.qualityLabel}`
               : 'Circadian Window'}
           </Text>
-          <Text style={[styles.topFoodsLine, { color: theme.sleepTextPrimary }]} numberOfLines={1}>
+          <Text style={[styles.infoPanelText, { color: theme.sleepTextPrimary }]} numberOfLines={1}>
             {focusedNight && focusedNight.durationMinutes > 0
               ? `${formatMinutesAsHoursText(focusedNight.durationMinutes)} · ${focusedNight.recoveryScore}% recovery · ${focusedNight.windowLabel}`
               : 'No sleep logged for this night yet.'}
           </Text>
         </View>
 
-        <View style={[styles.cardBottomActionBar, { borderTopColor: ruleColor }]}>
+        <View style={[styles.cardBottomActionBar, { borderTopColor: 'rgba(201, 217, 202, 0.14)' }]}>
           <Pressable
             onPress={() => (sleep.isSleeping ? onWakeUp() : onStartSleep())}
             style={({ pressed }) => [
               styles.glassPillBtn,
               {
-                backgroundColor: sleep.isSleeping ? '#FDE047' : theme.sleepToggleBg,
-                borderColor: sleep.isSleeping ? '#FDE047' : theme.sleepToggleBorder,
+                backgroundColor: sleep.isSleeping ? '#EAD66F' : theme.sleepToggleBg,
+                borderColor: sleep.isSleeping ? '#EAD66F' : theme.sleepToggleBorder,
               },
               pressed && { opacity: 0.85 },
             ]}
@@ -936,12 +888,12 @@ export const SleepRecoveryCard: React.FC<{
           <Pressable
             onPress={onOpenSleepStats}
             style={({ pressed }) => [
-              styles.whiteActionPill,
+              styles.solidActionPill,
               { backgroundColor: theme.sleepCtaBg },
               pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
             ]}
           >
-            <Text style={[styles.whiteActionPillText, { color: theme.sleepCtaText }]}>
+            <Text style={[styles.solidActionPillText, { color: theme.sleepCtaText }]}>
               Sleep Stats
             </Text>
             <ArrowUpRight size={13} color={theme.sleepCtaText} strokeWidth={2.4} />
@@ -1000,13 +952,11 @@ export const WeightTrendCard: React.FC<{
     setDraftState({ baseKg: weight.currentKg, value: nextVal });
   };
 
-  const ruleColor = theme.id === 'swiss_print' ? '#E4E4E7' : 'rgba(255, 255, 255, 0.1)';
-
   return (
     <View style={cardElevation(theme)}>
       <View
         style={[
-          styles.darkGradientCard,
+          styles.botanicalCard,
           {
             backgroundColor: theme.weightCardBg,
             borderColor: theme.weightBorderColor,
@@ -1014,26 +964,26 @@ export const WeightTrendCard: React.FC<{
           },
         ]}
       >
-        <View style={styles.darkHeaderRow}>
+        <View style={styles.cardHeaderRow}>
           <View>
             <Text
-              style={[styles.darkMetricHuge, { color: theme.weightTextPrimary }]}
+              style={[styles.cardMetricHuge, { color: theme.weightTextPrimary }]}
               numberOfLines={1}
               adjustsFontSizeToFit
             >
               {weight.currentKg.toFixed(1)}
-              <Text style={[styles.darkMetricUnit, { color: theme.weightTextMuted }]}> kg</Text>
+              <Text style={[styles.cardMetricUnit, { color: theme.weightTextMuted }]}> kg</Text>
             </Text>
-            <Text style={[styles.darkSubLine, { color: theme.weightTextMuted }]}>
+            <Text style={[styles.cardSubLine, { color: theme.weightTextMuted }]}>
               Start {weight.startKg.toFixed(1)} kg → Goal {weight.targetKg.toFixed(1)} kg · {weight.loggedCount} check-ins
             </Text>
           </View>
           <View
             style={[
-              styles.coralDarkPill,
+              styles.statusPillBadge,
               {
                 borderColor: `${accent}66`,
-                backgroundColor: theme.id === 'swiss_print' ? '#FFFFFF' : 'rgba(255,255,255,0.08)',
+                backgroundColor: 'rgba(17, 19, 17, 0.4)',
               },
             ]}
           >
@@ -1044,14 +994,14 @@ export const WeightTrendCard: React.FC<{
             ) : (
               <Scale size={12} color={accent} />
             )}
-            <Text style={[styles.coralDarkPillText, { color: accent }]}>{deltaLabel}</Text>
+            <Text style={[styles.statusPillText, { color: accent }]}>{deltaLabel}</Text>
           </View>
         </View>
 
         <View style={styles.chartCenterBox}>
           <Svg width={chartW} height={chartH}>
             <Defs>
-              <SvgLinearGradient id={`wtStructGrad_${theme.id}`} x1="0" y1="0" x2="0" y2="1">
+              <SvgLinearGradient id="wtGreenGrad" x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0%" stopColor={accent} stopOpacity="0.36" />
                 <Stop offset="100%" stopColor={accent} stopOpacity="0" />
               </SvgLinearGradient>
@@ -1065,7 +1015,7 @@ export const WeightTrendCard: React.FC<{
               strokeWidth={1}
               strokeDasharray="3 4"
             />
-            {areaPath ? <Path d={areaPath} fill={`url(#wtStructGrad_${theme.id})`} /> : null}
+            {areaPath ? <Path d={areaPath} fill="url(#wtGreenGrad)" /> : null}
             {linePath ? (
               <Path d={linePath} stroke={accent} strokeWidth={2.8} strokeLinecap="round" fill="none" />
             ) : null}
@@ -1082,7 +1032,7 @@ export const WeightTrendCard: React.FC<{
           </Svg>
         </View>
 
-        <View style={[styles.weightLogFooterRow, { borderTopColor: ruleColor }]}>
+        <View style={[styles.weightLogFooterRow, { borderTopColor: 'rgba(201, 217, 202, 0.14)' }]}>
           <View style={[styles.weightStepperPill, { backgroundColor: theme.weightStepperBg }]}>
             <Pressable
               onPress={() => adjustWeight(-0.1)}
@@ -1108,12 +1058,12 @@ export const WeightTrendCard: React.FC<{
               setSavedFlag(true);
             }}
             style={({ pressed }) => [
-              styles.whiteActionPill,
+              styles.solidActionPill,
               { backgroundColor: theme.weightCtaBg },
               pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
             ]}
           >
-            <Text style={[styles.whiteActionPillText, { color: theme.weightCtaText }]}>
+            <Text style={[styles.solidActionPillText, { color: theme.weightCtaText }]}>
               {savedFlag ? 'Saved ✓' : 'Log Today'}
             </Text>
           </Pressable>
@@ -1139,11 +1089,10 @@ export const BiomarkerPairRow: React.FC<{
 
   return (
     <View style={styles.twoColRow}>
-      {/* Left: Hydration Card with Animated Wave */}
       <View style={[cardElevation(theme), { width: halfCardWidth, height: tileHeight }]}>
         <View
           style={[
-            styles.oceanHalfCard,
+            styles.halfTileCard,
             {
               backgroundColor: theme.hydrationBg,
               borderColor: theme.hydrationBorderColor,
@@ -1158,15 +1107,13 @@ export const BiomarkerPairRow: React.FC<{
             backColor={theme.hydrationWaveBack}
             frontColor={theme.hydrationWaveFront}
           />
-          {theme.id !== 'swiss_print' ? (
-            <LinearGradient
-              colors={['rgba(5,6,8,0.52)', 'rgba(5,6,8,0.12)', 'rgba(5,6,8,0.55)']}
-              style={StyleSheet.absoluteFill}
-            />
-          ) : null}
+          <LinearGradient
+            colors={['rgba(10,16,14,0.48)', 'rgba(10,16,14,0.12)', 'rgba(10,16,14,0.52)']}
+            style={StyleSheet.absoluteFill}
+          />
 
           <View style={styles.halfCardTopRow}>
-            <View style={[styles.halfIconBadgeSky, { backgroundColor: theme.hydrationIconCircleBg }]}>
+            <View style={[styles.halfIconBadge, { backgroundColor: theme.hydrationIconCircleBg }]}>
               <Droplet size={15} color={theme.hydrationIconColor} fill={theme.hydrationIconColor} />
             </View>
             <Text style={[styles.halfPctText, { color: theme.hydrationTextPrimary }]}>
@@ -1210,14 +1157,13 @@ export const BiomarkerPairRow: React.FC<{
         </View>
       </View>
 
-      {/* Right: Training Sessions & Caffeine Load */}
       <View style={[cardElevation(theme), { width: halfCardWidth, height: tileHeight }]}>
         <LinearGradient
           colors={theme.caffeineGradient}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={[
-            styles.espressoHalfCard,
+            styles.halfTileCard,
             {
               borderColor: theme.caffeineBorderColor,
               borderWidth: theme.caffeineBorderWidth,
@@ -1225,7 +1171,7 @@ export const BiomarkerPairRow: React.FC<{
           ]}
         >
           <View style={styles.halfCardTopRow}>
-            <View style={[styles.halfIconBadgeAmber, { backgroundColor: theme.caffeineIconCircleBg }]}>
+            <View style={[styles.halfIconBadge, { backgroundColor: theme.caffeineIconCircleBg }]}>
               {hydration.totalCaffeineMg > 0 ? (
                 <Coffee size={15} color={theme.caffeineIconColor} />
               ) : (
@@ -1297,7 +1243,7 @@ export const LabReportsVaultBanner: React.FC<{
       <Pressable
         onPress={onOpenLabReports}
         style={({ pressed }) => [
-          styles.ivoryBannerCard,
+          styles.labsBannerCard,
           {
             backgroundColor: theme.labsCardBg,
             borderColor: theme.labsBorderColor,
@@ -1308,7 +1254,7 @@ export const LabReportsVaultBanner: React.FC<{
       >
         <View
           style={[
-            styles.ivoryIconBadge,
+            styles.labsIconBadge,
             {
               backgroundColor: theme.labsIconBg,
               borderColor: theme.labsIconBorder,
@@ -1318,17 +1264,17 @@ export const LabReportsVaultBanner: React.FC<{
           <FileText size={19} color={theme.labsIconColor} strokeWidth={2.2} />
         </View>
         <View style={{ flex: 1 }}>
-          <View style={styles.ivoryTitleRow}>
-            <Text style={[styles.ivoryTitleSerif, { color: theme.labsTitleColor }]}>
+          <View style={styles.labsTitleRow}>
+            <Text style={[styles.labsTitleSerif, { color: theme.labsTitleColor }]}>
               Medical &amp; Lab Reports
             </Text>
-            <View style={[styles.ivoryGoalChip, { backgroundColor: theme.labsChipBg }]}>
-              <Text style={[styles.ivoryGoalChipText, { color: theme.labsChipText }]}>
+            <View style={[styles.labsGoalChip, { backgroundColor: theme.labsChipBg }]}>
+              <Text style={[styles.labsGoalChipText, { color: theme.labsChipText }]}>
                 {labs.goalLabel}
               </Text>
             </View>
           </View>
-          <Text style={[styles.ivorySubtitle, { color: theme.labsSubColor }]} numberOfLines={2}>
+          <Text style={[styles.labsSubtitle, { color: theme.labsSubColor }]} numberOfLines={2}>
             HbA1c, Fasting Insulin, TSH &amp; Vitamin D interpretations · {labs.calorieTarget} kcal /{' '}
             {labs.proteinTargetG}g P goal
           </Text>
@@ -1374,46 +1320,34 @@ const styles = StyleSheet.create({
   },
 
   // 1. Hero Consistency Card
-  orangeHeroCard: {
+  heroCardFrame: {
     borderRadius: 24,
     overflow: 'hidden',
   },
-  orangeRibbonHeader: {
-    height: 38,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
+  heroCardBody: {
+    padding: 16,
+    gap: 14,
   },
-  orangeRibbonTitle: {
-    fontFamily: Typography.fontFamilies.sansBold,
-    fontSize: 14,
-  },
-  heroNonRibbonTopRow: {
+  heroTopEyebrowRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: -2,
   },
-  nonRibbonEyebrow: {
+  eyebrowCapsText: {
     fontFamily: Typography.fontFamilies.sansBold,
     fontSize: 10.5,
     letterSpacing: 0.9,
   },
-  obsidianChip: {
-    backgroundColor: '#111111',
+  streakBadgePill: {
     borderRadius: 999,
+    borderWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: 3,
   },
-  obsidianChipText: {
+  streakBadgeText: {
     fontFamily: Typography.fontFamilies.sansSemiBold,
     fontSize: 10.5,
-    color: '#FFFFFF',
-  },
-  orangeHeroContent: {
-    padding: 16,
-    gap: 14,
   },
   heroSplitRow: {
     flexDirection: 'row',
@@ -1476,7 +1410,7 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansMedium,
     fontSize: 10,
   },
-  obsidianActionPill: {
+  heroCtaPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -1484,54 +1418,48 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 8,
   },
-  obsidianActionText: {
+  heroCtaText: {
     fontFamily: Typography.fontFamilies.sansSemiBold,
     fontSize: 11.5,
   },
-  focusedCaptionLight: {
+  focusedCaption: {
     fontFamily: Typography.fontFamilies.sansMedium,
     fontSize: 11,
     borderTopWidth: 1,
     paddingTop: 9,
   },
 
-  // Generic Analytical Cards
-  darkPhotoCard: {
+  // Cards
+  botanicalCard: {
     borderRadius: 24,
     overflow: 'hidden',
     padding: 16,
     gap: 12,
   },
-  darkGradientCard: {
-    borderRadius: 24,
-    overflow: 'hidden',
-    padding: 16,
-    gap: 12,
-  },
-  darkHeaderRow: {
+  cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 10,
     zIndex: 2,
   },
-  darkMetricHuge: {
+  cardMetricHuge: {
     fontFamily: Typography.fontFamilies.instrumentSerif,
     fontSize: 38,
     lineHeight: 41,
     letterSpacing: -0.8,
   },
-  darkMetricUnit: {
+  cardMetricUnit: {
     fontFamily: Typography.fontFamilies.instrumentSerifItalic,
     fontSize: 18,
   },
-  darkSubLine: {
+  cardSubLine: {
     fontFamily: Typography.fontFamilies.sansRegular,
     fontSize: 11.5,
     marginTop: 2,
     flexShrink: 1,
   },
-  coralDarkPill: {
+  statusPillBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -1540,20 +1468,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  coralDarkPillText: {
-    fontFamily: Typography.fontFamilies.sansSemiBold,
-    fontSize: 11,
-  },
-  emeraldDarkPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  emeraldDarkPillText: {
+  statusPillText: {
     fontFamily: Typography.fontFamilies.sansSemiBold,
     fontSize: 11,
   },
@@ -1562,20 +1477,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     zIndex: 2,
   },
-  darkBarsSelectorRow: {
+  daySelectorRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: 6,
     zIndex: 2,
   },
-  miniDayChipDark: {
+  miniDayChip: {
     flex: 1,
     paddingVertical: 5,
     borderRadius: 10,
     alignItems: 'center',
   },
   miniDayChipText: {
-    fontFamily: Typography.fontFamilies.sansSemiBold,
     fontSize: 10.5,
   },
   cardBottomActionBar: {
@@ -1587,7 +1501,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     zIndex: 2,
   },
-  whiteActionPill: {
+  solidActionPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -1596,7 +1510,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     flexShrink: 0,
   },
-  whiteActionPillText: {
+  solidActionPillText: {
     fontFamily: Typography.fontFamilies.sansBold,
     fontSize: 11.5,
   },
@@ -1622,6 +1536,7 @@ const styles = StyleSheet.create({
   macroTileBox: {
     flex: 1,
     borderRadius: 14,
+    borderWidth: 1,
     paddingVertical: 9,
     alignItems: 'center',
   },
@@ -1641,7 +1556,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     gap: 2,
   },
-  topFoodsPanel: {
+  infoPanelBox: {
+    backgroundColor: 'rgba(17, 19, 17, 0.36)',
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 9,
@@ -1652,7 +1568,7 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.instrumentSerifItalic,
     fontSize: 13.5,
   },
-  topFoodsLine: {
+  infoPanelText: {
     fontFamily: Typography.fontFamilies.sansRegular,
     fontSize: 11.5,
     lineHeight: 16,
@@ -1725,20 +1641,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  // 2-Col Biomarker Pair
+  // 2-Col Pair
   twoColRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: 12,
   },
-  oceanHalfCard: {
-    flex: 1,
-    borderRadius: 22,
-    overflow: 'hidden',
-    padding: 14,
-    justifyContent: 'space-between',
-  },
-  espressoHalfCard: {
+  halfTileCard: {
     flex: 1,
     borderRadius: 22,
     overflow: 'hidden',
@@ -1751,14 +1660,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     zIndex: 2,
   },
-  halfIconBadgeSky: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  halfIconBadgeAmber: {
+  halfIconBadge: {
     width: 30,
     height: 30,
     borderRadius: 15,
@@ -1818,14 +1720,14 @@ const styles = StyleSheet.create({
   },
 
   // Lab Vault Banner
-  ivoryBannerCard: {
+  labsBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     borderRadius: 22,
     padding: 15,
   },
-  ivoryIconBadge: {
+  labsIconBadge: {
     width: 42,
     height: 42,
     borderRadius: 21,
@@ -1833,26 +1735,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  ivoryTitleRow: {
+  labsTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  ivoryTitleSerif: {
+  labsTitleSerif: {
     fontFamily: Typography.fontFamilies.instrumentSerif,
     fontSize: 21,
     lineHeight: 24,
   },
-  ivoryGoalChip: {
+  labsGoalChip: {
     borderRadius: 999,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
-  ivoryGoalChipText: {
+  labsGoalChipText: {
     fontFamily: Typography.fontFamilies.sansSemiBold,
     fontSize: 10,
   },
-  ivorySubtitle: {
+  labsSubtitle: {
     fontFamily: Typography.fontFamilies.sansRegular,
     fontSize: 11.5,
     lineHeight: 16,

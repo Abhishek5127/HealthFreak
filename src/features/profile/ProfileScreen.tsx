@@ -1,39 +1,55 @@
 import React, { useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  Modal,
-  ScrollView,
   ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  ChevronRight,
-  FileText,
-  ShieldCheck,
-  Sparkles,
-  LogOut,
+  ArrowUpRight,
   Camera,
   Check,
+  Droplet,
+  FileText,
+  Flame,
+  Globe,
+  HeartPulse,
+  LogOut,
+  Scale,
+  ShieldCheck,
+  Sparkles,
+  Utensils,
   X,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
 import { useAuth } from '../../state/AuthContext';
-import { Colors } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
-import { Spacing } from '../../theme/spacing';
-import { ScreenContainer } from '../../components/common/ScreenContainer';
-import { SectionHeader } from '../../components/common/SectionHeader';
 import { LanguagePreference } from '../../types';
-import { useAvatarsCatalog, normalizePresetAvatarId, AvatarPreset } from '../../constants/avatars';
+import {
+  AvatarPreset,
+  normalizePresetAvatarId,
+  useAvatarsCatalog,
+} from '../../constants/avatars';
 import { AppAvatar } from '../../components/common/AppAvatar';
-import { GlassButton } from '../../components/common/GlassButton';
+import { APP_GREEN_THEME } from '../progress/progressThemes';
 
 export const ProfileScreen: React.FC = () => {
+  const insets = useSafeAreaInsets();
+  const { width: winWidth } = useWindowDimensions();
+
   const {
     userProfile,
     updateUserProfile,
+    todaysNutrition,
+    waterTargetMl,
+    routineSyncBundle,
     setActiveModal,
     triggerHaptic,
   } = useApp();
@@ -41,17 +57,38 @@ export const ProfileScreen: React.FC = () => {
   const { avatars, loading: avatarsLoading, refresh: refreshAvatars } = useAvatarsCatalog();
   const [isAvatarPickerOpen, setIsAvatarPickerOpen] = useState<boolean>(false);
 
-  const displayName = authProfile?.name || userProfile.name;
-  const displayEmail = authProfile?.email || user?.email || 'alex.sharma@healthfreak.com';
+  const theme = APP_GREEN_THEME;
+  const containerWidth = Math.min(480, winWidth);
+  const horizontalPad = 18;
+  const contentWidth = Math.max(280, containerWidth - horizontalPad * 2);
+  const halfCardWidth = Math.floor((contentWidth - 12) / 2);
 
+  const displayName = authProfile?.name || userProfile.name || 'HealthFreak Member';
+  const displayEmail = authProfile?.email || user?.email || 'member@healthfreak.app';
   const currentAvatarId = userProfile.avatarUrl || authProfile?.avatarUrl || 'avatar_1';
   const normalizedCurrentId = normalizePresetAvatarId(currentAvatarId);
 
-  const handleSignOut = async () => {
-    triggerHaptic('impact');
-    await signOut();
-  };
+  const survey = userProfile.surveyAssessment;
+  const dailyKcalTarget =
+    survey?.calculatedPlan?.dailyCalories || todaysNutrition.caloriesTarget || 2000;
+  const proteinGoalG =
+    survey?.calculatedPlan?.proteinGrams || todaysNutrition.proteinTarget || 90;
+  const currentWeightKg =
+    survey?.currentWeightKg || routineSyncBundle?.profile?.weight_kg || null;
+  const targetWeightKg = survey?.targetWeightKg || null;
+  const dietPattern = String(
+    routineSyncBundle?.profile?.diet_type ||
+      survey?.dietaryPreference ||
+      'balanced'
+  ).replace(/_/g, ' ');
+  const skinType = String(
+    routineSyncBundle?.profile?.skin_type ||
+      survey?.skinType ||
+      'balanced'
+  ).replace(/_/g, ' ');
+  const waterGoalLiters = (Math.max(1000, waterTargetMl || 2500) / 1000).toFixed(1);
 
+  const streakDays = userProfile.streakDays || 0;
   const languages: LanguagePreference[] = ['English', 'Hindi', 'Hinglish'];
 
   const handleLanguageSelect = (lang: LanguagePreference) => {
@@ -65,145 +102,389 @@ export const ProfileScreen: React.FC = () => {
     setIsAvatarPickerOpen(false);
   };
 
-  return (
-    <ScreenContainer scrollable={true}>
-      {/* Profile Header with Interactive Cartoon Avatar */}
-      <View style={styles.profileHeader}>
-        <Pressable
-          style={styles.avatarTouchable}
-          onPress={() => {
-            triggerHaptic('selection');
-            setIsAvatarPickerOpen(true);
-          }}
-          hitSlop={8}
-        >
-          <AppAvatar
-            avatarId={currentAvatarId}
-            size={84}
-            borderWidth={2.5}
-            borderColor="#52C480"
-          />
-          <View style={styles.avatarEditBadge}>
-            <Camera size={13} color="#FFFFFF" />
-          </View>
-        </Pressable>
+  const handleSignOut = async () => {
+    triggerHaptic('impact');
+    await signOut();
+  };
 
-        <Text style={styles.profileName}>{displayName}</Text>
-        <Text style={styles.profileEmailText}>{displayEmail}</Text>
-        <View style={styles.badgeRow}>
-          <Text style={styles.profileSubtext}>
-            {userProfile.streakDays || 0}-Day Active Streak
+  return (
+    <View
+      style={[
+        styles.screenRoot,
+        { backgroundColor: theme.screenBg, paddingTop: Math.max(insets.top, 8) },
+      ]}
+    >
+      <StatusBar style={theme.statusBarStyle} />
+
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            width: containerWidth,
+            alignSelf: 'center',
+            paddingHorizontal: horizontalPad,
+            paddingBottom: Math.max(insets.bottom, 16) + 106,
+          },
+        ]}
+      >
+        {/* Editorial Header Matching App Green Progress Screen */}
+        <View style={styles.headerRow}>
+          <View style={styles.headerTitleCol}>
+            <Text style={[styles.pageTitle, { color: theme.pageTitleColor }]}>
+              Profile
+            </Text>
+            <Text style={[styles.pageSubtitle, { color: theme.pageSubtitleColor }]} numberOfLines={1}>
+              Identity, coach voice &amp; clinical profile
+            </Text>
+          </View>
+
+          <View
+            style={[
+              styles.headerStreakPill,
+              {
+                backgroundColor: theme.rangeTrackBg,
+                borderColor: theme.rangeTrackBorder,
+              },
+            ]}
+          >
+            <Flame size={13} color="#FF715F" fill="#FF715F" />
+            <Text style={styles.headerStreakText}>
+              {streakDays}d Streak
+            </Text>
+          </View>
+        </View>
+
+        {/* 1. Botanical Canopy Hero Identity Card (Matching HeroConsistencyCard Aesthetics) */}
+        <View style={styles.cardShadow}>
+          <View
+            style={[
+              styles.heroCardFrame,
+              {
+                backgroundColor: theme.heroCardBg,
+                borderColor: theme.heroBorderColor,
+                borderWidth: theme.heroBorderWidth,
+              },
+            ]}
+          >
+            <LinearGradient
+              colors={theme.heroGradient}
+              start={{ x: 1, y: 1 }}
+              end={{ x: 0, y: 0 }}
+              style={StyleSheet.absoluteFill}
+            />
+            <LinearGradient
+              colors={['rgba(255, 113, 95, 0.20)', 'rgba(234, 214, 111, 0.08)', 'transparent']}
+              start={{ x: 1, y: 1 }}
+              end={{ x: 0.2, y: 0.1 }}
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+
+            <View style={styles.heroInnerPad}>
+              <View style={styles.heroTopRow}>
+                <Text style={styles.heroEyebrowCaps}>MEMBER PROFILE</Text>
+                <View style={styles.goalTagPill}>
+                  <Text style={styles.goalTagText} numberOfLines={1}>
+                    {userProfile.goalLabel || 'Wellness'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.identityRow}>
+                <Pressable
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    setIsAvatarPickerOpen(true);
+                  }}
+                  hitSlop={8}
+                  style={styles.avatarTapBox}
+                >
+                  <AppAvatar
+                    avatarId={currentAvatarId}
+                    size={76}
+                    borderWidth={2}
+                    borderColor="#7AE69E"
+                  />
+                  <View style={styles.cameraCornerBadge}>
+                    <Camera size={12} color="#111311" strokeWidth={2.5} />
+                  </View>
+                </Pressable>
+
+                <View style={styles.identityTextCol}>
+                  <Text style={styles.identityNameSerif} numberOfLines={1} adjustsFontSizeToFit>
+                    {displayName}
+                  </Text>
+                  <Text style={styles.identityEmailText} numberOfLines={1}>
+                    {displayEmail}
+                  </Text>
+
+                  <Pressable
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      setIsAvatarPickerOpen(true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.changePortraitPill,
+                      pressed && { opacity: 0.84, transform: [{ scale: 0.97 }] },
+                    ]}
+                  >
+                    <Text style={styles.changePortraitText}>Change Portrait</Text>
+                    <ArrowUpRight size={12} color="#111311" strokeWidth={2.4} />
+                  </Pressable>
+                </View>
+              </View>
+
+              {/* 3-Metric Biometric Target Strip */}
+              <View style={styles.heroMetricsStrip}>
+                <View style={styles.heroStatCell}>
+                  <Text style={styles.heroStatValue}>{dailyKcalTarget}</Text>
+                  <Text style={styles.heroStatLabel}>KCAL GOAL</Text>
+                </View>
+                <View style={styles.heroStatDivider} />
+                <View style={styles.heroStatCell}>
+                  <Text style={[styles.heroStatValue, { color: '#FF715F' }]}>
+                    {proteinGoalG}g
+                  </Text>
+                  <Text style={styles.heroStatLabel}>PROTEIN</Text>
+                </View>
+                <View style={styles.heroStatDivider} />
+                <View style={styles.heroStatCell}>
+                  <Text style={[styles.heroStatValue, { color: '#7AE69E' }]}>
+                    {currentWeightKg ? `${currentWeightKg}kg` : `${waterGoalLiters}L`}
+                  </Text>
+                  <Text style={styles.heroStatLabel}>
+                    {currentWeightKg ? 'WEIGHT' : 'WATER'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* 2. Coach Voice & Language Card */}
+        <Text style={[styles.sectionTitle, { color: theme.sectionTitleColor }]}>
+          Coach Mack Voice
+        </Text>
+        <View style={styles.cardShadow}>
+          <LinearGradient
+            colors={theme.nutritionGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[
+              styles.botanicalSectionCard,
+              {
+                borderColor: theme.nutritionBorderColor,
+                borderWidth: theme.nutritionBorderWidth,
+              },
+            ]}
+          >
+            <View style={styles.cardTopMetaRow}>
+              <View>
+                <Text style={styles.cardSerifHeading}>{userProfile.language}</Text>
+                <Text style={styles.cardMutedCopy}>
+                  Preferred response tone for chat, guidance &amp; voice calls
+                </Text>
+              </View>
+              <View style={styles.sageCircleBadge}>
+                <Globe size={15} color="#7AE69E" />
+              </View>
+            </View>
+
+            <View style={styles.languagePillTrack}>
+              {languages.map((lang) => {
+                const isSelected = userProfile.language === lang;
+                return (
+                  <Pressable
+                    key={lang}
+                    onPress={() => handleLanguageSelect(lang)}
+                    style={({ pressed }) => [
+                      styles.languageSegmentBtn,
+                      isSelected && styles.languageSegmentBtnActive,
+                      pressed && { opacity: 0.85 },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.languageSegmentText,
+                        isSelected && styles.languageSegmentTextActive,
+                      ]}
+                    >
+                      {lang}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </LinearGradient>
+        </View>
+
+        {/* 3. Two-Column Dietary & Body Spec Row (Matching BiomarkerPairRow Geometry) */}
+        <Text style={[styles.sectionTitle, { color: theme.sectionTitleColor }]}>
+          Biometrics &amp; Preferences
+        </Text>
+        <View style={styles.twoColRow}>
+          <View style={[styles.cardShadow, { width: halfCardWidth }]}>
+            <View
+              style={[
+                styles.halfSpecTile,
+                {
+                  backgroundColor: theme.hydrationBg,
+                  borderColor: theme.hydrationBorderColor,
+                  borderWidth: theme.hydrationBorderWidth,
+                },
+              ]}
+            >
+              <View style={styles.halfTileHeader}>
+                <View style={styles.halfIconCircleSage}>
+                  <Utensils size={14} color="#7AE69E" />
+                </View>
+                <View style={styles.halfGoalMicroPill}>
+                  <Droplet size={10} color="#7DD3FC" fill="#7DD3FC" />
+                  <Text style={styles.halfMicroText}>{waterGoalLiters}L</Text>
+                </View>
+              </View>
+
+              <View>
+                <Text style={styles.halfHeroSerif} numberOfLines={1} adjustsFontSizeToFit>
+                  {dietPattern}
+                </Text>
+                <Text style={styles.halfSubMuted} numberOfLines={1}>
+                  Diet preference · Hydration goal
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={[styles.cardShadow, { width: halfCardWidth }]}>
+            <LinearGradient
+              colors={theme.caffeineGradient}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={[
+                styles.halfSpecTile,
+                {
+                  borderColor: theme.caffeineBorderColor,
+                  borderWidth: theme.caffeineBorderWidth,
+                },
+              ]}
+            >
+              <View style={styles.halfTileHeader}>
+                <View style={styles.halfIconCircleAmber}>
+                  <Scale size={14} color="#EAD66F" />
+                </View>
+                <Text style={[styles.halfMicroText, { color: '#EAD66F' }]} numberOfLines={1}>
+                  {skinType} skin
+                </Text>
+              </View>
+
+              <View>
+                <Text style={styles.halfHeroSerif} numberOfLines={1} adjustsFontSizeToFit>
+                  {targetWeightKg ? `${targetWeightKg} kg` : 'Active'}
+                </Text>
+                <Text style={styles.halfSubMuted} numberOfLines={1}>
+                  {userProfile.healthConditions.length > 0
+                    ? `${userProfile.healthConditions.length} condition${userProfile.healthConditions.length > 1 ? 's' : ''} tracked`
+                    : 'Target weight & skin type'}
+                </Text>
+              </View>
+            </LinearGradient>
+          </View>
+        </View>
+
+        {/* 4. Health Data & Diagnostic Vault */}
+        <Text style={[styles.sectionTitle, { color: theme.sectionTitleColor }]}>
+          Health Vault &amp; Check-In
+        </Text>
+
+        <View style={styles.menuStackGap}>
+          <View style={styles.cardShadow}>
+            <Pressable
+              onPress={() => setActiveModal('lab_report')}
+              style={({ pressed }) => [
+                styles.actionBannerCard,
+                {
+                  backgroundColor: theme.labsCardBg,
+                  borderColor: theme.labsBorderColor,
+                  borderWidth: theme.labsBorderWidth,
+                },
+                pressed && { opacity: 0.9, transform: [{ scale: 0.99 }] },
+              ]}
+            >
+              <View style={[styles.bannerIconBox, { backgroundColor: '#27332B', borderColor: '#3B4D41' }]}>
+                <FileText size={18} color="#FF715F" strokeWidth={2.2} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.bannerTitleSerif}>Medical &amp; Lab Reports</Text>
+                <Text style={styles.bannerSubtitle} numberOfLines={1}>
+                  Upload &amp; analyze HbA1c, TSH, Lipid or blood reports
+                </Text>
+              </View>
+              <View style={styles.bannerArrowPill}>
+                <ArrowUpRight size={15} color="#C9D9CA" strokeWidth={2.3} />
+              </View>
+            </Pressable>
+          </View>
+
+          <View style={styles.cardShadow}>
+            <Pressable
+              onPress={() => setActiveModal('checkin')}
+              style={({ pressed }) => [
+                styles.actionBannerCard,
+                {
+                  backgroundColor: '#18211C',
+                  borderColor: '#2E3C33',
+                  borderWidth: 1,
+                },
+                pressed && { opacity: 0.9, transform: [{ scale: 0.99 }] },
+              ]}
+            >
+              <View style={[styles.bannerIconBox, { backgroundColor: 'rgba(234, 214, 111, 0.14)', borderColor: 'rgba(234, 214, 111, 0.32)' }]}>
+                <Sparkles size={18} color="#EAD66F" strokeWidth={2.2} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={styles.bannerTitleRow}>
+                  <Text style={styles.bannerTitleSerif}>Energy &amp; Mood Check-In</Text>
+                  <View style={styles.moodMicroChip}>
+                    <HeartPulse size={10} color="#7AE69E" />
+                    <Text style={styles.moodMicroText}>{userProfile.currentMood}</Text>
+                  </View>
+                </View>
+                <Text style={styles.bannerSubtitle} numberOfLines={1}>
+                  Update today&apos;s mental clarity and physical energy
+                </Text>
+              </View>
+              <View style={styles.bannerArrowPill}>
+                <ArrowUpRight size={15} color="#C9D9CA" strokeWidth={2.3} />
+              </View>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* 5. Privacy & Sign Out */}
+        <View style={styles.privacyBox}>
+          <View style={styles.privacyHeader}>
+            <ShieldCheck size={15} color="#4E9A6F" />
+            <Text style={styles.privacyTitle}>Clinical Privacy Commitment</Text>
+          </View>
+          <Text style={styles.privacyText}>
+            Your health assessments and biomarker records remain private and encrypted under HealthFreak clinical guidelines.
           </Text>
         </View>
-      </View>
 
-      {/* Avatar Section: Tap to open slide-up avatar picker */}
-      <SectionHeader title="Profile Avatar" />
-      <Pressable
-        style={styles.avatarSectionCard}
-        onPress={() => {
-          triggerHaptic('selection');
-          setIsAvatarPickerOpen(true);
-        }}
-      >
-        <View style={styles.avatarMiniPreviewFrame}>
-          <AppAvatar
-            avatarId={currentAvatarId}
-            size={48}
-            borderWidth={1.5}
-            borderColor="#52C480"
-          />
-        </View>
-        <View style={styles.avatarSectionInfo}>
-          <Text style={styles.avatarSectionTitle}>Choose Your Avatar</Text>
-        </View>
-        <View style={styles.changeAvatarPill}>
-          <Text style={styles.changeAvatarText}>Change</Text>
-          <ChevronRight size={14} color="#52C480" />
-        </View>
-      </Pressable>
+        <Pressable
+          onPress={handleSignOut}
+          style={({ pressed }) => [
+            styles.signOutCardBtn,
+            pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] },
+          ]}
+        >
+          <LogOut size={16} color="#FF715F" strokeWidth={2.2} />
+          <Text style={styles.signOutBtnText}>Sign Out</Text>
+        </Pressable>
+      </ScrollView>
 
-      {/* Language Preference */}
-      <SectionHeader title="Language Preference" />
-      <View style={styles.languageRow}>
-        {languages.map((lang) => {
-          const isSelected = userProfile.language === lang;
-          return (
-            <Pressable
-              key={lang}
-              style={[
-                styles.langChip,
-                isSelected && styles.langChipSelected,
-              ]}
-              onPress={() => handleLanguageSelect(lang)}
-            >
-              <Text
-                style={[
-                  styles.langChipText,
-                  isSelected && styles.langChipTextSelected,
-                ]}
-              >
-                {lang}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      {/* Quick Links & Diagnostic Access */}
-      <SectionHeader title="Health Data & Diagnostic Reports" />
-      <Pressable
-        style={styles.menuRow}
-        onPress={() => setActiveModal('lab_report')}
-      >
-        <View style={styles.menuIconCircle}>
-          <FileText size={18} color={Colors.coralCTA} />
-        </View>
-        <View style={styles.menuTextCol}>
-          <Text style={styles.menuTitle}>Medical &amp; Lab Reports</Text>
-          <Text style={styles.menuSub}>Upload &amp; analyze any medical or lab report</Text>
-        </View>
-        <ChevronRight size={18} color={Colors.textSecondary} />
-      </Pressable>
-
-      <Pressable
-        style={styles.menuRow}
-        onPress={() => setActiveModal('checkin')}
-      >
-        <View style={styles.menuIconCircle}>
-          <Sparkles size={18} color={Colors.softYellow} />
-        </View>
-        <View style={styles.menuTextCol}>
-          <Text style={styles.menuTitle}>Energy & Mood Check-In</Text>
-          <Text style={styles.menuSub}>{"Update today's mental and physical status"}</Text>
-        </View>
-        <ChevronRight size={18} color={Colors.textSecondary} />
-      </Pressable>
-
-      {/* Logout Action */}
-      <GlassButton
-        onPress={handleSignOut}
-        title="Sign Out"
-        titleColor="#FF6B6B"
-        icon={<LogOut size={16} color="#FF6B6B" />}
-        size="md"
-        height={48}
-        borderRadius={14}
-        style={{ marginTop: 10, marginBottom: 10 }}
-      />
-
-      {/* Privacy Section */}
-      <View style={styles.privacyBox}>
-        <View style={styles.privacyHeader}>
-          <ShieldCheck size={16} color={Colors.success} />
-          <Text style={styles.privacyTitle}>Clinical Privacy Commitment</Text>
-        </View>
-        <Text style={styles.privacyText}>
-          Your health assessments and biomarker records are strictly confidential and encrypted under HealthFreak clinical guidelines.
-        </Text>
-      </View>
-
-      {/* Bottom Sheet Modal: 15 Fictional Cartoon Mascots */}
+      {/* Botanical Styled Avatar Selection Modal */}
       <Modal
         visible={isAvatarPickerOpen}
         transparent={true}
@@ -219,18 +500,16 @@ export const ProfileScreen: React.FC = () => {
             <View style={styles.sheetHandle} />
 
             <View style={styles.sheetHeader}>
-              <View style={styles.sheetHeaderLeft}>
-                <Text style={styles.sheetTitle}>Choose Your Avatar</Text>
-                <Text style={styles.sheetSub}>
-                  Select from 6 studio wellness portraits
-                </Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sheetTitleSerif}>Choose Your Portrait</Text>
+                <Text style={styles.sheetSub}>Select from 6 studio wellness avatars</Text>
               </View>
               <Pressable
                 style={styles.closeBtn}
                 onPress={() => setIsAvatarPickerOpen(false)}
                 hitSlop={10}
               >
-                <X size={18} color="#8E9F91" />
+                <X size={18} color="#C9D9CA" />
               </Pressable>
             </View>
 
@@ -240,12 +519,12 @@ export const ProfileScreen: React.FC = () => {
             >
               {avatarsLoading && avatars.length === 0 ? (
                 <View style={styles.avatarLoadingState}>
-                  <ActivityIndicator size="small" color="#52C480" />
-                  <Text style={styles.avatarLoadingText}>Loading avatars from database...</Text>
+                  <ActivityIndicator size="small" color="#7AE69E" />
+                  <Text style={styles.avatarLoadingText}>Loading portraits from database...</Text>
                 </View>
               ) : avatars.length === 0 ? (
                 <Pressable style={styles.avatarLoadingState} onPress={() => refreshAvatars()}>
-                  <Text style={styles.avatarLoadingText}>Tap to reload avatars from database</Text>
+                  <Text style={styles.avatarLoadingText}>Tap to reload portraits from database</Text>
                 </Pressable>
               ) : (
                 <View style={styles.avatarGrid}>
@@ -270,11 +549,11 @@ export const ProfileScreen: React.FC = () => {
                             size={62}
                             bgColor="#151D18"
                           />
-                          {isSelected && (
+                          {isSelected ? (
                             <View style={styles.selectedCheckBadge}>
-                              <Check size={11} color="#FFFFFF" strokeWidth={3} />
+                              <Check size={11} color="#111311" strokeWidth={3} />
                             </View>
-                          )}
+                          ) : null}
                         </View>
                         <Text
                           style={[
@@ -297,189 +576,380 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </View>
       </Modal>
-    </ScreenContainer>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  profileHeader: {
+  screenRoot: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingTop: 10,
+  },
+  headerRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 18,
-    borderBottomWidth: 1,
-    borderBottomColor: '#202621',
+    justifyContent: 'space-between',
     marginBottom: 16,
+    gap: 10,
   },
-  avatarTouchable: {
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  pageTitle: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 30,
+    lineHeight: 33,
+    letterSpacing: -0.3,
+  },
+  pageSubtitle: {
+    fontFamily: Typography.fontFamilies.instrumentSerifItalic,
+    fontSize: 13.5,
+    lineHeight: 17,
+    marginTop: 1,
+  },
+  headerStreakPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  headerStreakText: {
+    fontFamily: Typography.fontFamilies.sansBold,
+    fontSize: 11.5,
+    color: '#F4F2EC',
+  },
+
+  cardShadow: {
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.28,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+
+  // Hero Identity Card
+  heroCardFrame: {
+    borderRadius: 24,
+    overflow: 'hidden',
+  },
+  heroInnerPad: {
+    padding: 16,
+    gap: 14,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  heroEyebrowCaps: {
+    fontFamily: Typography.fontFamilies.sansBold,
+    fontSize: 10.5,
+    letterSpacing: 0.9,
+    color: '#C9D9CA',
+  },
+  goalTagPill: {
+    backgroundColor: 'rgba(17, 19, 17, 0.42)',
+    borderWidth: 1,
+    borderColor: 'rgba(201, 217, 202, 0.3)',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    maxWidth: 160,
+  },
+  goalTagText: {
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+    fontSize: 10.5,
+    color: '#7AE69E',
+  },
+  identityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  avatarTapBox: {
     position: 'relative',
-    marginBottom: 12,
   },
-  avatarEditBadge: {
+  cameraCornerBadge: {
     position: 'absolute',
     bottom: 0,
     right: 0,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: '#52C480',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#7AE69E',
+    borderWidth: 2,
+    borderColor: '#1E2F26',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#090D0A',
   },
-  profileName: {
-    color: Colors.textPrimary,
-    fontSize: Typography.fontSizes.xl,
-    fontFamily: Typography.fontFamilies.serif,
+  identityTextCol: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-start',
   },
-  profileEmailText: {
-    color: Colors.textSecondary,
-    fontSize: Typography.fontSizes.xs + 1,
-    fontFamily: Typography.fontFamilies.sansMedium,
+  identityNameSerif: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 28,
+    lineHeight: 31,
+    color: '#F4F2EC',
+    letterSpacing: -0.2,
+  },
+  identityEmailText: {
+    fontFamily: Typography.fontFamilies.sansRegular,
+    fontSize: 12,
+    color: '#C9D9CA',
     marginTop: 2,
-    marginBottom: 6,
+    marginBottom: 8,
   },
-  badgeRow: {
+  changePortraitPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F4F2EC',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  changePortraitText: {
+    fontFamily: Typography.fontFamilies.sansBold,
+    fontSize: 11,
+    color: '#111311',
+  },
+  heroMetricsStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(201, 217, 202, 0.16)',
+    paddingTop: 12,
+  },
+  heroStatCell: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  heroStatValue: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 24,
+    lineHeight: 26,
+    color: '#F4F2EC',
+  },
+  heroStatLabel: {
+    fontFamily: Typography.fontFamilies.sansBold,
+    fontSize: 9,
+    letterSpacing: 0.7,
+    color: '#A3A69F',
+    marginTop: 2,
+  },
+  heroStatDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: 'rgba(201, 217, 202, 0.16)',
+  },
+
+  sectionTitle: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 22,
+    lineHeight: 25,
+    letterSpacing: -0.2,
+    marginTop: 22,
+    marginBottom: 10,
+    paddingHorizontal: 2,
+  },
+
+  // Language Card
+  botanicalSectionCard: {
+    borderRadius: 24,
+    padding: 16,
+    gap: 14,
+  },
+  cardTopMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  cardSerifHeading: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 26,
+    lineHeight: 29,
+    color: '#F4F2EC',
+  },
+  cardMutedCopy: {
+    fontFamily: Typography.fontFamilies.sansRegular,
+    fontSize: 11.5,
+    color: '#A3A69F',
+    marginTop: 2,
+  },
+  sageCircleBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(122, 230, 158, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  languagePillTrack: {
+    flexDirection: 'row',
+    gap: 8,
+    backgroundColor: 'rgba(17, 19, 17, 0.45)',
+    borderRadius: 16,
+    padding: 5,
+    borderWidth: 1,
+    borderColor: 'rgba(201, 217, 202, 0.12)',
+  },
+  languageSegmentBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  languageSegmentBtnActive: {
+    backgroundColor: '#385D4B',
+  },
+  languageSegmentText: {
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+    fontSize: 12.5,
+    color: '#A3A69F',
+  },
+  languageSegmentTextActive: {
+    fontFamily: Typography.fontFamilies.sansBold,
+    color: '#F4F2EC',
+  },
+
+  // 2-Col Biometrics Grid
+  twoColRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  halfSpecTile: {
+    height: 132,
+    borderRadius: 22,
+    padding: 14,
+    justifyContent: 'space-between',
+  },
+  halfTileHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  halfIconCircleSage: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(122, 230, 158, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  halfIconCircleAmber: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(234, 214, 111, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  halfGoalMicroPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  halfMicroText: {
+    fontFamily: Typography.fontFamilies.sansBold,
+    fontSize: 11,
+    color: '#7DD3FC',
+    textTransform: 'capitalize',
+  },
+  halfHeroSerif: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 25,
+    lineHeight: 28,
+    color: '#F4F2EC',
+    textTransform: 'capitalize',
+  },
+  halfSubMuted: {
+    fontFamily: Typography.fontFamilies.sansRegular,
+    fontSize: 10.5,
+    color: '#A3A69F',
+    marginTop: 2,
+  },
+
+  // Vault & Tools Stack
+  menuStackGap: {
+    gap: 11,
+  },
+  actionBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 22,
+    padding: 15,
+  },
+  bannerIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bannerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  profileSubtext: {
-    color: Colors.textSecondary,
-    fontSize: Typography.fontSizes.xs,
-    fontFamily: Typography.fontFamilies.sansMedium,
+  bannerTitleSerif: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 21,
+    lineHeight: 24,
+    color: '#F4F2EC',
   },
-
-  // Avatar Section Card
-  avatarSectionCard: {
+  moodMicroChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1E2320',
-    borderRadius: Spacing.borderRadius.lg,
-    padding: 14,
-    marginBottom: 18,
-    borderWidth: 1.2,
-    borderColor: '#243427',
+    gap: 4,
+    backgroundColor: '#27332B',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
   },
-  avatarMiniPreviewFrame: {
-    marginRight: 14,
-  },
-  avatarSectionInfo: {
-    flex: 1,
-  },
-  avatarSectionTitle: {
-    color: Colors.textPrimary,
-    fontSize: Typography.fontSizes.sm + 1,
-    fontFamily: Typography.fontFamilies.sansBold,
-  },
-  changeAvatarPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(82, 196, 128, 0.12)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(82, 196, 128, 0.3)',
-  },
-  changeAvatarText: {
-    color: '#52C480',
-    fontSize: 11,
-    fontFamily: Typography.fontFamilies.sansBold,
-    marginRight: 2,
-  },
-
-  // Language Selector
-  languageRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 20,
-  },
-  langChip: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: Spacing.borderRadius.md,
-    backgroundColor: '#1E2320',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#262D28',
-  },
-  langChipSelected: {
-    backgroundColor: '#355544',
-    borderColor: '#4E7A63',
-  },
-  langChipText: {
-    color: Colors.textSecondary,
-    fontSize: Typography.fontSizes.sm,
-    fontFamily: Typography.fontFamilies.sansMedium,
-  },
-  langChipTextSelected: {
-    color: '#FFFFFF',
-    fontFamily: Typography.fontFamilies.sansBold,
-  },
-
-  // Menu Links
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#1E2320',
-    borderRadius: Spacing.borderRadius.lg,
-    padding: 16,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: '#262D28',
-  },
-  menuIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#262E28',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  menuTextCol: {
-    flex: 1,
-  },
-  menuTitle: {
-    color: Colors.textPrimary,
-    fontSize: Typography.fontSizes.sm + 1,
+  moodMicroText: {
     fontFamily: Typography.fontFamilies.sansSemiBold,
+    fontSize: 9.5,
+    color: '#C9D9CA',
+    textTransform: 'capitalize',
   },
-  menuSub: {
-    color: Colors.textMuted,
-    fontSize: Typography.fontSizes.xs,
+  bannerSubtitle: {
     fontFamily: Typography.fontFamilies.sansRegular,
+    fontSize: 11.5,
+    color: '#A3A69F',
     marginTop: 2,
   },
-
-  // Logout Button
-  logoutButton: {
-    flexDirection: 'row',
+  bannerArrowPill: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(201, 217, 202, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 107, 107, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 107, 107, 0.25)',
-    borderRadius: Spacing.borderRadius.lg,
-    paddingVertical: 14,
-    marginBottom: 10,
-    marginTop: 10,
-  },
-  logoutButtonText: {
-    color: '#FF8585',
-    fontSize: Typography.fontSizes.sm,
-    fontFamily: Typography.fontFamilies.sansBold,
   },
 
-  // Privacy & Reset
+  // Privacy & Logout
   privacyBox: {
-    backgroundColor: '#1E2320',
-    borderRadius: Spacing.borderRadius.md,
+    backgroundColor: '#161C18',
+    borderRadius: 18,
     padding: 14,
-    marginVertical: 18,
+    marginTop: 18,
     borderWidth: 1,
-    borderColor: '#242F26',
+    borderColor: '#253129',
   },
   privacyHeader: {
     flexDirection: 'row',
@@ -488,40 +958,49 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   privacyTitle: {
-    color: Colors.lightSage,
-    fontSize: Typography.fontSizes.xs,
     fontFamily: Typography.fontFamilies.sansBold,
+    fontSize: 11.5,
+    color: '#C9D9CA',
   },
   privacyText: {
-    color: Colors.textMuted,
-    fontSize: Typography.fontSizes.xs - 1,
     fontFamily: Typography.fontFamilies.sansRegular,
-    lineHeight: 16,
-  },
-  versionFooter: {
-    color: '#68806F',
     fontSize: 11,
-    fontFamily: Typography.fontFamilies.sansRegular,
-    textAlign: 'center',
-    marginTop: 18,
-    marginBottom: 40,
+    lineHeight: 16,
+    color: '#848A83',
+  },
+  signOutCardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255, 113, 95, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 113, 95, 0.34)',
+    borderRadius: 18,
+    paddingVertical: 14,
+    marginTop: 12,
+  },
+  signOutBtnText: {
+    fontFamily: Typography.fontFamilies.sansBold,
+    fontSize: 13.5,
+    color: '#FF715F',
   },
 
-  // Modal / Bottom Sheet Styles
+  // Bottom Sheet Modal (Botanical Dark Theme)
   modalOverlay: {
     flex: 1,
     justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
   },
   modalBackdrop: {
     ...StyleSheet.absoluteFill,
   },
   bottomSheetContainer: {
-    backgroundColor: '#111713',
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    backgroundColor: '#141A16',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderWidth: 1.2,
-    borderColor: '#243427',
+    borderColor: '#2D3C32',
     borderBottomWidth: 0,
     paddingTop: 12,
     paddingBottom: 28,
@@ -532,7 +1011,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#354538',
+    backgroundColor: '#385D4B',
     alignSelf: 'center',
     marginBottom: 14,
   },
@@ -542,29 +1021,26 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     marginBottom: 16,
   },
-  sheetHeaderLeft: {
-    flex: 1,
-  },
-  sheetTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontFamily: Typography.fontFamilies.sansBold,
+  sheetTitleSerif: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 24,
+    color: '#F4F2EC',
   },
   sheetSub: {
-    color: '#8E9F91',
+    fontFamily: Typography.fontFamilies.sansRegular,
     fontSize: 12,
-    fontFamily: Typography.fontFamilies.sansMedium,
+    color: '#A3A69F',
     marginTop: 2,
   },
   closeBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#1B241E',
+    backgroundColor: '#1E2721',
+    borderWidth: 1,
+    borderColor: '#2E3D33',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#28362B',
   },
   avatarGridContainer: {
     paddingBottom: 20,
@@ -578,19 +1054,19 @@ const styles = StyleSheet.create({
   avatarCard: {
     width: '31%',
     alignItems: 'center',
-    backgroundColor: '#1E2320',
-    borderRadius: 16,
+    backgroundColor: '#1B231E',
+    borderRadius: 18,
     padding: 10,
     borderWidth: 1.2,
-    borderColor: '#243327',
+    borderColor: '#2B382F',
     marginBottom: 2,
   },
   avatarCardSelected: {
-    borderColor: '#52C480',
-    backgroundColor: '#1E2320',
-    shadowColor: '#52C480',
+    borderColor: '#7AE69E',
+    backgroundColor: '#223128',
+    shadowColor: '#7AE69E',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.3,
     shadowRadius: 10,
     elevation: 5,
   },
@@ -611,32 +1087,32 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: '#52C480',
+    backgroundColor: '#7AE69E',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
-    borderColor: '#111713',
+    borderColor: '#141A16',
   },
   avatarCardName: {
-    color: '#E0EDE2',
+    color: '#F4F2EC',
     fontSize: 10.5,
     fontFamily: Typography.fontFamilies.sansBold,
     textAlign: 'center',
     marginBottom: 4,
   },
   avatarCardNameSelected: {
-    color: '#52C480',
+    color: '#7AE69E',
   },
   avatarTagPill: {
-    backgroundColor: '#1C271F',
+    backgroundColor: '#26342B',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#27382B',
+    borderColor: '#34473A',
   },
   avatarTagText: {
-    color: '#8E9F91',
+    color: '#C9D9CA',
     fontSize: 8.5,
     fontFamily: Typography.fontFamilies.sansMedium,
   },
@@ -647,8 +1123,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   avatarLoadingText: {
-    color: '#8E9F91',
-    fontSize: 12.5,
+    color: '#A3A69F',
+    fontSize: 12,
     fontFamily: Typography.fontFamilies.sansMedium,
   },
 });
