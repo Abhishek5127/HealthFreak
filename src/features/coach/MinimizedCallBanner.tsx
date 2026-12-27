@@ -35,7 +35,7 @@ export const MinimizedCallBanner: React.FC<MinimizedCallBannerProps> = ({
       if (ev.type === 'onboarding_progress') {
         setOnboardingProgress({
           answeredCount: Number(ev.answeredCount ?? 0),
-          totalQuestions: Number(ev.totalQuestions ?? 19),
+          totalQuestions: Number(ev.totalQuestions ?? 4),
           remainingCount: Number(ev.remainingCount ?? 0),
           completed: Boolean(ev.completed),
         });

@@ -152,6 +152,22 @@ class BulkSyncService {
                         result.processed_events++;
                         break;
                     }
+                    case 'sleep_schedule': {
+                        const bedtimeHour = Math.max(0, Math.min(23, parseInt(String(p.bedtime_hour ?? p.bedtimeHour ?? 23), 10) || 0));
+                        const bedtimeMinute = Math.max(0, Math.min(59, parseInt(String(p.bedtime_minute ?? p.bedtimeMinute ?? 0), 10) || 0));
+                        const targetDurationMinutes = Math.max(240, Math.min(720, parseInt(String(p.target_duration_minutes ?? p.targetDurationMinutes ?? 480), 10) || 480));
+                        await supabaseClient_js_1.SupabaseDb.upsertSleepSchedule(userId, bedtimeHour, bedtimeMinute, targetDurationMinutes);
+                        result.processed_events++;
+                        break;
+                    }
+                    case 'water_goal': {
+                        const waterGoalMl = Math.max(500, Math.min(15000, parseInt(String(p.water_goal_ml ?? p.waterGoalMl ?? 0), 10) || 0));
+                        if (waterGoalMl >= 500) {
+                            await pool.query(`UPDATE profiles SET water_goal_ml = $1, updated_at = NOW() WHERE id = $2;`, [waterGoalMl, userId]);
+                            result.processed_events++;
+                        }
+                        break;
+                    }
                     default:
                         // Unknown event type, attempt generic snapshot fallback if metrics present
                         if (p.steps !== undefined || p.water_ml !== undefined) {
@@ -304,9 +320,17 @@ class BulkSyncService {
             forceAuthoritative,
             waterReset,
         ]);
-        // If weight provided in client state, update profiles table too
+        // If weight, water_goal_ml, or step_goal provided in client state, update profiles table too
         if (weightKg !== null) {
             await pool.query(`UPDATE profiles SET weight_kg = $1, updated_at = NOW() WHERE id = $2;`, [weightKg, userId]);
+        }
+        const waterGoalMl = cs.water_goal_ml ? parseInt(String(cs.water_goal_ml), 10) : NaN;
+        if (!isNaN(waterGoalMl) && waterGoalMl >= 500 && waterGoalMl <= 15000) {
+            await pool.query(`UPDATE profiles SET water_goal_ml = $1, updated_at = NOW() WHERE id = $2;`, [waterGoalMl, userId]);
+        }
+        const csStepGoal = cs.step_goal ? parseInt(String(cs.step_goal), 10) : NaN;
+        if (!isNaN(csStepGoal) && csStepGoal >= 1000 && csStepGoal <= 100000) {
+            await pool.query(`UPDATE profiles SET step_goal = $1, updated_at = NOW() WHERE id = $2;`, [csStepGoal, userId]);
         }
     }
     /**
@@ -411,6 +435,13 @@ class BulkSyncService {
             await pool.query(`INSERT INTO health_measurements (id, user_id, measurement_type, value, unit, measured_date)
          VALUES ($1, $2, 'weight', $3, 'kg', NOW())
          ON CONFLICT (id) DO NOTHING;`, [eventId, userId, weightKg]);
+            await supabaseClient_js_1.SupabaseDb.ensureRoutineSyncTables();
+            await pool.query(`INSERT INTO weight_logs (id, user_id, local_date, weight_kg, source, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'sync', NOW(), NOW())
+         ON CONFLICT (user_id, local_date) DO UPDATE SET
+           weight_kg = EXCLUDED.weight_kg,
+           source = EXCLUDED.source,
+           updated_at = NOW();`, [`wlog_${userId}_${localDate}`, userId, localDate, weightKg]);
             await pool.query(`UPDATE profiles SET weight_kg = $1, updated_at = NOW() WHERE id = $2;`, [weightKg, userId]);
             await pool.query(`INSERT INTO daily_health_snapshots (user_id, local_date, weight_kg, synced_at, updated_at)
          VALUES ($1, $2, $3, NOW(), NOW())

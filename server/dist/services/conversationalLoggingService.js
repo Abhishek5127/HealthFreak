@@ -230,18 +230,18 @@ function hasExplicitConsumedClause(text) {
     const t = text.toLowerCase();
     if (hasNegatedConsumption(t))
         return false;
-    return /\b(i\s+(?:just\s+|already\s+)?(?:ate|eaten|had|finished|consumed|drank|took|grabbed)|just\s+(?:ate|had|finished)|maine\s+.*?(?:khaya|khayi|khaye|piya)|(?:khaya|khayi|khaye|piya)\s+(?:hai|tha|mene|maine|hun|hoon)|log\s+(?:this|my|the)\s+(?:meal|food|breakfast|lunch|dinner|snack)|add\s+(?:this|these|it)\s+to\s+(?:my\s+)?(?:diary|food\s*diary|macros)|update\s+(?:my\s+)?(?:food\s*diary|macros?\s+with)|slept\s+(?:from|at)|woke\s+up\s+at|soya\s+tha|soyi\s+thi)\b/i.test(t);
+    return /\b(i\s+(?:just\s+|already\s+)?(?:ate|eaten|had|finished|consumed|drank|took|grabbed)|just\s+(?:ate|had|finished)|maine\s+.*?(?:khaya|khayi|khaye|piya)|(?:khaya|khayi|khaye|piya)\s+(?:hai|tha|mene|maine|hun|hoon)|log\s+(?:this|my|the)\s+(?:meal|food|breakfast|lunch|dinner|snack)|(?:forgot|forget|missed)\s+to\s+log|add\s+(?:this|these|it)\s+to\s+(?:my\s+)?(?:diary|food\s*diary|macros)|update\s+(?:my\s+)?(?:food\s*diary|macros?\s+with)|(?:log|update|record|save)\s+(?:my\s+)?sleep|slept\s+(?:from|at|for)|woke\s+up\s+at|soya\s+tha|soyi\s+thi)\b/i.test(t);
 }
 function hasPlanOrAdviceIntent(text) {
     const t = text.toLowerCase().trim();
-    return (/\b(what\s+should|can\s+i\s+eat|should\s+i\s+eat|what\s+to\s+eat|is\s+it\s+good|suggest|recommend|generate|create|prepare|build|send|share|how\s+many\s+calories\s+in|benefits\s+of|meal\s+plan|diet\s+(?:plan|chart)|food\s+plan|workout|kya\s+khau|kya\s+khaun|kya\s+khana|kya\s+lena|kya\s+piyu|batao|bataiye|bhej|bhejo|de\s+do|bana\s+do|banao|options?|ideas?|summary|kaisa\s+rahega|theek\s+hai\s+kya|chahiye)\b/i.test(t) ||
+    return (/\b(what\s+should|can\s+i\s+eat|should\s+i\s+eat|what\s+to\s+eat|is\s+it\s+good|suggest|recommend|generate|create|prepare|build|send|share|how\s+many\s+calories\s+in|benefits\s+of|meal\s+plan|diet\s+(?:plan|chart)|food\s+plan|workout|kya\s+khau|kya\s+khaun|kya\s+khana|kya\s+lena|kya\s+piyu|batao|bataiye|bhej|bhejo|de\s+do|bana\s+do|banao|options?|ideas?|summary|analytics|say\s+about|last\s+few\s+days|kaisa\s+rahega|theek\s+hai\s+kya|chahiye)\b/i.test(t) ||
         t.endsWith('?'));
 }
 function isPureQuestionOrAdviceRequest(text) {
     const t = text.toLowerCase().trim();
     if (hasNegatedConsumption(t))
         return true;
-    if (hasPlanOrAdviceIntent(t) && !/\b(i\s+(?:just\s+|already\s+)?(?:ate|eaten|had|finished|consumed|drank)|maine\s+.*?(?:khaya|khayi|piya)|slept\s+(?:from|at)|soya\s+tha)\b/i.test(t)) {
+    if (hasPlanOrAdviceIntent(t) && !/\b(i\s+(?:just\s+|already\s+)?(?:ate|eaten|had|finished|consumed|drank)|maine\s+.*?(?:khaya|khayi|piya)|(?:log|update|record|save)\s+(?:my\s+)?sleep|(?:forgot|forget|missed)\s+to\s+log|slept\s+(?:from|at)|soya\s+tha)\b/i.test(t)) {
         return true;
     }
     if (hasExplicitConsumedClause(t))
@@ -256,10 +256,16 @@ function mightMentionFoodOrSleep(message, hasPendingClarification) {
     if (hasNegatedConsumption(lower) && !/\b(slept|sleep|woke\s+up|soya|utha|uthi)\b/i.test(lower)) {
         return false;
     }
-    if (isPureQuestionOrAdviceRequest(lower) && !/\b(slept|sleep\s+(?:from|at|log|update)|went\s+to\s+bed|woke\s+up|soya|utha|uthi)\b/i.test(lower)) {
+    const isSleepQuestionOnly = /\b(sleep|neend)\b/i.test(lower) &&
+        (lower.endsWith('?') || /\b(analytics|summary|say\s+about|last\s+few\s+days|how\s+(?:did|was|is)|why)\b/i.test(lower)) &&
+        !/\b(log|update|record|save)\s+(?:my\s+|the\s+|yesterday'?s?\s+)?sleep\b/i.test(lower);
+    if (isSleepQuestionOnly) {
         return false;
     }
-    return /\b(ate|eaten|had\s+(?:a|an|some|\d+|rotis?|chapatis?|pizza|burger|breakfast|lunch|dinner|snack|eggs?|dal|rice|poha|idli|dosa|paratha|paneer|chicken|biryani|oats|milk|shake|coffee|chai|banana|apple|sandwich|pasta|noodles|momos|fries|samosa)|khaya|khayi|piya|slept|sleep\s+(?:from|at|log|update)|went\s+to\s+bed|woke\s+up|soya|utha|uthi|update\s+(?:my\s+)?(?:food\s*diary|macros?|calories|sleep)|log\s+(?:my\s+|this\s+)?(?:food|meal|macros?|sleep)|(?:ate|had|finished)\s+(?:my\s+)?(?:breakfast|lunch|dinner))\b/i.test(lower);
+    if (isPureQuestionOrAdviceRequest(lower) && !/\b(slept\s+(?:from|at|for)|(?:log|update|record|save)\s+(?:my\s+|the\s+|yesterday'?s?\s+)?sleep|went\s+to\s+bed|woke\s+up|soya|utha|uthi)\b/i.test(lower)) {
+        return false;
+    }
+    return /\b(ate|eaten|had\s+(?:a|an|some|\d+|rotis?|chapatis?|pizza|burger|breakfast|lunch|dinner|snack|eggs?|dal|rice|poha|idli|dosa|paratha|paneer|chicken|biryani|oats|milk|shake|coffee|chai|banana|apple|sandwich|pasta|noodles|momos|fries|samosa)|khaya|khayi|piya|(?:forgot|forget|missed)\s+to\s+log|slept|sleep\s+(?:from|at|for|log|update)|went\s+to\s+bed|woke\s+up|soya|utha|uthi|update\s+(?:my\s+)?(?:food\s*diary|macros?|calories|yesterday'?s?\s+sleep|sleep)|log\s+(?:my\s+|this\s+|yesterday'?s?\s+)?(?:food|meal|macros?|sleep)|(?:ate|had|finished)\s+(?:my\s+)?(?:breakfast|lunch|dinner))\b/i.test(lower);
 }
 function parseNumericWord(token) {
     if (!token)
@@ -699,9 +705,16 @@ class ConversationalLoggingService {
     }
     static async extractSleepFromText(message, tz) {
         const lower = message.toLowerCase();
-        const mentionsSleep = /\b(slept|sleep|soya|soyi|went\s+to\s+bed|bedtime|woke\s+up|utha|uthi|neend)\b/i.test(lower);
+        const explicitLogOrUpdate = /\b(log|update|record|save|add|set)\b.{0,24}\b(sleep|neend)\b|\bsleep\b.{0,15}\b(log|update|record|save)\b/i.test(lower);
+        const mentionsSleepRange = /\b(slept|went\s+to\s+bed|soya|soyi|woke\s+up|utha|uthi)\b/i.test(lower);
+        const mentionsSleep = explicitLogOrUpdate || mentionsSleepRange;
         if (!mentionsSleep)
             return null;
+        // Never log if user is purely asking an analytics/advice question without requesting log/update (#12)
+        if (!explicitLogOrUpdate &&
+            (lower.endsWith('?') || /\b(analytics|summary|say\s+about|last\s+few\s+days|why\s+|how\s+(?:was|is|did)|should\s+i)\b/i.test(lower))) {
+            return null;
+        }
         // 1. Fast regex range matcher: "from 11 PM to 7 AM", "11:30pm to 6:45am", "11 se 7 baje"
         const rangeRegex = /(?:from\s+|at\s+)?(\d{1,2}(?:[:.]\d{2})?)\s*(am|pm)?\s*(?:to|till|until|-|–|se)\s*(\d{1,2}(?:[:.]\d{2})?)\s*(am|pm)?/i;
         const seqRegex = /(?:slept|went\s+to\s+bed|soya|soyi).*?(?:at\s+)?(\d{1,2}(?:[:.]\d{2})?)\s*(am|pm)?.*?(?:woke\s*up|utha|uthi|got\s+up).*?(?:at\s+)?(\d{1,2}(?:[:.]\d{2})?)\s*(am|pm)?/i;
@@ -725,11 +738,32 @@ class ConversationalLoggingService {
                 }
             }
         }
-        else {
-            // 2. AI structured sleep extraction fallback
+        else if (explicitLogOrUpdate) {
+            // Duration-only explicit log/update: e.g. "log my sleep 7.5 hours", "update yesterday's sleep to 6h 30m" (#12, #19)
+            const durMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)\b(?:\s*(\d+)\s*(?:m|min|mins|minutes?)\b)?|\b(\d+)\s*(?:minutes?|mins?)\b/i);
+            if (durMatch) {
+                const totalMins = durMatch[1]
+                    ? Math.round(parseFloat(durMatch[1]) * 60 + (durMatch[2] ? parseInt(durMatch[2], 10) : 0))
+                    : parseInt(durMatch[3], 10);
+                if (totalMins >= 30 && totalMins <= 960) {
+                    const parts = getTimezoneNowParts(tz);
+                    let wakeDate = buildUtcFromTzClock(parts.year, parts.month, parts.day, 7, 30, tz);
+                    if (/\byesterday\b/i.test(lower)) {
+                        wakeDate = new Date(wakeDate.getTime() - 24 * 3600000);
+                    }
+                    else if (wakeDate.getTime() > Date.now() + 10 * 60000) {
+                        wakeDate = buildUtcFromTzClock(parts.year, parts.month, parts.day, Math.max(0, parts.hour), parts.minute, tz);
+                    }
+                    const bedDate = new Date(wakeDate.getTime() - totalMins * 60000);
+                    return { bedTime: bedDate, wakeTime: wakeDate, durationMinutes: totalMins };
+                }
+            }
+        }
+        if (!bedClock || !wakeClock) {
+            // 2. AI structured sleep extraction fallback (only when range/intent present)
             const aiRes = await runStructuredJsonExtraction(`Extract sleep times from the user's message. Return ONLY valid JSON:
 {"hasSleep": boolean, "bedHour24": number, "bedMinute": number, "wakeHour24": number, "wakeMinute": number}
-If the user did not report actual sleep start & wake times (just asking a question), set "hasSleep": false.`, message);
+If the user did not report or ask to log actual sleep start & wake times (just asking a question), set "hasSleep": false.`, message);
             if (aiRes?.hasSleep && typeof aiRes.bedHour24 === 'number' && typeof aiRes.wakeHour24 === 'number') {
                 bedClock = { hour24: aiRes.bedHour24, minute: Number(aiRes.bedMinute) || 0 };
                 wakeClock = { hour24: aiRes.wakeHour24, minute: Number(aiRes.wakeMinute) || 0 };
@@ -740,6 +774,9 @@ If the user did not report actual sleep start & wake times (just asking a questi
         const now = new Date();
         const parts = getTimezoneNowParts(tz);
         let wakeDate = buildUtcFromTzClock(parts.year, parts.month, parts.day, wakeClock.hour24, wakeClock.minute, tz);
+        if (/\byesterday\b/i.test(lower)) {
+            wakeDate = new Date(wakeDate.getTime() - 24 * 3600000);
+        }
         // Do not set wake time in the future (shift back a day if needed)
         if (wakeDate.getTime() > now.getTime() + 15 * 60000) {
             wakeDate = new Date(wakeDate.getTime() - 24 * 3600000);
@@ -907,7 +944,7 @@ Rules:
     static deterministicExtractFoods(message) {
         const cleaned = message
             .toLowerCase()
-            .replace(/\b(i\s+(?:ate|eaten|had|just\s+ate|just\s+had|finished|consumed)|maine|aaj|kal|for\s+(?:breakfast|lunch|dinner|snacks?)|update\s+my\s+food|log\s+my\s+meal)\b/gi, ' ')
+            .replace(/\b(i\s+(?:ate|eaten|had|just\s+ate|just\s+had|finished|consumed)|maine|aaj|kal|today|yesterday|(?:but\s+)?(?:forgot|forget|missed)\s+to\s+log(?:\s+it)?|for\s+(?:breakfast|lunch|dinner|snacks?)|update\s+my\s+food|log\s+my\s+meal)\b/gi, ' ')
             .trim();
         const segments = cleaned
             .split(/\b(?:,|and|with|plus|aur|or|&)\b/i)
@@ -993,6 +1030,15 @@ Rules:
     static async persistConfirmedMeal(params) {
         const { userId, mealCategory, foodItems, notes, source, tz } = params;
         const now = new Date();
+        const todayLocal = bulkSyncService_js_1.BulkSyncService.getTodayInTimezone(tz);
+        let localDate = todayLocal;
+        if (notes && /\byesterday|last\s+night\b/i.test(notes)) {
+            const p = todayLocal.split('-').map((n) => parseInt(n, 10));
+            const d = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12, 0, 0));
+            d.setUTCDate(d.getUTCDate() - 1);
+            localDate = d.toISOString().slice(0, 10);
+        }
+        const mealTimestampIso = localDate === todayLocal ? now.toISOString() : `${localDate}T13:00:00.000Z`;
         const mealId = `meal_${source}_${Date.now()}_${(0, crypto_1.randomUUID)().slice(0, 6)}`;
         const items = foodItems.map((f, idx) => ({ ...f, id: f.id.includes('tmp_') ? `item_${mealId}_${idx + 1}` : f.id }));
         const totalNutrition = nutritionDatabase_js_1.MealNutritionService.aggregateMacros(items);
@@ -1009,7 +1055,7 @@ Rules:
             userId,
             mealName: shortLabel || `${mealCategory.charAt(0).toUpperCase() + mealCategory.slice(1)} Meal`,
             mealType: mealCategory,
-            timestamp: now.toISOString(),
+            timestamp: mealTimestampIso,
             recognitionConfidence: 0.92,
             foods: items,
             totalNutrition,
@@ -1021,8 +1067,6 @@ Rules:
         };
         // 1. In-memory MealStore
         mealStore_js_1.MealStore.getInstance().saveMeal(clientMeal);
-        // 2. Local date in user's timezone
-        const localDate = bulkSyncService_js_1.BulkSyncService.getTodayInTimezone(tz);
         // 3. HealthMemoryStore + Postgres sync
         const memoryItems = items.map((f, idx) => ({
             id: f.id || `item_${mealId}_${idx + 1}`,

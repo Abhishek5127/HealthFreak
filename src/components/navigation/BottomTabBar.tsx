@@ -1,11 +1,11 @@
-import React from 'react';
-import { View, StyleSheet, Pressable, Platform } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, Pressable, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
+import Svg, { Line, Rect } from 'react-native-svg';
 import {
   Home,
-  Calendar,
   MessageSquare,
   Activity,
   User,
@@ -15,6 +15,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { TabType } from '../../types';
+import { useApp } from '../../state/AppContext';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -31,9 +32,103 @@ interface TabItemConfig {
   icon: React.ComponentType<{ size: number; color: string; strokeWidth?: number }>;
 }
 
+const DynamicCalendarTabIcon: React.FC<{
+  size: number;
+  color: string;
+  strokeWidth?: number;
+}> = ({ size, color, strokeWidth = 2 }) => {
+  const { currentLocalDate } = useApp();
+  const [fallbackDay] = useState(() => String(new Date().getDate()));
+
+  const parsedDay = currentLocalDate
+    ? parseInt(currentLocalDate.slice(8, 10), 10)
+    : NaN;
+  const dayLabel =
+    Number.isFinite(parsedDay) && parsedDay >= 1 && parsedDay <= 31
+      ? String(parsedDay)
+      : fallbackDay;
+
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        width: size,
+        height: size,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Line
+          x1="8"
+          y1="2.1"
+          x2="8"
+          y2="5.4"
+          stroke={color}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+        />
+        <Line
+          x1="16"
+          y1="2.1"
+          x2="16"
+          y2="5.4"
+          stroke={color}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+        />
+        <Rect
+          x="3"
+          y="4.1"
+          width="18"
+          height="17.4"
+          rx="3.4"
+          stroke={color}
+          strokeWidth={strokeWidth}
+        />
+        <Line
+          x1="3.4"
+          y1="8.9"
+          x2="20.6"
+          y2="8.9"
+          stroke={color}
+          strokeWidth={strokeWidth}
+        />
+      </Svg>
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          top: size * 0.37,
+          bottom: size * 0.11,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Text
+          allowFontScaling={false}
+          style={{
+            color,
+            fontSize: dayLabel.length > 1 ? 9.5 : 10,
+            lineHeight: 11,
+            fontWeight: '700',
+            includeFontPadding: false,
+            textAlign: 'center',
+            letterSpacing: dayLabel.length > 1 ? -0.4 : 0,
+          }}
+        >
+          {dayLabel}
+        </Text>
+      </View>
+    </View>
+  );
+};
+
 const TABS: TabItemConfig[] = [
   { id: 'home', label: 'Home', icon: Home },
-  { id: 'plan', label: 'Calendar', icon: Calendar },
+  { id: 'plan', label: 'Routine', icon: DynamicCalendarTabIcon },
   { id: 'coach', label: 'Coach', icon: MessageSquare },
   { id: 'progress', label: 'Progress', icon: Activity },
   { id: 'profile', label: 'Profile', icon: User },

@@ -8,12 +8,24 @@ import {
   processOAuthCallbackUrl,
   signOutFromSupabase,
 } from '../services/auth/googleAuth';
-import { UserProfile } from '../types';
+import { UserProfile, WellnessGoal, LanguagePreference } from '../types';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { voiceClient } from '../services/voiceClient';
 import { expoSecureStoreAdapter } from '../services/auth/secureStorageAdapter';
 import { getBackendBaseUrl } from '../services/aiChatService';
 import { AppStorage } from '../storage';
+import { sleepService } from '../services/sleepService';
+import { streakService } from '../services/streakService';
+import { pedometerService } from '../features/activity/services/pedometerService';
+import { syncService } from '../sync/syncService';
+import { MealScannerService } from '../services/mealScannerService';
+
+function mapBackendLanguage(lang?: string | null): LanguagePreference {
+  const s = String(lang || '').trim().toLowerCase();
+  if (s === 'en' || s === 'english') return 'English';
+  if (s === 'hi' || s === 'hindi') return 'Hindi';
+  return 'Hinglish';
+}
 
 export type AuthState =
   | 'initializing'
@@ -170,11 +182,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             id: json.profile.id,
             name: json.profile.name,
             email: json.profile.email,
-            avatarUrl: preferredAvatar || json.profile.avatarUrl || avatarToSend,
+            avatarUrl: json.profile.avatarUrl || preferredAvatar || avatarToSend,
             streakDays: 0,
-            selectedGoal: 'metabolic_fitness',
-            goalLabel: 'Metabolic Fitness & Energy',
-            language: 'Hinglish',
+            selectedGoal: (json.profile.goal as WellnessGoal) || 'metabolic_fitness',
+            goalLabel: json.profile.customGoal || 'Metabolic Fitness & Energy',
+            language: mapBackendLanguage(json.profile.preferredLanguage),
             onboardingCompleted: isComplete,
             currentMood: 'balanced',
             healthConditions: ['sedentary_desk_job'],
@@ -280,7 +292,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       syncProfileWithBackend(newSession, customAvatar)
         .then((synced) => {
           if (synced) {
-            const finalAvatar = customAvatar || synced.avatarUrl || effectiveAvatar;
+            const finalAvatar = synced.avatarUrl || customAvatar || effectiveAvatar;
             setProfile({
               ...synced,
               avatarUrl: finalAvatar,
@@ -476,6 +488,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOut = async (): Promise<void> => {
     try {
       setAuthState('initializing');
+      const signedOutUserId = user?.id || profile?.id;
+      const signedOutEmail = user?.email || profile?.email;
 
       // 1. Terminate any active LiveKit voice session
       try {
@@ -484,12 +498,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.warn('[AuthContext] Voice disconnect error:', voiceErr.message);
       }
 
-      // 1b. Clean up any leftover guest session keys, chat cache, and survey data
+      // 1b. Clean up guest session residue, sync outboxes, sleep/step/streak caches, and survey data
       await purgeLegacyGuestStorage();
-      await AppStorage.clearAllUserData().catch(() => {});
-      await AsyncStorage.removeItem('@healthfreak_chat_user_id').catch(() => {});
-      await expoSecureStoreAdapter.removeItem('HEALTHFREAK_SURVEY_ASSESSMENT').catch(() => {});
-      await AsyncStorage.removeItem('@healthfreak_survey_synced').catch(() => {});
+      await Promise.all([
+        syncService.resetForSignOut().catch(() => {}),
+        sleepService.clearForSignOut().catch(() => {}),
+        streakService.clearForSignOut().catch(() => {}),
+        pedometerService.resetForSignOut().catch(() => {}),
+        MealScannerService.clearPendingQueues().catch(() => {}),
+        AppStorage.clearAllUserData().catch(() => {}),
+        AsyncStorage.removeItem('@healthfreak_chat_user_id').catch(() => {}),
+        expoSecureStoreAdapter.removeItem('HEALTHFREAK_SURVEY_ASSESSMENT').catch(() => {}),
+        AsyncStorage.removeItem('@healthfreak_survey_synced').catch(() => {}),
+      ]);
+      if (signedOutUserId) {
+        await Promise.all([
+          expoSecureStoreAdapter.removeItem(`HEALTHFREAK_USER_AVATAR_${signedOutUserId}`).catch(() => {}),
+          expoSecureStoreAdapter.removeItem(`HEALTHFREAK_SURVEY_ASSESSMENT_${signedOutUserId}`).catch(() => {}),
+          expoSecureStoreAdapter.removeItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${signedOutUserId}`).catch(() => {}),
+          AsyncStorage.removeItem(`@healthfreak_survey_synced_${signedOutUserId}`).catch(() => {}),
+        ]);
+      }
+      if (signedOutEmail) {
+        await expoSecureStoreAdapter.removeItem(`HEALTHFREAK_USER_AVATAR_${signedOutEmail}`).catch(() => {});
+      }
 
       // 2. Clear remote Supabase session
       await signOutFromSupabase();

@@ -14,6 +14,7 @@ import { activityRouter } from './routes/activityRoutes.js';
 import { profileRouter } from './routes/profileRoutes.js';
 import { labReportRouter } from './routes/labReportRoutes.js';
 import { exerciseRouter } from './routes/exerciseRoutes.js';
+import { routineRouter } from './routes/routineRoutes.js';
 import { ScheduledCallQueue } from './queue/scheduledCallQueue.js';
 import { aiCallRouter } from './routes/aiCallRoutes.js';
 import { AICallScheduler } from './queue/aiCallScheduler.js';
@@ -343,6 +344,7 @@ app.use('/api/activity', activityRouter);
 app.use('/api/profile', profileRouter);
 app.use('/api/lab-reports', labReportRouter);
 app.use('/api/exercises', exerciseRouter);
+app.use('/api/routine', routineRouter);
 
 // Server-to-Server Signed Coach Agent Routes (P2/P3/P4)
 app.use('/api/coach', coachRouter);

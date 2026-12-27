@@ -36,7 +36,6 @@ import { SplashScreen } from './src/features/splash/SplashScreen';
 import { PROMPT_VERSION } from './src/constants/version';
 import { LoginScreen } from './src/features/auth/LoginScreen';
 import { DashboardScreen } from './src/features/dashboard/DashboardScreen';
-import { PlanScreen } from './src/features/plan/PlanScreen';
 import { CoachChatScreen } from './src/features/coach/CoachChatScreen';
 import { ProgressScreen } from './src/features/progress/ProgressScreen';
 import { ProfileScreen } from './src/features/profile/ProfileScreen';
@@ -45,7 +44,6 @@ import { CheckInFlow } from './src/features/checkin/CheckInFlow';
 import { ActivityDetailScreen } from './src/features/activity/ActivityDetailScreen';
 import { ActivityScreen } from './src/features/activity/ActivityScreen';
 import { FitnessJourneyScreen } from './src/features/activity/FitnessJourneyScreen';
-import { CalendarScheduleScreen } from './src/features/calendar/CalendarScheduleScreen';
 import { LabReportsScreen } from './src/features/labreports/LabReportsScreen';
 import { OnboardingFlow } from './src/features/onboarding/OnboardingFlow';
 import { CameraScannerScreen } from './src/features/scanner/CameraScannerScreen';
@@ -57,6 +55,7 @@ import { MinimizedCallBanner } from './src/features/coach/MinimizedCallBanner';
 import { LoadingOverlay } from './src/components/common/LoadingScreen';
 import { AutoSleepPromptModal } from './src/features/dashboard/components/AutoSleepPromptModal';
 import { SleepStatsScreen } from './src/features/dashboard/components/SleepStatsScreen';
+import { TodaysRoutineScreen } from './src/features/routine/TodaysRoutineScreen';
 
 const MainAppContent: React.FC = () => {
   const {
@@ -145,7 +144,7 @@ const MainAppContent: React.FC = () => {
       case 'home':
         return <DashboardScreen />;
       case 'plan':
-        return <PlanScreen />;
+        return <TodaysRoutineScreen onClose={() => setActiveTab('home')} />;
       case 'coach':
         return <CoachChatScreen />;
       case 'progress':
@@ -180,7 +179,7 @@ const MainAppContent: React.FC = () => {
       <View style={styles.screenWrapper}>{renderActiveScreen()}</View>
 
       {/* Persistent Bottom Tab Bar */}
-      {!activeModal && !isKeyboardVisible && (
+      {!activeModal && !isKeyboardVisible && activeTab !== 'plan' && (
         <BottomTabBar
           activeTab={activeTab}
           onTabPress={(tab) => setActiveTab(tab)}
@@ -285,12 +284,6 @@ const MainAppContent: React.FC = () => {
               setActiveTab('progress');
             }}
           />
-        </View>
-      )}
-
-      {activeModal === 'calendar_schedule' && (
-        <View style={styles.modalOverlay}>
-          <CalendarScheduleScreen onClose={() => setActiveModal(null)} />
         </View>
       )}
 

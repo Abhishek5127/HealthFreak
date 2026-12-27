@@ -259,7 +259,6 @@ async function processCallExtraction(callId, userId) {
                     await pool.query(`INSERT INTO profiles (id, diet_type, created_at, updated_at)
              VALUES ($1, $2, NOW(), NOW())
              ON CONFLICT (id) DO UPDATE SET diet_type = EXCLUDED.diet_type, updated_at = NOW();`, [userId, dietFact.value]);
-                    await pool.query(`UPDATE health_profiles SET diet_type = $2, updated_at = NOW() WHERE user_id = $1;`, [userId, dietFact.value]).catch(() => { });
                     coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
                 }
             }

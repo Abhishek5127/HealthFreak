@@ -29,8 +29,10 @@ class NutritionStateService {
         let recentMeals = [];
         let todaySnapshot = null;
         let latestSleepHours = null;
+        let recentWorkoutRows = [];
+        let recentActivityRows = [];
         if (pool) {
-            const [dbMeals, snapRes, sleepRes] = await Promise.all([
+            const [dbMeals, snapRes, sleepRes, wkRes, actRes] = await Promise.all([
                 supabaseClient_js_1.SupabaseDb.getMealsByUser(params.userId, undefined, 14).catch(() => []),
                 pool
                     .query(`SELECT * FROM public.daily_health_snapshots WHERE user_id = $1 AND local_date = $2 LIMIT 1;`, [params.userId, todayLocal])
@@ -38,9 +40,23 @@ class NutritionStateService {
                 pool
                     .query(`SELECT duration_hours, local_date FROM public.sleep_logs WHERE user_id = $1 ORDER BY wake_time DESC LIMIT 1;`, [params.userId])
                     .catch(() => ({ rows: [] })),
+                pool
+                    .query(`SELECT focus_keys, trained_muscles, intensity_target, created_at
+             FROM public.workout_generation_history
+             WHERE user_id = $1 AND created_at >= NOW() - INTERVAL '10 days'
+             ORDER BY created_at DESC LIMIT 8;`, [params.userId])
+                    .catch(() => ({ rows: [] })),
+                pool
+                    .query(`SELECT activity_type, duration_minutes, intensity, local_date
+             FROM public.activity_logs
+             WHERE user_id = $1 AND local_date >= (CURRENT_DATE - INTERVAL '7 days')::date
+             ORDER BY local_date DESC LIMIT 12;`, [params.userId])
+                    .catch(() => ({ rows: [] })),
             ]);
             recentMeals = dbMeals;
             todaySnapshot = snapRes.rows[0] || null;
+            recentWorkoutRows = wkRes.rows || [];
+            recentActivityRows = actRes.rows || [];
             if (sleepRes.rows[0]?.duration_hours !== undefined && sleepRes.rows[0]?.duration_hours !== null) {
                 latestSleepHours = Number(sleepRes.rows[0].duration_hours);
             }
@@ -242,6 +258,32 @@ class NutritionStateService {
                 reason: `Balanced protein (~${params.serverTargets.protein_g}g target) across diverse regional dishes avoids taste fatigue and improves micronutrient coverage.`,
             });
         }
+        if (workoutsDone > 0 || recentWorkoutRows.length > 0 || recentActivityRows.length > 0) {
+            // Synthesize muscle workload & recovery needs from recent workouts
+        }
+        const trainedMuscleCounts = new Map();
+        for (const w of recentWorkoutRows) {
+            const list = [...(Array.isArray(w.trained_muscles) ? w.trained_muscles : []), ...(Array.isArray(w.focus_keys) ? w.focus_keys : [])];
+            for (const m of list) {
+                const clean = String(m || '').toLowerCase().trim();
+                if (clean)
+                    trainedMuscleCounts.set(clean, (trainedMuscleCounts.get(clean) || 0) + 1);
+            }
+        }
+        const trainedMusclesLast7Days = Array.from(trainedMuscleCounts.keys()).slice(0, 6);
+        const coreMovementGroups = ['chest', 'back', 'shoulders', 'upper legs', 'waist', 'full body'];
+        const undertrainedFocus = coreMovementGroups.find((g) => !trainedMuscleCounts.has(g)) || 'core stability & mobility';
+        const recentWorkoutsCount = Math.max(workoutsDone, recentWorkoutRows.length, recentActivityRows.length);
+        const recoveryNeedSummary = trainedMusclesLast7Days.length > 0
+            ? `Recently trained ${trainedMusclesLast7Days.slice(0, 3).join(', ')} (${recentWorkoutsCount} recent sessions) — muscles need bioavailable amino acids + anti-inflammatory greens while rotating toward ${undertrainedFocus}.`
+            : 'Low recent structured training volume logged — pair balanced protein intake with progressive compound movement.';
+        if (trainedMusclesLast7Days.length > 0 && remainingProteinG >= 15) {
+            bodyNeedsNow.push({
+                focus: 'Post-Training Muscle Recovery',
+                priority: 'high',
+                reason: recoveryNeedSummary,
+            });
+        }
         const eatingTooMuchSummary = eatingTooMuch.length > 0
             ? eatingTooMuch.join('; ')
             : 'No single food excessively repeated yet — maintain broad ingredient rotation and avoid defaulting to plain dal-chawal.';
@@ -286,6 +328,12 @@ class NutritionStateService {
                 carbCaloriePct,
                 proteinCaloriePct,
                 fatCaloriePct,
+            },
+            recentTraining: {
+                recentWorkoutsCount,
+                trainedMusclesLast7Days,
+                undertrainedFocus,
+                recoveryNeedSummary,
             },
             eatingTooMuch,
             foodsToAvoidRepeating: Array.from(new Set(foodsToAvoidRepeating)),

@@ -35,29 +35,7 @@ const SAMPLE_ANSWERS: Record<string, { value: any; raw: string; confirm?: boolea
   q01: { value: 'Reduce belly fat and feel more energetic daily', raw: 'Reduce belly fat and feel more energetic daily' },
   q02: { value: { has_target: true, description: 'Gradual 3 months', duration_weeks: 12 }, raw: 'Over the next 3 months' },
   q05: { value: [], raw: 'none' },
-  q06: { value: [], raw: 'none' },
-  q07: { value: { doctor_restricted: false, symptoms: [], note: 'none' }, raw: 'No doctor restriction and no chest pain or dizziness' },
-  q09: { value: { has: false }, raw: 'no' },
   q11: { value: { allergies: ['peanuts', 'marshmallows'], intolerances: ['lactose'] }, raw: 'Peanuts and marshmallows allergy, lactose intolerant' },
-  q13: { value: ['karela'], raw: 'karela' },
-  q14: { value: ['family'], raw: 'family cooks at home' },
-  q16: {
-    value: [
-      { meal: 'breakfast', time: '09:00', skipped: false },
-      { meal: 'lunch', time: '13:30', skipped: false },
-      { meal: 'dinner', time: '20:30', skipped: false },
-    ],
-    raw: 'Breakfast at 9 am, lunch at 1:30 pm, dinner at 8:30 pm',
-  },
-  q18: { value: { caffeine_cups_per_day: 2, sugar_intake: 'low' }, raw: '2 cups chai and low sugar' },
-  q19: { value: { no_limit: false, amount_inr: 6000, period: 'month' }, raw: '6000 rupees per month' },
-  q21: { value: 4, raw: '4 days' },
-  q23: { value: { equipment: [], space: 'medium' }, raw: 'No equipment, medium room' },
-  q24: { value: ['strength', 'yoga'], raw: 'strength and yoga' },
-  q25: { value: { slot: 'morning', time_hhmm: '07:00' }, raw: 'morning 7 am' },
-  q27: { value: { bed_time: '23:30', wake_time: '06:30', quality: 'good' }, raw: 'sleep at 11:30 pm wake at 6:30 am, good quality' },
-  q28: { value: { category: 'desk' }, raw: 'desk job' },
-  q30: { value: { smoking: 'none', alcohol: 'none', tobacco: 'none' }, raw: 'none for all three' },
 };
 
 function signCoachHeaders(method: string, routePath: string, callId: string, body: string = ''): Record<string, string> {
@@ -111,11 +89,133 @@ async function setupPgDb(): Promise<PGlite> {
     '011_daily_sync_v2_and_period_summaries.sql',
     '012_lab_reports.sql',
     '013_onboarding_sessions_and_health_profiles.sql',
+    '023_trim_onboarding_to_four_questions.sql',
   ];
 
   for (const f of files) {
     await pg.exec(fs.readFileSync(path.join(migDir, f), 'utf8'));
   }
+
+  // Test fixture schema for exercise recommendation & master plans inside PGlite (without pg_trgm extension)
+  await pg.exec(`
+    CREATE TABLE IF NOT EXISTS public.exercises (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      source_id TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      body_part TEXT NOT NULL,
+      target_muscle TEXT NOT NULL,
+      muscle_group TEXT,
+      secondary_muscles TEXT[] NOT NULL DEFAULT '{}',
+      equipment TEXT NOT NULL,
+      instructions_en TEXT NOT NULL,
+      instructions_hi TEXT NOT NULL DEFAULT '',
+      steps_en TEXT[] NOT NULL DEFAULT '{}',
+      steps_hi TEXT[] NOT NULL DEFAULT '{}',
+      gif_path TEXT NOT NULL,
+      thumb_path TEXT NOT NULL,
+      attribution TEXT NOT NULL,
+      requires_equipment BOOLEAN NOT NULL DEFAULT TRUE,
+      support_equipment TEXT[] NOT NULL DEFAULT '{}',
+      machine_name TEXT,
+      location TEXT NOT NULL CHECK (location IN ('home', 'gym', 'both')),
+      difficulty TEXT NOT NULL CHECK (difficulty IN ('beginner', 'intermediate', 'advanced')),
+      exercise_type TEXT NOT NULL CHECK (exercise_type IN ('strength', 'cardio', 'stretch', 'mobility', 'plyometric')),
+      mechanic TEXT NOT NULL CHECK (mechanic IN ('compound', 'isolation')),
+      movement_pattern TEXT NOT NULL CHECK (movement_pattern IN ('push', 'pull', 'squat', 'hinge', 'lunge', 'carry', 'rotation', 'core', 'other')),
+      "position" TEXT NOT NULL CHECK ("position" IN ('standing', 'seated', 'lying', 'kneeling', 'hanging')),
+      is_unilateral BOOLEAN NOT NULL DEFAULT FALSE,
+      impact_level TEXT NOT NULL CHECK (impact_level IN ('low', 'medium', 'high')),
+      intensity SMALLINT NOT NULL CHECK (intensity BETWEEN 1 AND 5),
+      space_needed TEXT NOT NULL CHECK (space_needed IN ('mat', 'small', 'large')),
+      is_quiet BOOLEAN NOT NULL DEFAULT TRUE,
+      goal_tags TEXT[] NOT NULL DEFAULT '{}',
+      mood_tags TEXT[] NOT NULL DEFAULT '{}',
+      caution_areas TEXT[] NOT NULL DEFAULT '{}',
+      default_sets SMALLINT,
+      default_reps SMALLINT,
+      default_duration_sec INTEGER,
+      rest_sec INTEGER NOT NULL DEFAULT 60,
+      met_estimate NUMERIC(4,2) NOT NULL DEFAULT 4.0,
+      easier_variant_id UUID,
+      harder_variant_id UUID,
+      tag_source TEXT NOT NULL DEFAULT 'rule',
+      needs_review BOOLEAN NOT NULL DEFAULT FALSE,
+      review_reason TEXT,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  for (const postMig of [
+    '015_workout_activities_and_gym_flag.sql',
+    '016_workout_variety_and_tracking.sql',
+    '018_master_plan_context_and_payload.sql',
+  ]) {
+    await pg.exec(fs.readFileSync(path.join(migDir, postMig), 'utf8'));
+  }
+
+  await pg.exec(`
+    INSERT INTO public.exercises (
+      source_id, name, slug, body_part, target_muscle, muscle_group, secondary_muscles,
+      equipment, instructions_en, steps_en, gif_path, thumb_path, attribution,
+      requires_equipment, location, difficulty, exercise_type, mechanic, movement_pattern,
+      "position", is_unilateral, impact_level, intensity, space_needed, is_quiet,
+      goal_tags, mood_tags, caution_areas, default_sets, default_reps, default_duration_sec,
+      rest_sec, met_estimate
+    ) VALUES
+    ('0662', 'push-up', 'push-up-test', 'chest', 'pectorals', 'chest', ARRAY['triceps'],
+      'body weight', 'Keep core braced and lower chest gently.', ARRAY['Plank position', 'Bend elbows', 'Push up'],
+      '/ex/0662.gif', '/ex/0662.jpg', 'test', FALSE, 'home', 'beginner', 'strength', 'compound', 'push',
+      'kneeling', FALSE, 'low', 2, 'mat', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Low Energy'], ARRAY[]::TEXT[], 3, 10, NULL, 60, 4.0),
+    ('1311', 'bodyweight squat', 'bw-squat-test', 'upper legs', 'quads', 'legs', ARRAY['glutes'],
+      'body weight', 'Sit hips back smoothly.', ARRAY['Stand tall', 'Lower hips', 'Rise up'],
+      '/ex/1311.gif', '/ex/1311.jpg', 'test', FALSE, 'home', 'beginner', 'strength', 'compound', 'squat',
+      'standing', FALSE, 'low', 2, 'mat', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Low Energy'], ARRAY[]::TEXT[], 3, 12, NULL, 60, 4.5),
+    ('3211', 'forearm plank', 'plank-test', 'waist', 'abs', 'core', ARRAY['shoulders'],
+      'body weight', 'Hold steady trunk line.', ARRAY['Rest on forearms', 'Brace core', 'Breathe slowly'],
+      '/ex/3211.gif', '/ex/3211.jpg', 'test', FALSE, 'home', 'beginner', 'strength', 'isolation', 'core',
+      'lying', FALSE, 'low', 2, 'mat', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Low Energy'], ARRAY[]::TEXT[], 3, NULL, 30, 45, 3.5),
+    ('3294', 'glute bridge', 'glute-bridge-test', 'upper legs', 'glutes', 'legs', ARRAY['hamstrings'],
+      'body weight', 'Press heels and lift hips slowly.', ARRAY['Lie on back', 'Bend knees', 'Lift hips'],
+      '/ex/3294.gif', '/ex/3294.jpg', 'test', FALSE, 'home', 'beginner', 'strength', 'compound', 'hinge',
+      'lying', FALSE, 'low', 1, 'mat', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Low Energy'], ARRAY[]::TEXT[], 3, 12, NULL, 45, 3.2),
+    ('1457', 'superman row', 'superman-row-test', 'back', 'lats', 'back', ARRAY['upper back'],
+      'body weight', 'Lift chest slightly and squeeze shoulder blades.', ARRAY['Lie prone', 'Pull elbows back', 'Lower smoothly'],
+      '/ex/1457.gif', '/ex/1457.jpg', 'test', FALSE, 'home', 'beginner', 'strength', 'compound', 'pull',
+      'lying', FALSE, 'low', 1, 'mat', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Low Energy'], ARRAY[]::TEXT[], 3, 12, NULL, 45, 3.4),
+    ('0414', 'pike shoulder tap', 'shoulder-tap-test', 'shoulders', 'delts', 'shoulders', ARRAY['abs'],
+      'body weight', 'Tap opposite shoulder without hip sway.', ARRAY['High plank', 'Tap left shoulder', 'Tap right shoulder'],
+      '/ex/0414.gif', '/ex/0414.jpg', 'test', FALSE, 'home', 'beginner', 'strength', 'compound', 'push',
+      'standing', FALSE, 'low', 2, 'mat', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Low Energy'], ARRAY[]::TEXT[], 3, 12, NULL, 45, 3.6),
+    ('0243', 'triceps bench dip', 'triceps-dip-test', 'upper arms', 'triceps', 'arms', ARRAY['biceps','forearms'],
+      'body weight', 'Lower hips slowly with elbows tucked.', ARRAY['Hands on edge', 'Bend elbows', 'Press up'],
+      '/ex/0243.gif', '/ex/0243.jpg', 'test', FALSE, 'home', 'beginner', 'strength', 'compound', 'push',
+      'seated', FALSE, 'low', 2, 'small', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Low Energy'], ARRAY[]::TEXT[], 3, 10, NULL, 45, 3.5),
+    ('9001', 'cat cow stretch', 'cat-cow-test', 'back', 'upper back', 'spine', ARRAY['abs'],
+      'body weight', 'Flow smoothly between arch and round.', ARRAY['Hands and knees', 'Arch gently', 'Round spine'],
+      '/ex/9001.gif', '/ex/9001.jpg', 'test', FALSE, 'home', 'beginner', 'stretch', 'compound', 'other',
+      'kneeling', FALSE, 'low', 1, 'mat', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Calm','Low Energy'], ARRAY[]::TEXT[], 2, NULL, 30, 30, 2.5),
+    ('9002', 'warrior pose', 'warrior-pose-test', 'upper legs', 'quads', 'quads', ARRAY['glutes'],
+      'body weight', 'Hold lunge stance softly.', ARRAY['Step back', 'Bend front knee', 'Raise arms'],
+      '/ex/9002.gif', '/ex/9002.jpg', 'test', FALSE, 'home', 'beginner', 'stretch', 'compound', 'lunge',
+      'standing', TRUE, 'low', 2, 'mat', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Calm'], ARRAY[]::TEXT[], 2, NULL, 30, 30, 2.8),
+    ('1160', 'high knees', 'high-knees-test', 'cardio', 'cardiovascular system', 'cardio', ARRAY['quads'],
+      'body weight', 'Drive knees rhythmically at comfortable pace.', ARRAY['Stand tall', 'Lift knees alternating'],
+      '/ex/1160.gif', '/ex/1160.jpg', 'test', FALSE, 'home', 'beginner', 'cardio', 'compound', 'other',
+      'standing', FALSE, 'low', 2, 'small', TRUE, ARRAY['weight_loss','metabolic_fitness','energy_vitality'],
+      ARRAY['Balanced','Energized'], ARRAY[]::TEXT[], 3, NULL, 30, 45, 5.5);
+  `);
   return pg;
 }
 
@@ -190,14 +290,14 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
 
   try {
     // Tests 1, 2, 3, 4, 5, 6, 12
-    await test('AT1-6 & AT12: Drop after 7th, drop mid-confirm q11, 3 drops, kill app, no premature health_profiles, atomic idempotent commit, then normal mode', async () => {
+    await test('AT1-6 & AT12: Drop mid-onboarding, resume cleanly, kill app persists draft, no premature health_profiles, atomic idempotent commit, then normal mode', async () => {
       const uid = '11111111-1111-1111-1111-111111111101';
       await seedProfile(pg, uid);
 
-      // Call 1: Drop after 7th answer (q11) is accepted directly without confirmation
+      // Call 1: Answer q01 & q02 then drop abruptly
       const call1 = 'call_at1_1';
       await OnboardingSessionService.startOrResumeSession(uid, call1);
-      await answerRange(uid, call1, ['q01', 'q02', 'q05', 'q06', 'q07', 'q09', 'q11']);
+      await answerRange(uid, call1, ['q01', 'q02']);
 
       let preCount = (await pg.query(`SELECT COUNT(*)::int AS c FROM health_profiles WHERE user_id = $1`, [uid])).rows[0] as any;
       assert.strictEqual(preCount.c, 0, 'AT5: No health_profiles row may exist before completion');
@@ -208,43 +308,32 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
       const call2 = 'call_at1_2';
       await OnboardingSessionService.startOrResumeSession(uid, call2);
       const stateAfterDrop = await OnboardingSessionService.getPublicState(uid);
-      assert.strictEqual(stateAfterDrop.currentQuestion?.id, 'q13', 'AT1: After 7th answer (q11), next starts at 8th (q13)');
+      assert.strictEqual(stateAfterDrop.currentQuestion?.id, 'q05', 'AT1: After q02, resume starts at q05');
+      assert.strictEqual(stateAfterDrop.totalQuestions, 4, 'Total questions must equal 4');
 
-      // Answer up to q18 then drop again (Drop 2 -> AT3)
-      await answerRange(uid, call2, ['q13', 'q14', 'q16', 'q18']);
+      // Answer q05 then drop again (Drop 2 -> AT3)
+      await answerRange(uid, call2, ['q05']);
 
-      // Simulate app kill right after accepted q18 -> DB must have it immediately (AT4)
+      // Simulate app kill right after accepted q05 -> DB must have it immediately (AT4)
       const rowBeforeKill = await OnboardingSessionService.getSession(uid);
-      assert.strictEqual(rowBeforeKill?.answers.q18.status, 'answered', 'AT4: Saved to DB right after accepted answer');
+      assert.strictEqual(rowBeforeKill?.answers.q05.status, 'answered', 'AT4: Saved to DB right after accepted answer');
 
-      // Call 3: resume from q19, answer q19..q24 then drop (Drop 3 -> AT3)
+      // Call 3: resume from q11 and finish with turnId for duplicate request idempotency (AT6)
       const call3 = 'call_at1_3';
       await OnboardingSessionService.startOrResumeSession(uid, call3);
-      assert.strictEqual((await OnboardingSessionService.getPublicState(uid)).currentQuestion?.id, 'q19');
-      await answerRange(uid, call3, ['q19', 'q21', 'q23', 'q24']);
-
-      // Call 4: finish q25..q30 -> triggers Layer 3 + atomic commit
-      const call4 = 'call_at1_4';
-      await OnboardingSessionService.startOrResumeSession(uid, call4);
       const beforeFinal = await OnboardingSessionService.getPublicState(uid);
-      assert.strictEqual(beforeFinal.currentQuestion?.id, 'q25');
+      assert.strictEqual(beforeFinal.currentQuestion?.id, 'q11');
 
-      await answerRange(uid, call4, ['q25', 'q27', 'q28']);
-      // Check midnight sleep hours computation on q27 (23:30 -> 06:30 = 7.0h)
-      const sessSleep = await OnboardingSessionService.getSession(uid);
-      assert.strictEqual(sessSleep?.answers.q27.value.hours, 7);
-
-      // Submit final question q30 with turnId for duplicate request idempotency (AT6)
       const finalRes1 = await OnboardingSessionService.submitAnswer({
         userId: uid,
-        callId: call4,
-        questionId: 'q30',
-        turnId: 'turn_q30_dup',
+        callId: call3,
+        questionId: 'q11',
+        turnId: 'turn_q11_dup',
         extraction: {
-          question_id: 'q30',
+          question_id: 'q11',
           verdict: 'valid',
-          value: SAMPLE_ANSWERS.q30.value,
-          raw_utterance: SAMPLE_ANSWERS.q30.raw,
+          value: SAMPLE_ANSWERS.q11.value,
+          raw_utterance: SAMPLE_ANSWERS.q11.raw,
           reason: '',
           confidence: 0.99,
         },
@@ -254,14 +343,14 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
       // Duplicate request must not create duplicate row or throw
       const finalRes2 = await OnboardingSessionService.submitAnswer({
         userId: uid,
-        callId: call4,
-        questionId: 'q30',
-        turnId: 'turn_q30_dup',
+        callId: call3,
+        questionId: 'q11',
+        turnId: 'turn_q11_dup',
         extraction: {
-          question_id: 'q30',
+          question_id: 'q11',
           verdict: 'valid',
-          value: SAMPLE_ANSWERS.q30.value,
-          raw_utterance: SAMPLE_ANSWERS.q30.raw,
+          value: SAMPLE_ANSWERS.q11.value,
+          raw_utterance: SAMPLE_ANSWERS.q11.raw,
           reason: '',
           confidence: 0.99,
         },
@@ -344,8 +433,8 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
       assert.deepStrictEqual(res.normalizedValue.intolerances, ['lactose']);
     });
 
-    // Test 9: Home workout no equipment still asks about space
-    await test('AT9: "Home workout is fine, no equipment" gives partial equipment [] and still asks about space', async () => {
+    // Test 9: Partial allergy answer preserves allergies and still asks about intolerances
+    await test('AT9: Partial q11 answer preserves allergies [peanuts] and still asks about intolerances', async () => {
       const uid = '11111111-1111-1111-1111-111111111109';
       await seedProfile(pg, uid);
       const callId = 'call_at9';
@@ -354,36 +443,36 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
       const first = await OnboardingSessionService.submitAnswer({
         userId: uid,
         callId,
-        questionId: 'q23',
+        questionId: 'q11',
         extraction: {
-          question_id: 'q23',
+          question_id: 'q11',
           verdict: 'valid',
-          value: { equipment: [] },
-          raw_utterance: 'Home workout is fine, no equipment',
+          value: { allergies: ['peanuts'] },
+          raw_utterance: 'Allergic to peanuts',
           reason: '',
           confidence: 0.9,
         },
       });
-      assert.strictEqual(first.accepted, false, 'AT9: Must remain incomplete until space is answered');
+      assert.strictEqual(first.accepted, false, 'AT9: Must remain incomplete until intolerances is answered');
       const sess = await OnboardingSessionService.getSession(uid);
-      assert.deepStrictEqual(sess?.answers.q23.partial_value?.equipment, [], 'Equipment [] preserved partially');
+      assert.deepStrictEqual(sess?.answers.q11.partial_value?.allergies, ['peanuts'], 'Allergies [peanuts] preserved partially');
 
       const second = await OnboardingSessionService.submitAnswer({
         userId: uid,
         callId,
-        questionId: 'q23',
+        questionId: 'q11',
         extraction: {
-          question_id: 'q23',
+          question_id: 'q11',
           verdict: 'valid',
-          value: { space: 'small' },
-          raw_utterance: 'Small room space',
+          value: { intolerances: ['lactose'] },
+          raw_utterance: 'Lactose intolerant',
           reason: '',
           confidence: 0.9,
         },
       });
       assert.strictEqual(second.accepted, true);
       const sess2 = await OnboardingSessionService.getSession(uid);
-      assert.deepStrictEqual(sess2?.answers.q23.value, { equipment: [], space: 'small' });
+      assert.deepStrictEqual(sess2?.answers.q11.value, { allergies: ['peanuts'], intolerances: ['lactose'] });
     });
 
     // Test 10 & 11: Noise, silence, jokes, pata nahi not stored; after 3 attempts deferred with no loop
@@ -436,13 +525,13 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
         OnboardingSessionService.submitAnswer({
           userId: uid,
           callId: callOld,
-          questionId: 'q13',
-          extraction: { question_id: 'q13', verdict: 'valid', value: SAMPLE_ANSWERS.q13.value, raw_utterance: SAMPLE_ANSWERS.q13.raw, reason: '', confidence: 0.9 },
+          questionId: 'q02',
+          extraction: { question_id: 'q02', verdict: 'valid', value: SAMPLE_ANSWERS.q02.value, raw_utterance: SAMPLE_ANSWERS.q02.raw, reason: '', confidence: 0.9 },
         }),
       ]);
       const midSess = await OnboardingSessionService.getSession(uid);
       assert.strictEqual(midSess?.answers.q01.status, 'answered');
-      assert.strictEqual(midSess?.answers.q13.status, 'answered');
+      assert.strictEqual(midSess?.answers.q02.status, 'answered');
 
       // New call starts WITHOUT /session/end on old call (drop recovery + takeover)
       const callNew = 'call_at13_new';
@@ -451,13 +540,13 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
       const staleAttempt = await OnboardingSessionService.submitAnswer({
         userId: uid,
         callId: callOld,
-        questionId: 'q14',
-        extraction: { question_id: 'q14', verdict: 'valid', value: ['self'], raw_utterance: 'self', reason: '', confidence: 0.9 },
+        questionId: 'q05',
+        extraction: { question_id: 'q05', verdict: 'valid', value: ['asthma'], raw_utterance: 'asthma', reason: '', confidence: 0.9 },
       });
       assert.strictEqual(staleAttempt.staleCall, true, 'AT17: Stale turn from dropped call must be rejected');
 
       const liveSess = await OnboardingSessionService.getSession(uid);
-      assert.strictEqual(liveSess?.answers.q14, undefined, 'Stale call write did not mutate draft');
+      assert.strictEqual(liveSess?.answers.q05, undefined, 'Stale call write did not mutate draft');
     });
 
     // Test 14 & 19: Isolation & RLS privileges
@@ -551,21 +640,19 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
     });
 
     // Test 20: Clearance pending withholds workouts across every path; confirming unlocks them
-    await test('AT20: Positive q07 risk sets exercise_clearance_required=true, withholds workouts everywhere, and confirm unlocks them', async () => {
+    await test('AT20: Cardiac/restricted condition in q05 sets exercise_clearance_required=true, withholds workouts everywhere, and confirm unlocks them', async () => {
       const uid = '11111111-1111-1111-1111-111111111120';
       await seedProfile(pg, uid);
       const callId = 'call_at20';
       await OnboardingSessionService.startOrResumeSession(uid, callId);
 
       for (const q of ONBOARDING_QUESTIONS) {
-        const customQ07 = {
-          doctor_restricted: true,
-          symptoms: ['dizziness'],
-          note: 'Doctor paused vigorous workouts for checkup',
-        };
         const sample =
-          q.id === 'q07'
-            ? { value: customQ07, raw: 'Doctor restricted exercise and I felt dizziness' }
+          q.id === 'q05'
+            ? {
+                value: ['Heart arrhythmia - doctor advised no workout'],
+                raw: 'I have heart arrhythmia and my doctor advised no workout for now',
+              }
             : SAMPLE_ANSWERS[q.id];
         const sub = await OnboardingSessionService.submitAnswer({
           userId: uid,
@@ -742,8 +829,8 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
       assert.strictEqual(pack.health_profile, null, 'Normal context never exposes uncommitted draft');
     });
 
-    // Extra Layer 3 contradiction & midnight sleep verification
-    await test('Extra: Layer 3 contradiction detection reopens q07 & midnight sleep hours utility', () => {
+    // Extra Layer 3 completeness & midnight sleep verification
+    await test('Extra: Layer 3 detects missing q05 & sets cardiac clearance flag + midnight sleep hours utility', () => {
       assert.strictEqual(computeSleepHours('23:45', '06:15'), 6.5);
       const ansMap: any = {};
       for (const q of ONBOARDING_QUESTIONS) {
@@ -753,20 +840,29 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
           raw_utterance: SAMPLE_ANSWERS[q.id].raw,
         };
       }
-      // Contradiction: q09 says doctor forbade exercise, while q07 says doctor_restricted=false
-      ansMap.q09 = {
+      ansMap.q05 = {
         status: 'answered',
-        value: { has: true, what: 'Hernia repair — doctor advised no workout', when: '3 weeks ago' },
-        raw_utterance: 'Hernia repair 3 weeks ago and doctor advised no workout',
+        value: ['Postpartum recovery'],
+        raw_utterance: 'Postpartum recovery',
       };
-      const layer3 = runLayer3PreCommitValidation(ansMap, {
+      const clearanceCheck = runLayer3PreCommitValidation(ansMap, {
         age: 28,
         height_cm: 175,
         weight_kg: 72,
         target_weight_kg: 70,
       });
-      assert.strictEqual(layer3.ok, false);
-      assert.ok(layer3.reopenQuestionIds.includes('q07'), 'Contradiction reopens q07');
+      assert.strictEqual(clearanceCheck.ok, true);
+      assert.strictEqual(clearanceCheck.exerciseClearanceRequired, true);
+
+      delete ansMap.q05;
+      const missingCheck = runLayer3PreCommitValidation(ansMap, {
+        age: 28,
+        height_cm: 175,
+        weight_kg: 72,
+        target_weight_kg: 70,
+      });
+      assert.strictEqual(missingCheck.ok, false);
+      assert.ok(missingCheck.reopenQuestionIds.includes('q05'), 'Missing q05 flagged by Layer 3');
     });
 
     await test('Extra: Devanagari Hindi speech preserved (not stripped by ASCII regex); bare "हाँ हाँ हाँ" rejected as unclear', () => {
@@ -789,10 +885,10 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
     });
 
     await test('Extra: Colloquial negatives like "not really, nothing too much" accepted directly without re-confirmation', () => {
-      const q06Casual = validateQuestionAnswer({
-        questionId: 'q06',
+      const q05Casual = validateQuestionAnswer({
+        questionId: 'q05',
         extraction: {
-          question_id: 'q06',
+          question_id: 'q05',
           verdict: 'valid',
           value: [],
           raw_utterance: 'not really, nothing too much',
@@ -801,9 +897,9 @@ export async function runOnboardingAcceptanceTests(): Promise<boolean> {
         },
         signupProfile: { age: 26, height_cm: 175, weight_kg: 74, target_weight_kg: 68 },
       });
-      assert.strictEqual(q06Casual.accepted, true);
-      assert.strictEqual(q06Casual.needsConfirmation, false);
-      assert.deepStrictEqual(q06Casual.normalizedValue, []);
+      assert.strictEqual(q05Casual.accepted, true);
+      assert.strictEqual(q05Casual.needsConfirmation, false);
+      assert.deepStrictEqual(q05Casual.normalizedValue, []);
     });
 
     await test('Stream endpoint (/api/voice/chat/stream with callId) routes onboarding calls cleanly without "aage bataun?"', async () => {

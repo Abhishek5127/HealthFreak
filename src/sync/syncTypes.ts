@@ -11,7 +11,9 @@ export type SyncEventType =
   | 'sleep_session'
   | 'weight_entry'
   | 'habit_toggle'
-  | 'streak_update';
+  | 'streak_update'
+  | 'sleep_schedule'
+  | 'water_goal';
 
 export interface SyncEvent {
   id: string; // Unique client event UUID
@@ -27,6 +29,7 @@ export interface ClientImmediateState {
   steps?: number;
   step_goal?: number;
   water_ml?: number;
+  water_goal_ml?: number;
   mood?: string;
   weight_kg?: number;
   calories_in?: number;

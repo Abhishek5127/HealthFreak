@@ -249,17 +249,31 @@ export class AppStorage {
         'HEALTHFREAK_WATER_TARGET_ML',
         'HEALTHFREAK_USER_PROFILE',
         'HEALTHFREAK_SURVEY_ASSESSMENT',
+        'HEALTHFREAK_ACTIVE_AVATAR',
+        'HEALTHFREAK_SLEEP_SESSION_V2',
+        'HEALTHFREAK_SLEEP_HISTORY_V2',
+        'HEALTHFREAK_LAST_ACTIVE_TIMESTAMP',
+        'HEALTHFREAK_PROMPT_DISMISSED_DATE',
+        'HEALTHFREAK_SLEEP_SCHEDULE_V1',
+        'HEALTHFREAK_STEP_GOAL',
+        'HEALTHFREAK_STEP_CURRENT_SESSION',
+        'HEALTHFREAK_STEP_HISTORY',
+        'HEALTHFREAK_STEP_PENDING_SYNCS',
+        'HEALTHFREAK_DAILY_STREAK_V1',
+        '@healthfreak:sync_outbox:v1',
+        '@healthfreak:last_synced_at',
+        '@healthfreak:pending_meals_sync:v1',
+        '@healthfreak:pending_meal_deletes:v1',
       ];
 
       for (const k of keysToRemove) {
         await this.engine.removeItem(k).catch(() => {});
+        await this.secureEngine.removeItem(k).catch(() => {});
       }
 
       // Also ensure legacy SecureStore residue is deleted
       await this.secureEngine.removeItem('HEALTHFREAK_CHAT_MESSAGES').catch(() => {});
       await this.secureEngine.removeItem('HEALTHFREAK_TODAYS_MEALS').catch(() => {});
-      await this.secureEngine.removeItem('HEALTHFREAK_USER_PROFILE').catch(() => {});
-      await this.secureEngine.removeItem('HEALTHFREAK_SURVEY_ASSESSMENT').catch(() => {});
 
       this.migrationDone = false;
     } catch (err: any) {

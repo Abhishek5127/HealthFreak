@@ -939,9 +939,9 @@ async function runTestSuite() {
   try {
     const passed = await runOnboardingAcceptanceTests();
     recordTest(
-      'Coach Mack Resumable Onboarding Call Acceptance Suite (22 Scenarios)',
+      'Coach Mack Resumable Onboarding Call Acceptance Suite',
       passed,
-      '19-question config, 3-layer validation, atomic commit, call lock/takeover, limits, RLS, clearance gate, and /audio-turn vs agent.py parity',
+      '4-question config, 3-layer validation, atomic commit, call lock/takeover, limits, RLS, clearance gate, and /audio-turn vs agent.py parity',
       'Onboarding Acceptance Suite: 100% VERIFIED'
     );
   } catch (err: any) {

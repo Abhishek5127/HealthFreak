@@ -279,7 +279,6 @@ class PromptFragmentsBuilder {
             : 'not set';
         const combinedConditions = [
             ...(hp?.medical_conditions || []),
-            ...(hp?.injuries || []).map((i) => `${i.body_part} (${i.note})`),
             ...(extras?.conditions || []),
         ];
         const pastNotes = extras?.pastSessionNotes?.length
@@ -308,21 +307,7 @@ class PromptFragmentsBuilder {
                 pregnancy_or_breastfeeding: combinedConditions.some((c) => /pregnan|breastfeed|postpartum/i.test(c)),
                 language: pack.profile.language || 'hinglish',
                 tz: pack.profile.tz || 'Asia/Kolkata',
-                space: hp?.space || undefined,
-                equipment: hp?.equipment?.length ? hp.equipment : pack.profile.workout_equipment || [],
-                workout_days_per_week: hp?.workout_days_per_week ?? undefined,
-                workout_preference: hp?.workout_preference || [],
-                workout_time_slot: hp?.workout_time?.slot || undefined,
-                food_source: hp?.food_source || [],
-                food_budget: hp?.food_budget
-                    ? hp.food_budget.no_limit
-                        ? 'no strict limit'
-                        : hp.food_budget.amount_inr
-                            ? `${hp.food_budget.amount_inr} INR/${hp.food_budget.period || 'month'}`
-                            : JSON.stringify(hp.food_budget)
-                    : undefined,
-                sleep_hours: hp?.sleep?.hours ?? undefined,
-                sleep_quality: hp?.sleep?.quality || undefined,
+                equipment: pack.profile.workout_equipment || [],
                 step_goal: pack.metrics.today.step_goal || pack.profile.step_goal || 10000,
                 calorie_target: pack.metrics.today.calorie_target || undefined,
             },
@@ -335,6 +320,7 @@ class PromptFragmentsBuilder {
                     protein_g: pack.metrics.today.protein_g || 0,
                     water_ml: pack.metrics.today.water_ml || 0,
                     workouts_done: pack.metrics.today.workouts_done || 0,
+                    sleep_hours: pack.metrics.today.sleep_hours ?? null,
                 },
                 yesterday: pack.metrics.yesterday
                     ? {
@@ -349,7 +335,10 @@ class PromptFragmentsBuilder {
                     avg_calories: pack.metrics.seven_day_summary.avg_calories || 0,
                     avg_protein_g: pack.metrics.seven_day_summary.avg_protein_g || 0,
                     adherence_rate_pct: pack.metrics.seven_day_summary.adherence_rate_pct || 0,
+                    avg_sleep_hours: pack.metrics.seven_day_summary.avg_sleep_hours ?? null,
+                    sleep_nights_logged: pack.metrics.seven_day_summary.sleep_nights_logged || 0,
                 },
+                recent_sleep: pack.metrics.recent_sleep || [],
                 wins: pack.achievements?.wins || [],
                 gaps: pack.achievements?.gaps || [],
                 today_mood: pack.metrics.today.mood || undefined,
@@ -416,18 +405,29 @@ class PromptFragmentsBuilder {
         const yestObj = input.metrics?.yesterday;
         const sevenObj = input.metrics?.seven_day_summary;
         const hasUsableToday = Boolean(todayObj &&
-            (todayObj.steps > 0 || todayObj.calories_in > 0 || todayObj.protein_g > 0 || todayObj.water_ml > 0 || (todayObj.workouts_done || 0) > 0));
+            (todayObj.steps > 0 || todayObj.calories_in > 0 || todayObj.protein_g > 0 || todayObj.water_ml > 0 || (todayObj.workouts_done || 0) > 0 || (todayObj.sleep_hours || 0) > 0));
         const hasUsableWeek = Boolean(sevenObj &&
-            (sevenObj.avg_steps > 0 || sevenObj.avg_calories > 0 || sevenObj.steps_goal_hit_count > 0 || (sevenObj.adherence_rate_pct || 0) > 0));
+            (sevenObj.avg_steps > 0 || sevenObj.avg_calories > 0 || sevenObj.steps_goal_hit_count > 0 || (sevenObj.adherence_rate_pct || 0) > 0 || (sevenObj.sleep_nights_logged || 0) > 0));
+        const recentSleepArr = input.metrics?.recent_sleep || [];
+        const sleepTodayPart = todayObj?.sleep_hours ? ` | sleep ${todayObj.sleep_hours}h` : '';
+        const sleepWeekPart = sevenObj?.avg_sleep_hours
+            ? ` | avg sleep ${sevenObj.avg_sleep_hours}h (${sevenObj.sleep_nights_logged || 0} nights)`
+            : '';
         const todayLine = todayObj
-            ? `${todayObj.steps} steps | ${todayObj.calories_in} kcal | ${todayObj.protein_g} g protein | ${todayObj.water_ml} ml water | workouts ${todayObj.workouts_done || 0} | mood ${input.metrics?.today_mood || 'not set'}${hasUsableToday ? '' : ' (nothing logged yet today)'}`
+            ? `${todayObj.steps} steps | ${todayObj.calories_in} kcal | ${todayObj.protein_g} g protein | ${todayObj.water_ml} ml water | workouts ${todayObj.workouts_done || 0}${sleepTodayPart} | mood ${input.metrics?.today_mood || 'not set'}${hasUsableToday ? '' : ' (nothing logged yet today)'}`
             : 'no data logged today';
         const yesterdayLine = yestObj
             ? `${yestObj.steps} steps | ${yestObj.calories_in} kcal | ${yestObj.protein_g} g protein`
             : 'not available';
         const sevenDayLine = hasUsableWeek && sevenObj
-            ? `average ${sevenObj.avg_steps} steps | goal hit ${sevenObj.steps_goal_hit_count} of 7 | avg ${sevenObj.avg_calories} kcal | avg protein ${sevenObj.avg_protein_g} g | nutrition adherence ${sevenObj.adherence_rate_pct ?? 0}%`
+            ? `average ${sevenObj.avg_steps} steps | goal hit ${sevenObj.steps_goal_hit_count} of 7 | avg ${sevenObj.avg_calories} kcal | avg protein ${sevenObj.avg_protein_g} g | nutrition adherence ${sevenObj.adherence_rate_pct ?? 0}%${sleepWeekPart}`
             : 'no logged weekly data yet';
+        const recentSleepLine = recentSleepArr.length > 0
+            ? recentSleepArr
+                .slice(0, 7)
+                .map((s) => `${s.date}: ${s.duration_hours}h${s.bed_time && s.wake_time ? ` (${s.bed_time}-${s.wake_time})` : ''}`)
+                .join(' | ')
+            : 'none logged';
         const openIssuesStr = input.open_issues && input.open_issues.length > 0
             ? input.open_issues.map((i) => `${i.title} (${i.severity || 'mild'}, ${i.last_mentioned || 'recent'})`).join(' | ')
             : 'none';
@@ -649,13 +649,13 @@ Name: ${p.first_name?.trim() || 'not set'} | Language: ${p.language || 'hinglish
 Profile: gender ${p.gender || 'not set'} | age ${p.age ?? 'not set'} | height ${p.height_cm ? `${p.height_cm} cm` : 'not set'} | weight ${p.weight_kg ? `${p.weight_kg} kg` : 'not set'} (4-week trend ${p.weight_trend_4w || 'not set'}) | diet ${p.diet_type || 'not set'}
 Goal: ${p.primary_goal || 'general_wellness'} (${p.goal_detail || 'not set'}) | Target timeline: ${p.target_timeline || 'not set'}
 Constraints: allergies ${allergiesJoined} | conditions or meds ${conditionsJoined} | pregnant or nursing ${p.pregnancy_or_breastfeeding ? 'yes (no deficit)' : 'no'}
-Setup: home space ${p.space || 'not set'} | equipment ${p.equipment?.length ? p.equipment.join(', ') : 'none'} | ${p.workout_days_per_week ? `${p.workout_days_per_week} days a week` : 'days not set'} | style ${p.workout_preference?.length ? p.workout_preference.join(', ') : 'not set'} | slot ${p.workout_time_slot || 'not set'}
-Food context: source ${p.food_source?.length ? p.food_source.join(', ') : 'not set'} | budget ${p.food_budget || 'not set'} | sleep ${p.sleep_hours ? `${p.sleep_hours}h` : 'not set'} (${p.sleep_quality || 'not set'})
+Equipment: ${p.equipment?.length ? p.equipment.join(', ') : 'none'}
 Targets: ${calTargetVal ? `${calTargetVal} kcal` : 'not set'} | protein ${protTargetVal ? `${protTargetVal} g` : 'not set'} | steps ${stepGoalVal}
 
 Today: ${todayLine}
 Yesterday: ${yesterdayLine}
 Last 7 days: ${sevenDayLine}
+Recent sleep history: ${recentSleepLine}
 Wins: ${input.metrics?.wins?.length ? input.metrics.wins.join('; ') : 'none yet'} | Focus gap: ${input.metrics?.gaps?.length ? input.metrics.gaps.join('; ') : 'none'}
 Active plan: ${input.active_plan?.title || 'none'} | Today's workout ${input.active_plan?.today_workout || 'none'} | Sessions done this week ${input.active_plan?.seven_day_completion_count ?? 0}
 

@@ -21,6 +21,7 @@ import {
   calculateActiveMinutes,
 } from '../utils/activityCalculations';
 import { syncService } from '../../../sync/syncService';
+import { getBackendBaseUrl } from '../../../services/aiChatService';
 
 export type StepUpdateListener = (summary: PedometerState) => void;
 export type PedometerListener = StepUpdateListener;
@@ -603,7 +604,7 @@ export class PedometerService {
 
   public async fetchRemoteCoachConfig(): Promise<void> {
     try {
-      const backendUrl = process.env.EXPO_PUBLIC_BACKEND_URL || 'https://healthfreak-1.onrender.com';
+      const backendUrl = getBackendBaseUrl();
       if (!backendUrl) return;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 2000);
@@ -688,7 +689,8 @@ export class PedometerService {
       return this.getState();
     }
 
-    if (safeCloud > currentTotal) {
+    const cloudChangedOnWeb = Platform.OS === 'web' && safeCloud !== currentTotal;
+    if (safeCloud > currentTotal || cloudChangedOnWeb) {
       this.maxStepsSeenToday = safeCloud;
       this.currentSession.accumulatedSteps = safeCloud;
       this.currentSession.sessionSteps = 0;
@@ -696,7 +698,7 @@ export class PedometerService {
       await StepPersistenceService.saveCurrentSession(this.currentSession);
 
       const summary = await this.getCurrentTodaySummary();
-      await StepPersistenceService.saveDailySummary({ ...summary, source: 'cloud' });
+      await StepPersistenceService.saveDailySummary({ ...summary, source: 'cloud' }, cloudChangedOnWeb);
       this.notifyListeners(summary);
     } else if (cloudStepGoal && cloudStepGoal >= 1000) {
       const summary = await this.getCurrentTodaySummary();
@@ -1258,6 +1260,24 @@ export class PedometerService {
         console.error('[PedometerService] Error in listener callback:', err);
       }
     });
+  }
+
+  public async resetForSignOut(): Promise<void> {
+    this.maxStepsSeenToday = 0;
+    this.manualSimulatedSteps = 0;
+    this.manualSimulatedDate = null;
+    this.idleMinutesToday = 0;
+    this.currentIdleMinutes = 0;
+    this.longestIdleMinutes = 0;
+    this.currentSession = {
+      date: getLocalDateString(),
+      accumulatedSteps: 0,
+      sessionSteps: 0,
+      lastUpdated: new Date().toISOString(),
+    };
+    await StepPersistenceService.clearAll();
+    const summary = await this.getCurrentTodaySummary();
+    this.notifyListeners(summary);
   }
 }
 

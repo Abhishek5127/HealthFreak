@@ -498,7 +498,8 @@ export class MealScannerService {
     const consumptionDate = meal.timestamp
       ? getLocalDateString(new Date(meal.timestamp))
       : getLocalDateString();
-    const payload = { ...meal, status: 'saved' as const, consumptionDate };
+    const sanitizedMeal: MealAnalysisResult = { ...meal, imageUri: undefined, status: 'saved' };
+    const payload = { ...sanitizedMeal, consumptionDate };
 
     try {
       const response = await fetchWithAuth(`${backendBase}/api/meals`, {
@@ -519,7 +520,7 @@ export class MealScannerService {
     }
 
     await this.queuePendingMealSave(payload);
-    return { meal: { ...meal, status: 'saved' } };
+    return { meal: sanitizedMeal };
   }
 
   /**
@@ -992,5 +993,23 @@ export class MealScannerService {
       throw new Error(data?.error || 'Failed to log meal from chat');
     }
     return data.meal as MealAnalysisResult;
+  }
+
+  public static async getPendingMealIds(): Promise<Set<string>> {
+    try {
+      const raw = await AsyncStorage.getItem(PENDING_MEALS_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return new Set(Array.isArray(parsed) ? parsed.map((m: any) => String(m?.id || '')).filter(Boolean) : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  public static async clearPendingQueues(): Promise<void> {
+    await Promise.all([
+      AsyncStorage.removeItem(PENDING_MEALS_KEY).catch(() => {}),
+      AsyncStorage.removeItem(PENDING_MEAL_DELETES_KEY).catch(() => {}),
+    ]);
   }
 }

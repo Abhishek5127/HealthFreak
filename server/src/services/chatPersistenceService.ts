@@ -11,10 +11,17 @@ export interface ChatMessageMetadata {
   mealClarification?: any;
   loggedMeal?: any;
   loggedSleep?: any;
+  waterPrompt?: any;
+  profileUpdatePrompt?: any;
+  loggedWater?: any;
+  removedMeal?: any;
+  routineSyncNeeded?: boolean;
   actionLink?: {
     type: string;
     label: string;
     workoutId?: string;
+    targetDateIso?: string;
+    cardKind?: string;
   };
   suggestions?: string[];
 }
@@ -42,6 +49,11 @@ export interface PersistedChatMessage {
   mealClarification?: any;
   loggedMeal?: any;
   loggedSleep?: any;
+  waterPrompt?: any;
+  profileUpdatePrompt?: any;
+  loggedWater?: any;
+  removedMeal?: any;
+  routineSyncNeeded?: boolean;
   actionLink?: ChatMessageMetadata['actionLink'];
   suggestions?: string[];
 }
@@ -200,6 +212,11 @@ export class ChatPersistenceService {
         ...(rowMeta.mealClarification ? { mealClarification: rowMeta.mealClarification } : {}),
         ...(rowMeta.loggedMeal ? { loggedMeal: rowMeta.loggedMeal } : {}),
         ...(rowMeta.loggedSleep ? { loggedSleep: rowMeta.loggedSleep } : {}),
+        ...(rowMeta.waterPrompt ? { waterPrompt: rowMeta.waterPrompt } : {}),
+        ...(rowMeta.profileUpdatePrompt ? { profileUpdatePrompt: rowMeta.profileUpdatePrompt } : {}),
+        ...(rowMeta.loggedWater ? { loggedWater: rowMeta.loggedWater } : {}),
+        ...(rowMeta.removedMeal ? { removedMeal: rowMeta.removedMeal } : {}),
+        ...(rowMeta.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
         ...(rowMeta.actionLink ? { actionLink: rowMeta.actionLink } : {}),
         ...(Array.isArray(rowMeta.suggestions) && rowMeta.suggestions.length > 0
           ? { suggestions: rowMeta.suggestions }
@@ -311,6 +328,11 @@ export class ChatPersistenceService {
           ...(meta.mealClarification ? { mealClarification: meta.mealClarification } : {}),
           ...(meta.loggedMeal ? { loggedMeal: meta.loggedMeal } : {}),
           ...(meta.loggedSleep ? { loggedSleep: meta.loggedSleep } : {}),
+          ...(meta.waterPrompt ? { waterPrompt: meta.waterPrompt } : {}),
+          ...(meta.profileUpdatePrompt ? { profileUpdatePrompt: meta.profileUpdatePrompt } : {}),
+          ...(meta.loggedWater ? { loggedWater: meta.loggedWater } : {}),
+          ...(meta.removedMeal ? { removedMeal: meta.removedMeal } : {}),
+          ...(meta.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
           ...(actionLink ? { actionLink } : {}),
           ...(suggestions ? { suggestions } : {}),
         };

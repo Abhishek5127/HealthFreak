@@ -32,6 +32,9 @@ const curated3dIds_js_1 = require("../exercises/curated3dIds.js");
 const conversationalLoggingService_js_1 = require("../services/conversationalLoggingService.js");
 const mealChartService_js_1 = require("../services/mealChartService.js");
 const mealRecommendationService_js_1 = require("../nutrition/mealRecommendationService.js");
+const coachActionService_js_1 = require("../services/coachActionService.js");
+const routinePlanStoreService_js_1 = require("../services/routinePlanStoreService.js");
+const coachContextService_js_1 = require("../services/coachContextService.js");
 let geminiClient = null;
 function getGeminiClient() {
     if (!geminiClient) {
@@ -54,6 +57,15 @@ function buildVoiceRouteCoachInput(params) {
             conditions,
         });
         if (activityContext) {
+            const acWater = typeof activityContext.todayWaterMl === 'number' && activityContext.todayWaterMl > 0
+                ? activityContext.todayWaterMl
+                : 0;
+            const clientSleepArr = Array.isArray(activityContext.recentSleep) ? activityContext.recentSleep : [];
+            const todayIsoGuess = new Date().toISOString().slice(0, 10);
+            const clientLatestSleep = clientSleepArr.find((s) => s?.date === todayIsoGuess) || clientSleepArr[0];
+            const clientLatestHours = clientLatestSleep?.durationMinutes > 0
+                ? Math.round((clientLatestSleep.durationMinutes / 60) * 10) / 10
+                : null;
             packInput.metrics = packInput.metrics || {};
             packInput.metrics.today = {
                 steps: activityContext.todaySteps ?? packInput.metrics.today?.steps ?? 0,
@@ -61,9 +73,33 @@ function buildVoiceRouteCoachInput(params) {
                 calories_in: packInput.metrics.today?.calories_in ?? 0,
                 calorie_target: packInput.metrics.today?.calorie_target ?? 0,
                 protein_g: packInput.metrics.today?.protein_g ?? 0,
-                water_ml: packInput.metrics.today?.water_ml ?? 0,
+                water_ml: Math.max(packInput.metrics.today?.water_ml ?? 0, acWater),
                 workouts_done: packInput.metrics.today?.workouts_done ?? 0,
+                sleep_hours: packInput.metrics.today?.sleep_hours ?? clientLatestHours,
             };
+            if (clientSleepArr.length > 0 && (!packInput.metrics.recent_sleep || packInput.metrics.recent_sleep.length === 0)) {
+                const normalizedClientSleep = clientSleepArr
+                    .filter((s) => (s?.durationMinutes || 0) > 0)
+                    .map((s) => ({
+                    date: String(s.date || '').slice(0, 10),
+                    duration_hours: Math.round((Number(s.durationMinutes) / 60) * 10) / 10,
+                }));
+                if (normalizedClientSleep.length > 0) {
+                    packInput.metrics.recent_sleep = normalizedClientSleep;
+                    const avgH = Math.round((normalizedClientSleep.reduce((sum, item) => sum + item.duration_hours, 0) /
+                        normalizedClientSleep.length) *
+                        10) / 10;
+                    packInput.metrics.seven_day_summary = {
+                        avg_steps: packInput.metrics.seven_day_summary?.avg_steps ?? 0,
+                        steps_goal_hit_count: packInput.metrics.seven_day_summary?.steps_goal_hit_count ?? 0,
+                        avg_calories: packInput.metrics.seven_day_summary?.avg_calories ?? 0,
+                        avg_protein_g: packInput.metrics.seven_day_summary?.avg_protein_g ?? 0,
+                        adherence_rate_pct: packInput.metrics.seven_day_summary?.adherence_rate_pct ?? 0,
+                        avg_sleep_hours: packInput.metrics.seven_day_summary?.avg_sleep_hours ?? avgH,
+                        sleep_nights_logged: packInput.metrics.seven_day_summary?.sleep_nights_logged || normalizedClientSleep.length,
+                    };
+                }
+            }
             if (typeof activityContext.mood === 'string' && activityContext.mood.trim()) {
                 packInput.metrics.today_mood = activityContext.mood.trim();
             }
@@ -644,6 +680,89 @@ exports.voiceRouter.post('/chat/message', authMiddleware_js_1.authenticateSupaba
         res.status(500).json({ success: false, error: err?.message || 'Failed to save chat message' });
     }
 });
+/**
+ * POST /api/voice/confirm-water-prompt
+ * Logs exact bottle volume from inline Chat UI water card & marks card message as logged.
+ */
+exports.voiceRouter.post('/confirm-water-prompt', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const { amountMl, localDate: rawDate, messageId, optionLabel } = req.body || {};
+        const ml = Math.round(Number(amountMl));
+        if (!Number.isFinite(ml) || ml < 50 || ml > 5000) {
+            res.status(400).json({ success: false, error: 'Valid amountMl (50-5000) required' });
+            return;
+        }
+        const tz = await routinePlanStoreService_js_1.RoutinePlanStoreService.resolveUserTimezone(userId);
+        const todayIso = bulkSyncService_js_1.BulkSyncService.getTodayInTimezone(tz);
+        const targetIso = typeof rawDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+            ? rawDate
+            : todayIso;
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        let totalWaterMl = ml;
+        if (pool) {
+            const evId = `water_btn_${Date.now()}`;
+            await pool.query(`INSERT INTO water_intake_logs (id, user_id, local_date, amount_ml, logged_at)
+         VALUES ($1, $2, $3, $4, NOW()) ON CONFLICT DO NOTHING;`, [evId, userId, targetIso, ml]).catch(() => { });
+            const snap = await pool.query(`INSERT INTO daily_health_snapshots (user_id, local_date, water_ml, synced_at, updated_at)
+         VALUES ($1, $2, $3, NOW(), NOW())
+         ON CONFLICT (user_id, local_date) DO UPDATE SET
+           water_ml = COALESCE(daily_health_snapshots.water_ml, 0) + EXCLUDED.water_ml,
+           synced_at = NOW(), updated_at = NOW()
+         RETURNING water_ml;`, [userId, targetIso, ml]).catch(() => ({ rows: [] }));
+            if (snap.rows[0]?.water_ml !== undefined) {
+                totalWaterMl = Number(snap.rows[0].water_ml);
+            }
+            if (messageId) {
+                await pool.query(`UPDATE conversation_messages
+           SET metadata = jsonb_set(
+             COALESCE(metadata, '{}'::jsonb),
+             '{waterPrompt}',
+             COALESCE(metadata->'waterPrompt', '{}'::jsonb) || $1::jsonb
+           )
+           WHERE id = $2 AND user_id = $3;`, [JSON.stringify({ status: 'logged', loggedMl: ml, chosenLabel: optionLabel || `${ml} ml` }), messageId, userId]).catch(() => { });
+            }
+        }
+        coachContextService_js_1.CoachContextService.invalidateUserCache(userId);
+        res.json({ success: true, addedMl: ml, totalWaterMl, localDate: targetIso });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err?.message || 'Failed to log water' });
+    }
+});
+/**
+ * POST /api/voice/confirm-profile-update
+ * Applies or declines profile diet/skin switch prompted in Coach Chat (#5, #20).
+ */
+exports.voiceRouter.post('/confirm-profile-update', authMiddleware_js_1.authenticateSupabaseToken, async (req, res) => {
+    try {
+        const userId = req.userId;
+        const { field, value, confirmed, messageId } = req.body || {};
+        const accepted = Boolean(confirmed);
+        if (accepted && field && value) {
+            if (field === 'diet_type') {
+                await routinePlanStoreService_js_1.RoutinePlanStoreService.updateUserProfileAttributes(userId, { diet_type: String(value) });
+            }
+            else if (field === 'skin_type') {
+                await routinePlanStoreService_js_1.RoutinePlanStoreService.updateUserProfileAttributes(userId, { skin_type: String(value) });
+            }
+        }
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        if (pool && messageId) {
+            await pool.query(`UPDATE conversation_messages
+         SET metadata = jsonb_set(
+           COALESCE(metadata, '{}'::jsonb),
+           '{profileUpdatePrompt}',
+           COALESCE(metadata->'profileUpdatePrompt', '{}'::jsonb) || $1::jsonb
+         )
+         WHERE id = $2 AND user_id = $3;`, [JSON.stringify({ status: accepted ? 'confirmed' : 'declined' }), messageId, userId]).catch(() => { });
+        }
+        res.json({ success: true, updated: accepted, field, value });
+    }
+    catch (err) {
+        res.status(500).json({ success: false, error: err?.message || 'Failed to update profile preference' });
+    }
+});
 // Helper shared by /chat/stream and /chat so workout card state & directives stay uniform
 function buildWorkoutPromptMeta(generatedWorkout, userMessage = '') {
     if (!generatedWorkout) {
@@ -952,10 +1071,29 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         }))
             .filter((t) => t.content.length > 0);
     }
-    const isMealChartReq = (0, mealChartService_js_1.isMealChartRequest)(message, cleanHistory);
-    const wantsWorkout = Boolean(effectiveUserId && !isMealChartReq && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message));
-    const wantsMealSuggestion = Boolean(effectiveUserId && !wantsWorkout && !isMealChartReq && (0, mealRecommendationService_js_1.isMealSuggestionRequest)(message));
+    const isWeeklyOverhaulAsk = /\b(?:complete|entire|whole|full|fresh)\b.{0,20}\b(?:week|7[- ]?day|weekly)\b.{0,20}\b(?:plan|routine|schedule)\b|\b(?:new\s+plan\s+for\s+(?:the\s+)?(?:entire|whole)\s+week)\b/i.test(message);
+    if (isWeeklyOverhaulAsk) {
+        sendEvent('response_status', { label: 'Generating complete weekly plan...' });
+    }
+    let coachAction = null;
+    if (effectiveUserId) {
+        try {
+            coachAction = await coachActionService_js_1.CoachActionService.tryHandleChatMessage({
+                userId: effectiveUserId,
+                message,
+                cleanHistory,
+                activityContext,
+            });
+        }
+        catch (caErr) {
+            console.warn('[VoiceRoutes/Stream] CoachActionService notice:', caErr?.message);
+        }
+    }
+    const isMealChartReq = !coachAction && (0, mealChartService_js_1.isMealChartRequest)(message, cleanHistory);
+    const wantsWorkout = Boolean(effectiveUserId && !coachAction && !isMealChartReq && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message));
+    const wantsMealSuggestion = Boolean(effectiveUserId && !coachAction && !wantsWorkout && !isMealChartReq && (0, mealRecommendationService_js_1.isMealSuggestionRequest)(message));
     const shouldLogTurn = Boolean(effectiveUserId &&
+        !coachAction &&
         !wantsWorkout &&
         !isMealChartReq &&
         !wantsMealSuggestion &&
@@ -1063,18 +1201,20 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
     const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
     const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
-    const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
-    const { mealForCard, mealDirective, mealStyleRule } = buildMealPromptMeta(generatedMealRec);
-    const effectiveStyleRule = customStyleRule || mealStyleRule || convLog.customStyleRule || undefined;
-    const uiCardMode = workoutForCard
-        ? 'workout'
-        : mealForCard
-            ? 'meal_recommendation'
-            : convLog.mealClarification
-                ? 'meal_clarification'
-                : undefined;
+    const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(coachAction?.workoutActivity || generatedWorkout, message);
+    const { mealForCard, mealDirective, mealStyleRule } = buildMealPromptMeta(coachAction?.mealRecommendation || generatedMealRec);
+    const effectiveStyleRule = coachAction?.customStyleRule || customStyleRule || mealStyleRule || convLog.customStyleRule || undefined;
+    const uiCardMode = coachAction?.customStyleRule
+        ? undefined
+        : workoutForCard
+            ? 'workout'
+            : mealForCard
+                ? 'meal_recommendation'
+                : convLog.mealClarification
+                    ? 'meal_clarification'
+                    : undefined;
     const exerciseCatalog = (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(message);
-    const extraDirective = [workoutDirective, mealDirective, convLog.promptDirective].filter(Boolean).join('\n') || undefined;
+    const extraDirective = [coachAction?.promptDirective, workoutDirective, mealDirective, convLog.promptDirective].filter(Boolean).join('\n') || undefined;
     const packInput = buildVoiceRouteCoachInput({
         healthContext,
         userName,
@@ -1156,11 +1296,13 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
                     ...cleanHistory,
                     { role: 'user', content: message },
                 ],
-                maxTokens: workoutForCard || mealForCard || convLog.mealClarification || generatedMealChart
-                    ? 65
-                    : isWeeklySummary
-                        ? 260
-                        : undefined,
+                maxTokens: coachAction?.customStyleRule
+                    ? 180
+                    : workoutForCard || mealForCard || convLog.mealClarification || generatedMealChart
+                        ? 110
+                        : isWeeklySummary
+                            ? 260
+                            : undefined,
                 abortSignal: abortController.signal,
                 onToken: (token) => {
                     streamFilter.push(token);
@@ -1198,11 +1340,13 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
                     ],
                     config: {
                         systemInstruction: systemPrompt,
-                        maxOutputTokens: workoutForCard || mealForCard || convLog.mealClarification || generatedMealChart
-                            ? 80
-                            : isWeeklySummary
-                                ? 280
-                                : 220,
+                        maxOutputTokens: coachAction?.customStyleRule
+                            ? 200
+                            : workoutForCard || mealForCard || convLog.mealClarification || generatedMealChart
+                                ? 120
+                                : isWeeklySummary
+                                    ? 280
+                                    : 220,
                     },
                 });
                 for await (const chunk of geminiStream) {
@@ -1244,6 +1388,14 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     // 8. Finalize text, persist coach reply to DB immediately, and flush sentence audio buffer
     const suggestions = [];
     const finalCoachText = fullGeneratedText.trim();
+    const streamActionLink = coachAction?.actionLink ||
+        (workoutForCard
+            ? {
+                type: 'open_workout',
+                label: 'Start Guided Workout',
+                workoutId: workoutForCard.id,
+            }
+            : undefined);
     const saveCoachPromise = effectiveUserId && finalCoachText
         ? saveVoiceOrChatTurn({
             speaker: 'coach',
@@ -1251,21 +1403,18 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
             messageId: coachMessageId,
             provider: sarvamSuccess ? 'sarvam' : 'gemini',
             metadata: {
-                ...(workoutForCard
-                    ? {
-                        workoutActivity: workoutForCard,
-                        actionLink: {
-                            type: 'open_workout',
-                            label: 'Start Guided Workout',
-                            workoutId: workoutForCard.id,
-                        },
-                    }
-                    : {}),
+                ...(workoutForCard ? { workoutActivity: workoutForCard } : {}),
+                ...(streamActionLink ? { actionLink: streamActionLink } : {}),
                 ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
                 ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
                 ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
                 ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
                 ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
+                ...(coachAction?.waterPrompt ? { waterPrompt: coachAction.waterPrompt } : {}),
+                ...(coachAction?.profileUpdatePrompt ? { profileUpdatePrompt: coachAction.profileUpdatePrompt } : {}),
+                ...(coachAction?.loggedWater ? { loggedWater: coachAction.loggedWater } : {}),
+                ...(coachAction?.removedMeal ? { removedMeal: coachAction.removedMeal } : {}),
+                ...(coachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
                 suggestions,
             },
         }).catch((err) => {
@@ -1276,11 +1425,18 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         fullText: finalCoachText,
         suggestions,
         workoutActivity: workoutForCard,
+        ...(streamActionLink ? { actionLink: streamActionLink } : {}),
         ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
         ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
         ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
         ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
         ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
+        ...(coachAction?.waterPrompt ? { waterPrompt: coachAction.waterPrompt } : {}),
+        ...(coachAction?.profileUpdatePrompt ? { profileUpdatePrompt: coachAction.profileUpdatePrompt } : {}),
+        ...(coachAction?.loggedWater ? { loggedWater: coachAction.loggedWater } : {}),
+        ...(coachAction?.removedMeal ? { removedMeal: coachAction.removedMeal } : {}),
+        ...(coachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
+        ...(coachAction?.routinePatch ? { routinePatch: coachAction.routinePatch } : {}),
     });
     await ttsBuffer.flush();
     void Promise.all([saveUserMsgPromise, saveCoachPromise]);
@@ -1501,11 +1657,25 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             }))
                 .filter((h) => h.content.length > 0)
             : [];
+        let chatCoachAction = null;
+        if (canonicalUserId) {
+            try {
+                chatCoachAction = await coachActionService_js_1.CoachActionService.tryHandleChatMessage({
+                    userId: canonicalUserId,
+                    message,
+                    cleanHistory,
+                    activityContext,
+                });
+            }
+            catch (caErr) {
+                console.warn('[VoiceRoutes/Chat] CoachActionService notice:', caErr?.message);
+            }
+        }
         // Check if user requested a workout plan / exercise recommendation
         // (Skip if the user is asking for a meal / diet / skincare nutrition chart)
-        const isMealChartReq = (0, mealChartService_js_1.isMealChartRequest)(message, cleanHistory);
-        let generatedWorkout = null;
-        if (canonicalUserId && !isMealChartReq && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message)) {
+        const isMealChartReq = !chatCoachAction && (0, mealChartService_js_1.isMealChartRequest)(message, cleanHistory);
+        let generatedWorkout = chatCoachAction?.workoutActivity || null;
+        if (canonicalUserId && !chatCoachAction && !isMealChartReq && (0, workoutPlanService_js_1.isWorkoutCreationRequest)(message)) {
             try {
                 generatedWorkout = await workoutPlanService_js_1.WorkoutPlanService.generateAndSaveWorkoutActivity({
                     userId: canonicalUserId,
@@ -1521,7 +1691,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         }
         const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
         let generatedMealChart;
-        if (!workoutForCard && isMealChartReq) {
+        if (!chatCoachAction && !workoutForCard && isMealChartReq) {
             try {
                 generatedMealChart = await mealChartService_js_1.MealChartService.generateMealChart({
                     userMessage: message,
@@ -1534,8 +1704,8 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 console.warn('[VoiceRoutes/Chat] Meal chart generation warning:', mcErr?.message);
             }
         }
-        let generatedMealRec = null;
-        if (canonicalUserId && !generatedWorkout && !generatedMealChart && (0, mealRecommendationService_js_1.isMealSuggestionRequest)(message)) {
+        let generatedMealRec = chatCoachAction?.mealRecommendation || null;
+        if (canonicalUserId && !chatCoachAction && !generatedWorkout && !generatedMealChart && (0, mealRecommendationService_js_1.isMealSuggestionRequest)(message)) {
             try {
                 generatedMealRec = await mealRecommendationService_js_1.MealRecommendationService.generateMealRecommendation({
                     userId: canonicalUserId,
@@ -1551,7 +1721,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         let convLog = {
             promptDirective: '',
         };
-        if (canonicalUserId && !generatedWorkout && !generatedMealChart && !generatedMealRec) {
+        if (canonicalUserId && !chatCoachAction && !generatedWorkout && !generatedMealChart && !generatedMealRec) {
             try {
                 convLog = await conversationalLoggingService_js_1.ConversationalLoggingService.processConversationalTurn({
                     userId: canonicalUserId,
@@ -1568,9 +1738,10 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         const fallbackMemorySnippet = (!healthContext.contextPack
             ? healthContext.promptSnippet || activeFacts.map((f) => `${f.key}: ${f.value}`).join('; ')
             : '') || '';
-        const isChartReq = !generatedMealChart &&
+        const isChartReq = !chatCoachAction &&
+            !generatedMealChart &&
             !generatedMealRec &&
-            /\b(chart|plan|table|schedule|routine|diet|meal\s*plan|7\s*day|7-day|weekly|week\s*ka|next\s*\d+\s*days|agle\s*\d+\s*din)\b/i.test(lower) &&
+            /\b(7\s*day|7-day|weekly|week\s*ka|next\s*\d+\s*days|agle\s*\d+\s*din|chart|table)\b/i.test(lower) &&
             /\b(meal|diet|food|khana|sabji|sabzi|skincare|skin|weight|nutrition|breakfast|lunch|dinner|eat|chart|plan)\b/i.test(lower);
         const mealChartDirective = generatedMealChart
             ? `[MEAL CHART CARD INSTRUCTION]: A structured 7-day meal chart card ("${generatedMealChart.title}") is already attached below your message. Reply with ONLY a warm, concise 1-2 sentence intro letting the user know their 7-day chart is ready below. Do NOT list all 7 days in text.`
@@ -1578,18 +1749,29 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         const chartDirective = isChartReq
             ? `[CHART REQUEST INSTRUCTION]: User wants a NEW forward-looking meal/diet chart. NEVER say you lack past logs. Put each day on its own line strictly as "Monday: ...", "Tuesday: ...", ..., "Sunday: ...". Do NOT write a single paragraph.`
             : '';
-        const extraDirective = [memoryDirective, workoutDirective, mealChartDirective, mealDirective, convLog.promptDirective, chartDirective]
+        const extraDirective = [
+            memoryDirective,
+            chatCoachAction?.promptDirective,
+            workoutDirective,
+            mealChartDirective,
+            mealDirective,
+            convLog.promptDirective,
+            chartDirective,
+        ]
             .filter(Boolean)
             .join('\n') || undefined;
         const exerciseCatalog = (0, curated3dIds_js_1.getAllowed3DExerciseCatalogPromptSnippet)(message);
-        const uiCardMode = workoutForCard
-            ? 'workout'
-            : mealForCard
-                ? 'meal_recommendation'
-                : convLog.mealClarification
-                    ? 'meal_clarification'
-                    : undefined;
-        const effectiveStyleRule = customStyleRule ||
+        const uiCardMode = chatCoachAction?.customStyleRule
+            ? undefined
+            : workoutForCard
+                ? 'workout'
+                : mealForCard
+                    ? 'meal_recommendation'
+                    : convLog.mealClarification
+                        ? 'meal_clarification'
+                        : undefined;
+        const effectiveStyleRule = chatCoachAction?.customStyleRule ||
+            customStyleRule ||
             mealStyleRule ||
             (generatedMealChart ? 'Write ONLY 1-2 warm intro sentences; the 7-day meal chart card renders below.' : undefined) ||
             convLog.customStyleRule ||
@@ -1626,27 +1808,32 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             if (sarvamResult) {
                 const finalSuggestions = [];
                 if (canonicalUserId && sarvamResult.text) {
+                    const chatActionLink = chatCoachAction?.actionLink ||
+                        (workoutForCard
+                            ? {
+                                type: 'open_workout',
+                                label: 'Start Guided Workout',
+                                workoutId: workoutForCard.id,
+                            }
+                            : undefined);
                     await persistChatOrCall({
                         speaker: 'coach',
                         text: sarvamResult.text,
                         messageId: coachMessageId,
                         provider: 'sarvam',
                         metadata: {
-                            ...(workoutForCard
-                                ? {
-                                    workoutActivity: workoutForCard,
-                                    actionLink: {
-                                        type: 'open_workout',
-                                        label: 'Start Guided Workout',
-                                        workoutId: workoutForCard.id,
-                                    },
-                                }
-                                : {}),
+                            ...(workoutForCard ? { workoutActivity: workoutForCard } : {}),
+                            ...(chatActionLink ? { actionLink: chatActionLink } : {}),
                             ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
                             ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
                             ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
                             ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
                             ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
+                            ...(chatCoachAction?.waterPrompt ? { waterPrompt: chatCoachAction.waterPrompt } : {}),
+                            ...(chatCoachAction?.profileUpdatePrompt ? { profileUpdatePrompt: chatCoachAction.profileUpdatePrompt } : {}),
+                            ...(chatCoachAction?.loggedWater ? { loggedWater: chatCoachAction.loggedWater } : {}),
+                            ...(chatCoachAction?.removedMeal ? { removedMeal: chatCoachAction.removedMeal } : {}),
+                            ...(chatCoachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
                             suggestions: finalSuggestions,
                         },
                     });
@@ -1658,11 +1845,18 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                     audioMime: 'audio/wav',
                     provider: 'sarvam',
                     workoutActivity: workoutForCard,
+                    ...(chatCoachAction?.actionLink ? { actionLink: chatCoachAction.actionLink } : {}),
                     ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
                     ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
                     ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
                     ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
                     ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
+                    ...(chatCoachAction?.waterPrompt ? { waterPrompt: chatCoachAction.waterPrompt } : {}),
+                    ...(chatCoachAction?.profileUpdatePrompt ? { profileUpdatePrompt: chatCoachAction.profileUpdatePrompt } : {}),
+                    ...(chatCoachAction?.loggedWater ? { loggedWater: chatCoachAction.loggedWater } : {}),
+                    ...(chatCoachAction?.removedMeal ? { removedMeal: chatCoachAction.removedMeal } : {}),
+                    ...(chatCoachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
+                    ...(chatCoachAction?.routinePatch ? { routinePatch: chatCoachAction.routinePatch } : {}),
                 });
                 return;
             }
@@ -1761,27 +1955,32 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         const finalReply = replyText.trim();
         const finalSuggestions = [];
         if (canonicalUserId && finalReply) {
+            const chatActionLink2 = chatCoachAction?.actionLink ||
+                (workoutForCard
+                    ? {
+                        type: 'open_workout',
+                        label: 'Start Guided Workout',
+                        workoutId: workoutForCard.id,
+                    }
+                    : undefined);
             await persistChatOrCall({
                 speaker: 'coach',
                 text: finalReply,
                 messageId: coachMessageId,
                 provider: 'gemini',
                 metadata: {
-                    ...(workoutForCard
-                        ? {
-                            workoutActivity: workoutForCard,
-                            actionLink: {
-                                type: 'open_workout',
-                                label: 'Start Guided Workout',
-                                workoutId: workoutForCard.id,
-                            },
-                        }
-                        : {}),
+                    ...(workoutForCard ? { workoutActivity: workoutForCard } : {}),
+                    ...(chatActionLink2 ? { actionLink: chatActionLink2 } : {}),
                     ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
                     ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
                     ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
                     ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
                     ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
+                    ...(chatCoachAction?.waterPrompt ? { waterPrompt: chatCoachAction.waterPrompt } : {}),
+                    ...(chatCoachAction?.profileUpdatePrompt ? { profileUpdatePrompt: chatCoachAction.profileUpdatePrompt } : {}),
+                    ...(chatCoachAction?.loggedWater ? { loggedWater: chatCoachAction.loggedWater } : {}),
+                    ...(chatCoachAction?.removedMeal ? { removedMeal: chatCoachAction.removedMeal } : {}),
+                    ...(chatCoachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
                     suggestions: finalSuggestions,
                 },
             });
@@ -1793,11 +1992,18 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             audioBase64,
             audioMime: 'audio/wav',
             workoutActivity: workoutForCard,
+            ...(chatCoachAction?.actionLink ? { actionLink: chatCoachAction.actionLink } : {}),
             ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
             ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
             ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
             ...(convLog.loggedMeal ? { loggedMeal: convLog.loggedMeal } : {}),
             ...(convLog.loggedSleep ? { loggedSleep: convLog.loggedSleep } : {}),
+            ...(chatCoachAction?.waterPrompt ? { waterPrompt: chatCoachAction.waterPrompt } : {}),
+            ...(chatCoachAction?.profileUpdatePrompt ? { profileUpdatePrompt: chatCoachAction.profileUpdatePrompt } : {}),
+            ...(chatCoachAction?.loggedWater ? { loggedWater: chatCoachAction.loggedWater } : {}),
+            ...(chatCoachAction?.removedMeal ? { removedMeal: chatCoachAction.removedMeal } : {}),
+            ...(chatCoachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
+            ...(chatCoachAction?.routinePatch ? { routinePatch: chatCoachAction.routinePatch } : {}),
         });
     }
     catch (err) {

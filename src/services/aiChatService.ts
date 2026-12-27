@@ -10,6 +10,10 @@ import {
   MealRecommendationData,
   MealClarificationData,
   LoggedSleepPayload,
+  WaterClarificationPrompt,
+  ProfileUpdatePrompt,
+  RemovedMealPayload,
+  ChatActionLink,
 } from '../types';
 import { MealAnalysisResult } from '../types/meal';
 
@@ -64,17 +68,22 @@ export function stripFormulaicOpener(text: string, userName?: string): string {
   return cleaned;
 }
 
-export function getBackendBaseUrl(): string {
-  // If running in browser on localhost or local IP, prioritize local dev server
+function getExplicitLocalBackendUrl(): string | null {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     const host = window.location.hostname || 'localhost';
-    if (host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.') || host.startsWith('10.')) {
-      return `http://${host}:3001`;
-    }
+    const isLocalHost =
+      host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.') || host.startsWith('10.');
+    if (!isLocalHost) return null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('local_backend') === '1' || process.env.EXPO_PUBLIC_USE_LOCAL_BACKEND === 'true') {
+        return `http://${host}:3001`;
+      }
+    } catch {}
+    return null;
   }
 
-  // In development with Expo (physical phone or emulator connected to Metro), connect to host machine backend
-  if (__DEV__) {
+  if (__DEV__ && process.env.EXPO_PUBLIC_USE_LOCAL_BACKEND === 'true') {
     const hostUri = Constants.expoConfig?.hostUri || (Constants as any).manifest2?.extra?.expoClient?.hostUri;
     if (hostUri) {
       const devHost = hostUri.split(':')[0];
@@ -90,9 +99,28 @@ export function getBackendBaseUrl(): string {
     }
   }
 
+  return null;
+}
+
+export function getBackendBaseUrl(): string {
+  // Explicit opt-in for running against a local Express server (?local_backend=1 or EXPO_PUBLIC_USE_LOCAL_BACKEND=true)
+  const explicitLocal = getExplicitLocalBackendUrl();
+  if (explicitLocal) {
+    return explicitLocal;
+  }
+
+  // Unified cloud backend from EXPO_PUBLIC_BACKEND_URL across mobile APK, Expo Go, and --web
   const envUrl = process.env.EXPO_PUBLIC_BACKEND_URL?.trim();
   if (envUrl && !envUrl.includes('localhost') && !envUrl.includes('127.0.0.1')) {
     return envUrl.replace(/\/$/, '');
+  }
+
+  // Fallback to local server only when no cloud URL is configured
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    const host = window.location.hostname || 'localhost';
+    if (host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.') || host.startsWith('10.')) {
+      return `http://${host}:3001`;
+    }
   }
 
   // Standalone APK and mobile devices connect directly to live Render deployment
@@ -109,6 +137,13 @@ export async function askHealthCoachAI(
     distanceMeters?: number;
     caloriesBurned?: number;
     activeMinutes?: number;
+    todayWaterMl?: number;
+    recentSleep?: {
+      date: string;
+      durationMinutes: number;
+      bedtimeIso?: string;
+      wakeTimeIso?: string;
+    }[];
     mood?: string;
   },
   userId: string = '',
@@ -132,6 +167,13 @@ export async function askHealthCoachAI(
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
+  waterPrompt?: WaterClarificationPrompt;
+  profileUpdatePrompt?: ProfileUpdatePrompt;
+  loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+  removedMeal?: RemovedMealPayload;
+  routineSyncNeeded?: boolean;
+  routinePatch?: any;
+  actionLink?: ChatActionLink;
 }> {
   const backendUrl = getBackendBaseUrl();
 
@@ -188,6 +230,13 @@ export async function askHealthCoachAI(
           mealClarification: data.mealClarification || undefined,
           loggedMeal: data.loggedMeal || undefined,
           loggedSleep: data.loggedSleep || undefined,
+          waterPrompt: data.waterPrompt || undefined,
+          profileUpdatePrompt: data.profileUpdatePrompt || undefined,
+          loggedWater: data.loggedWater || undefined,
+          removedMeal: data.removedMeal || undefined,
+          routineSyncNeeded: Boolean(data.routineSyncNeeded),
+          routinePatch: data.routinePatch || undefined,
+          actionLink: data.actionLink || undefined,
         };
       }
     } else if (res.status === 401) {
@@ -411,7 +460,16 @@ export async function streamHealthCoachAI(params: {
     mealClarification?: MealClarificationData;
     loggedMeal?: MealAnalysisResult;
     loggedSleep?: LoggedSleepPayload;
+    waterPrompt?: WaterClarificationPrompt;
+    profileUpdatePrompt?: ProfileUpdatePrompt;
+    loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+    removedMeal?: RemovedMealPayload;
+    routineSyncNeeded?: boolean;
+    routinePatch?: any;
+    actionLink?: ChatActionLink;
   }) => void;
+  onRoutinePatch?: (patch: any) => void;
+  onStatus?: (label: string) => void;
   signal?: AbortSignal;
 }): Promise<{
   text: string;
@@ -422,9 +480,16 @@ export async function streamHealthCoachAI(params: {
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
+  waterPrompt?: WaterClarificationPrompt;
+  profileUpdatePrompt?: ProfileUpdatePrompt;
+  loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+  removedMeal?: RemovedMealPayload;
+  routineSyncNeeded?: boolean;
+  routinePatch?: any;
+  actionLink?: ChatActionLink;
 }> {
   const backendUrl = getBackendBaseUrl();
-  const { message, userId = '', userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId, onTextDelta, onAudioChunk, onComplete, signal } = params;
+  const { message, userId = '', userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId, onTextDelta, onAudioChunk, onRoutinePatch, onStatus, onComplete, signal } = params;
 
   try {
     const localLabReports = await LabReportService.getLocalReports().catch(() => []);
@@ -448,6 +513,13 @@ export async function streamHealthCoachAI(params: {
     let mealClarification: MealClarificationData | undefined;
     let loggedMeal: MealAnalysisResult | undefined;
     let loggedSleep: LoggedSleepPayload | undefined;
+    let waterPrompt: WaterClarificationPrompt | undefined;
+    let profileUpdatePrompt: ProfileUpdatePrompt | undefined;
+    let loggedWater: { addedMl: number; totalWaterMl: number; localDate: string } | undefined;
+    let removedMeal: RemovedMealPayload | undefined;
+    let routineSyncNeeded = false;
+    let routinePatch: any;
+    let actionLink: ChatActionLink | undefined;
 
     const sseRes = await executeIncrementalSse({
       url: `${backendUrl}/api/voice/chat/stream`,
@@ -462,6 +534,9 @@ export async function streamHealthCoachAI(params: {
           if (!signal?.aborted) onAudioChunk?.(chunk);
         },
         onEvent: (data) => {
+          if (typeof data.label === 'string' && !data.fullText) {
+            onStatus?.(data.label);
+          }
           if (data.fullText) {
             accumulatedText = data.fullText;
             finalSuggestions = data.suggestions || [];
@@ -472,6 +547,16 @@ export async function streamHealthCoachAI(params: {
           if (data.mealClarification) mealClarification = data.mealClarification;
           if (data.loggedMeal) loggedMeal = data.loggedMeal;
           if (data.loggedSleep) loggedSleep = data.loggedSleep;
+          if (data.waterPrompt) waterPrompt = data.waterPrompt;
+          if (data.profileUpdatePrompt) profileUpdatePrompt = data.profileUpdatePrompt;
+          if (data.loggedWater) loggedWater = data.loggedWater;
+          if (data.removedMeal) removedMeal = data.removedMeal;
+          if (data.routinePatch) {
+            routinePatch = data.routinePatch;
+            onRoutinePatch?.(data.routinePatch);
+          }
+          if (data.routineSyncNeeded) routineSyncNeeded = true;
+          if (data.actionLink) actionLink = data.actionLink;
           if (data.end) serverEnd = true;
           if (data.signupIncomplete) serverSignupIncomplete = true;
           if (typeof data.completed === 'boolean') serverCompleted = data.completed;
@@ -501,6 +586,13 @@ export async function streamHealthCoachAI(params: {
         mealClarification,
         loggedMeal,
         loggedSleep,
+        waterPrompt,
+        profileUpdatePrompt,
+        loggedWater,
+        removedMeal,
+        routineSyncNeeded,
+        routinePatch,
+        actionLink,
       });
       return {
         text: accumulatedText.trim(),
@@ -511,6 +603,13 @@ export async function streamHealthCoachAI(params: {
         mealClarification,
         loggedMeal,
         loggedSleep,
+        waterPrompt,
+        profileUpdatePrompt,
+        loggedWater,
+        removedMeal,
+        routineSyncNeeded,
+        routinePatch,
+        actionLink,
       };
     } else if (!sseRes.ok) {
       if (sseRes.status === 401) {
@@ -541,7 +640,17 @@ export async function streamHealthCoachAI(params: {
       mealClarification: fallback.mealClarification,
       loggedMeal: fallback.loggedMeal,
       loggedSleep: fallback.loggedSleep,
+      waterPrompt: fallback.waterPrompt,
+      profileUpdatePrompt: fallback.profileUpdatePrompt,
+      loggedWater: fallback.loggedWater,
+      removedMeal: fallback.removedMeal,
+      routineSyncNeeded: fallback.routineSyncNeeded,
+      routinePatch: fallback.routinePatch,
+      actionLink: fallback.actionLink,
     });
+    if (fallback.routinePatch) {
+      onRoutinePatch?.(fallback.routinePatch);
+    }
     return fallback;
   } catch (err: any) {
     if (signal?.aborted || err?.name === 'AbortError') {
@@ -874,6 +983,11 @@ export interface RemoteChatMessageDTO {
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
+  waterPrompt?: WaterClarificationPrompt;
+  profileUpdatePrompt?: ProfileUpdatePrompt;
+  loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+  removedMeal?: RemovedMealPayload;
+  routineSyncNeeded?: boolean;
   actionLink?: ChatMessage['actionLink'];
   suggestions?: string[];
 }
@@ -939,7 +1053,12 @@ export async function saveChatMessageToBackend(params: {
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
-  actionLink?: ChatMessage['actionLink'];
+  waterPrompt?: WaterClarificationPrompt;
+  profileUpdatePrompt?: ProfileUpdatePrompt;
+  loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+  removedMeal?: RemovedMealPayload;
+  routineSyncNeeded?: boolean;
+  actionLink?: ChatActionLink;
   suggestions?: string[];
 }): Promise<boolean> {
   const backendUrl = getBackendBaseUrl();
@@ -960,9 +1079,60 @@ export async function saveChatMessageToBackend(params: {
         ...(params.mealClarification ? { mealClarification: params.mealClarification } : {}),
         ...(params.loggedMeal ? { loggedMeal: params.loggedMeal } : {}),
         ...(params.loggedSleep ? { loggedSleep: params.loggedSleep } : {}),
+        ...(params.waterPrompt ? { waterPrompt: params.waterPrompt } : {}),
+        ...(params.profileUpdatePrompt ? { profileUpdatePrompt: params.profileUpdatePrompt } : {}),
+        ...(params.loggedWater ? { loggedWater: params.loggedWater } : {}),
+        ...(params.removedMeal ? { removedMeal: params.removedMeal } : {}),
+        ...(params.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
         ...(params.actionLink ? { actionLink: params.actionLink } : {}),
         ...(params.suggestions?.length ? { suggestions: params.suggestions } : {}),
       }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function confirmWaterPromptApi(params: {
+  amountMl: number;
+  localDate?: string;
+  messageId?: string;
+  optionLabel?: string;
+}): Promise<{ addedMl: number; totalWaterMl: number; localDate: string } | null> {
+  const backendUrl = getBackendBaseUrl();
+  try {
+    const res = await fetchWithAuth(`${backendUrl}/api/voice/confirm-water-prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.success) {
+        return {
+          addedMl: Number(json.addedMl || params.amountMl),
+          totalWaterMl: Number(json.totalWaterMl || params.amountMl),
+          localDate: String(json.localDate || params.localDate || ''),
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+export async function confirmProfileUpdateApi(params: {
+  field: 'diet_type' | 'skin_type';
+  value: string;
+  confirmed: boolean;
+  messageId?: string;
+}): Promise<boolean> {
+  const backendUrl = getBackendBaseUrl();
+  try {
+    const res = await fetchWithAuth(`${backendUrl}/api/voice/confirm-profile-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
     });
     return res.ok;
   } catch {

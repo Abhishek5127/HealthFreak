@@ -22,6 +22,7 @@ class DayMetrics(BaseModel):
     calorie_target: int = 2000
     protein_g: int = 0
     water_ml: int = 0
+    sleep_hours: Optional[float] = None
 
 class SevenDaySummary(BaseModel):
     avg_steps: int = 0
@@ -29,6 +30,8 @@ class SevenDaySummary(BaseModel):
     avg_calories: int = 0
     avg_protein_g: int = 0
     adherence_rate_pct: int = 0
+    avg_sleep_hours: Optional[float] = None
+    sleep_nights_logged: int = 0
 
 class ActivePlan(BaseModel):
     title: str
@@ -63,6 +66,7 @@ class ContextPack(BaseModel):
     last_call: Optional[LastCall] = None
     next_call: Optional[NextCall] = None
     health_profile: Optional[Dict[str, Any]] = None
+    recent_sleep: List[Dict[str, Any]] = Field(default_factory=list)
 
     @model_validator(mode='before')
     @classmethod
@@ -76,6 +80,8 @@ class ContextPack(BaseModel):
                     data["yesterday"] = m["yesterday"]
                 if "seven_day_summary" in m and "seven_day_summary" not in data:
                     data["seven_day_summary"] = m["seven_day_summary"]
+                if "recent_sleep" in m and "recent_sleep" not in data:
+                    data["recent_sleep"] = m["recent_sleep"]
         return data
 
     def render_prompt_text(self) -> str:
@@ -87,22 +93,36 @@ class ContextPack(BaseModel):
             + (f" | Diet: {diet}" if diet else "")
         )
         lines.append("Daily Health & Activity:")
+        sleep_today = f" | {self.today.sleep_hours}h sleep" if self.today.sleep_hours else ""
         lines.append(
             f"- Today: {self.today.steps:,} / {self.today.step_goal:,} steps | "
             f"{self.today.calories_in} kcal (target {self.today.calorie_target}) | "
-            f"{self.today.protein_g}g protein | {self.today.water_ml} ml water."
+            f"{self.today.protein_g}g protein | {self.today.water_ml} ml water{sleep_today}."
         )
         if self.yesterday:
             lines.append(
                 f"- Yesterday: {self.yesterday.steps:,} steps | "
                 f"{self.yesterday.calories_in} kcal | {self.yesterday.protein_g}g protein."
             )
-        if self.seven_day_summary and self.seven_day_summary.avg_steps > 0:
+        if self.seven_day_summary and (self.seven_day_summary.avg_steps > 0 or self.seven_day_summary.sleep_nights_logged > 0):
+            sleep_7d = (
+                f" | Avg sleep {self.seven_day_summary.avg_sleep_hours}h ({self.seven_day_summary.sleep_nights_logged} nights)"
+                if self.seven_day_summary.avg_sleep_hours
+                else ""
+            )
             lines.append(
                 f"- 7-Day Trend: Avg {self.seven_day_summary.avg_steps:,} steps/day "
                 f"({self.seven_day_summary.steps_goal_hit_count}/7 hit goal) | "
-                f"Nutrition adherence {self.seven_day_summary.adherence_rate_pct}%."
+                f"Nutrition adherence {self.seven_day_summary.adherence_rate_pct}%{sleep_7d}."
             )
+        if self.recent_sleep:
+            nights_txt = "; ".join(
+                f"{s.get('date')}: {s.get('duration_hours')}h" + (f" (bed {s.get('bed_time')})" if s.get('bed_time') else "")
+                for s in self.recent_sleep[:5]
+                if s.get("duration_hours")
+            )
+            if nights_txt:
+                lines.append(f"- Recent Sleep Nights: {nights_txt}")
 
         if self.active_plan:
             lines.append(
@@ -138,25 +158,19 @@ class ContextPack(BaseModel):
             hp = self.health_profile
             allergies = hp.get("allergies") or []
             intolerances = hp.get("intolerances") or []
-            exclusions = hp.get("food_exclusions") or []
-            injuries = hp.get("injuries") or []
-            equipment = hp.get("equipment") or []
+            conditions = hp.get("medical_conditions") or []
             clearance = bool(hp.get("exercise_clearance_required") and not hp.get("clearance_confirmed_at"))
             lines.append("Committed Health Profile Constraints:")
+            if hp.get("goal_detail"):
+                lines.append(f"- Goal detail: {hp.get('goal_detail')}")
+            if hp.get("target_timeline"):
+                lines.append(f"- Target timeline: {hp.get('target_timeline')}")
+            if conditions:
+                lines.append(f"- Medical conditions: {', '.join(conditions)}")
             if allergies:
                 lines.append(f"- Allergies (NEVER suggest): {', '.join(allergies)}")
             if intolerances:
                 lines.append(f"- Intolerances (AVOID): {', '.join(intolerances)}")
-            if exclusions:
-                lines.append(f"- Excluded foods: {', '.join(exclusions)}")
-            if injuries:
-                lines.append(f"- Injuries: {', '.join(str(i.get('body_part', i)) for i in injuries)}")
-            lines.append(
-                f"- Workout setup: home space={hp.get('space', 'small')}, equipment={', '.join(equipment) if equipment else 'none'}, "
-                f"days/week={hp.get('workout_days_per_week', 3)}, preference={', '.join(hp.get('workout_preference') or [])}"
-            )
-            if hp.get("food_budget"):
-                lines.append(f"- Food budget: {hp.get('food_budget')}")
             if clearance:
                 lines.append("- CRITICAL SAFETY GATE: exercise_clearance_required=true (WITHHOLD ALL WORKOUTS until doctor clearance confirmed).")
 

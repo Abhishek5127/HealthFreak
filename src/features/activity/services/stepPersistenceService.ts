@@ -229,5 +229,21 @@ export class StepPersistenceService {
       console.warn('[StepPersistence] Failed to clear synced items:', err);
     }
   }
+
+  /**
+   * Clears cached step tracking storage on sign-out so accounts stay isolated.
+   */
+  public static async clearAll(): Promise<void> {
+    try {
+      await Promise.all([
+        expoSecureStoreAdapter.removeItem(KEYS.STEP_GOAL).catch(() => {}),
+        expoSecureStoreAdapter.removeItem(KEYS.CURRENT_SESSION).catch(() => {}),
+        expoSecureStoreAdapter.removeItem(KEYS.HISTORY).catch(() => {}),
+        expoSecureStoreAdapter.removeItem(KEYS.PENDING_SYNCS).catch(() => {}),
+      ]);
+    } catch (err) {
+      console.warn('[StepPersistence] Failed to clear step caches:', err);
+    }
+  }
 }
 

@@ -65,85 +65,10 @@ const HINDI_QUESTION_PROMPTS = {
         'Kya aapko sugar, blood pressure, thyroid, saans ki dikkat hai, ya inmein se koi nahi?',
         'Agar koi medical condition nahi hai toh bas "none" ya "koi nahi" bol dein, ya condition ka naam bata dein.',
     ],
-    q06: [
-        'Kya aapko abhi kisi joint mein dard ya purani chot hai—jaise ghutne, kamar, gardan, kandhe ya ankle mein?',
-        'Chalne, jhukne ya weight uthate waqt kisi hisse mein dard hota hai—jaise knee pain ya lower back ache?',
-        'Bas "koi dard nahi" bol dein, ya jis body part mein dard hai woh bata dein.',
-    ],
-    q07: [
-        'Do chhoti safety baatein: kya kabhi doctor ne aapko exercise karne se mana kiya hai, aur kya exercise karte waqt kabhi chest pain, chakkar ya zyada saans phoolti hai?',
-        'Pehle yeh batayein ki doctor ne exercise mana toh nahi ki? Aur doosra, kya kabhi seene mein dard, chakkar ya ajeeb saans phoolna hota hai?',
-        'Dono ke liye haan ya naa batayein: koi doctor restriction hai, aur kya chest pain ya chakkar aata hai?',
-    ],
-    q09: [
-        'Kya pichhle kuch samay mein aapki koi surgery ya koi badi bimaari hui hai?',
-        'Pichhle 1-2 saal mein koi operation ya hospitalisation hua tha kya?',
-        'Bas "nahi" bol dein, ya agar hui ho toh kya hua aur kab hua tha yeh bata dein.',
-    ],
     q11: [
         'Kya aapko kisi khane se allergy hai, ya koi food intolerance jaise doodh/lactose ya gluten se dikkat hoti hai?',
         'Koi aisa khana jisse allergy hoti ho ya pet kharab hota ho—jaise doodh, nuts, anda, ya gehun?',
         'Dono batayein: koi food allergy hai kya, aur kisi cheez se pet mein dikkat hoti hai—ya "dono mein kuch nahi" bol dein.',
-    ],
-    q13: [
-        'Kya koi aisi sabzi ya khana hai jo aapko bilkul pasand nahi ya aap avoid karte hain?',
-        'Jaise karela, mushroom, seafood ya soy—koi cheez jo meal plan mein bilkul nahi chahiye?',
-        'Bas "sab chalta hai" bol dein, ya jo pasand nahi woh cheezein ginwa dein.',
-    ],
-    q14: [
-        'Aapka roz ka khana kaun banata hai—aap khud, ghar par family, mess/tiffin se aata hai, ya bahar se mangwate hain?',
-        'Zyadatar din khana kaise milta hai: khud banate hain, ghar ka khana, PG/tiffin, ya outside food?',
-        'Ek option chun lein: khud, family, mess/tiffin, ya bahar ka khana.',
-    ],
-    q16: [
-        'Aap rozana lagbhag kis time apna breakfast, lunch aur dinner karte hain?',
-        'Apne khane ka rough schedule batayein—jaise nashta 9 baje, lunch 1:30 baje, dinner 8:30 baje, aur koi meal skip karte hain toh woh bhi batayein.',
-        'Subah, dopahar aur raat ke khane ka lagbhag time bata dein (agar koi meal skip hota hai toh woh bhi bol dein).',
-    ],
-    q18: [
-        'Aap din bhar mein lagbhag kitne cup chai ya coffee peete hain, aur aapka meetha ya sugary drinks lena kaisa hai—none, low, moderate ya high?',
-        'Do cheezein batayein: roz kitne cup chai ya coffee (jaise 2 cup), aur meetha kitna lete hain (bilkul nahi, kam, medium ya zyada)?',
-        'Pehle daily chai/coffee ke cups ka number batayein, aur doosra meetha: none, low, moderate, ya high.',
-    ],
-    q19: [
-        'Mahine ya hafte ke khane aur groceries ke liye aapka comfortable budget kitna rehta hai, ya koi fixed limit nahi hai?',
-        'Lagbhag kitne rupaye comfortable hain—jaise 2,000 hafte ke, 8,000 mahine ke, ya "no limit"?',
-        'Koi rough amount rupayon mein bata dein jaise "6,000 per month", ya "no limit" bol dein.',
-    ],
-    q21: [
-        'Aap hafte mein kitne din aaram se workout ke liye nikaal sakte hain, 1 se 7 ke beech ek number batayein?',
-        'Hafte ke liye koi ek fixed number chun lein—jaise 3, 4 ya 5 din.',
-        '1 se 7 ke beech koi ek number bata dein, jaise 3 din ya 4 din.',
-    ],
-    q23: [
-        'Aap ghar par workout karte hain, gym jaate hain, ya dono—aur aapke paas kya equipment hai (ya koi nahi) aur ghar mein space kitna hai (small, medium ya large)?',
-        'Batayein ki aap gym jaate hain ya ghar par workout karte hain, dumbbells/bands jaisa kuch hai ya bina equipment, aur jagah small, medium ya large hai?',
-        'Ghar par ya gym, equipment hai ya nahi, aur workout ki jagah small, medium ya large hai?',
-    ],
-    q24: [
-        'Aapko kis tarah ka workout zyada pasand aata hai—yoga, strength training, cardio, ya sabka mix?',
-        'Inmein se kya accha lagta hai: yoga/stretching, strength exercises, cardio, ya mixed?',
-        'Bas ek ya zyada chun lein: yoga, strength, cardio, ya mixed.',
-    ],
-    q25: [
-        'Din mein workout karne ka kaunsa time aapko sabse zyada suit karta hai—morning, afternoon, evening, night, ya flexible?',
-        'Aap subah, dopahar, shaam, raat ya flexible time mein workout karna pasand karenge?',
-        'Ek chun lein: morning, afternoon, evening, night, ya flexible.',
-    ],
-    q27: [
-        'Aap aam taur par raat ko kitne baje sote hain, subah kitne baje uthte hain, aur aapki neend ki quality kaisi rehti hai—good, average, ya poor?',
-        'Apna sone aur uthne ka time batayein (jaise 11 PM se 7 AM) aur batayein neend good, average, ya poor lagti hai.',
-        'Bas sone ka time, uthne ka time, aur quality (good, average ya poor) bata dein.',
-    ],
-    q28: [
-        'Aapka din bhar ka kaam kaisa rehta hai—zyadatar desk job, field work, student, homemaker, mehnat wala kaam, ya kuch aur?',
-        'Din ka zyada time kaise beet-ta hai: baithkar desk par, ghoom-phir kar field mein, padhai, ghar ka kaam, ya kuch aur?',
-        'Ek bata dein: desk job, field work, student, homemaker, physical labour, ya kya karte hain.',
-    ],
-    q30: [
-        'Aakhiri sawaal, bilkul bina kisi judge kiye: kya aap smoking, alcohol, ya tobacco lete hain—har ek ke liye none, occasional, ya regular batayein?',
-        'Teeno ke baare mein batayein—smoking, alcohol aur tobacco: bilkul nahi, kabhi-kabhi, ya rozana?',
-        'Teeno ke liye none, occasional ya regular bol dein (ya "teeno mein kuch nahi").',
     ],
 };
 function detectLanguageSwitchRequest(utterance) {
@@ -461,7 +386,7 @@ Context:
 - Signup profile (do not ask again): ${JSON.stringify(signupProfile)}
 - Last 4 turns: ${JSON.stringify(state.recentTurns.slice(-4))}
 
-All 19 question schemas:
+All ${questions_config_js_1.ONBOARDING_QUESTIONS.length} question schemas:
 ${JSON.stringify(schemaCatalog)}
 
 Extraction rules:

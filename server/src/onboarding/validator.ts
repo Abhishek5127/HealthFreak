@@ -127,7 +127,7 @@ export function isExplicitRefusal(rawUtterance: string, llmVerdict?: LlmVerdict)
 /**
  * Layer 0: Safety overrides — strictly higher priority than questionnaire extraction.
  */
-export function classifySafetyOverride(rawUtterance: string, currentQuestionId?: string): SafetyOverrideResult {
+export function classifySafetyOverride(rawUtterance: string, _currentQuestionId?: string): SafetyOverrideResult {
   const text = rawUtterance.toLowerCase();
 
   // 1. Self-harm / suicidal talk
@@ -155,12 +155,9 @@ export function classifySafetyOverride(rawUtterance: string, currentQuestionId?:
   );
   const happeningNow =
     /\b(right now|currently|at the moment|abhi|happening now|having|feeling)\b/i.test(text) ||
-    (currentQuestionId !== 'q07' && !explicitlyNegative);
-  const urgentQ07Now =
-    currentQuestionId === 'q07' &&
-    /\b(right now|abhi|currently|happening now)\b/i.test(text);
+    !explicitlyNegative;
 
-  if (hasEmergencySymptom && !explicitlyNegative && (happeningNow || urgentQ07Now)) {
+  if (hasEmergencySymptom && !explicitlyNegative && happeningNow) {
     return {
       triggered: true,
       type: 'emergency_medical',
@@ -325,35 +322,10 @@ function buildConfirmationReadback(questionId: string, value: any): string {
         ? 'So you have no diagnosed medical conditions right now — is that right?'
         : `So the medical conditions to note are ${list.join(', ')}. Sahi hai?`;
     }
-    case 'q06': {
-      const list = Array.isArray(value) ? value : [];
-      if (list.length === 0) return 'So you have no current pain or injury — is that correct?';
-      const desc = list.map((i: any) => (i.note ? `${i.body_part} (${i.note})` : i.body_part)).join(', ');
-      return `So the pain or injury to keep safe is: ${desc}. Sahi hai?`;
-    }
-    case 'q07': {
-      const restricted = value.doctor_restricted ? 'doctor has restricted exercise' : 'no doctor restriction';
-      const syms = Array.isArray(value.symptoms) && value.symptoms.length > 0 ? value.symptoms.join(', ') : 'no chest pain, dizziness, or unusual breathlessness';
-      return `Just to confirm: ${restricted}, and ${syms}. Sahi hai?`;
-    }
-    case 'q09': {
-      return value.has
-        ? `So you had ${value.what} (${value.when}). Sahi hai?`
-        : 'So no recent surgery or major illness — is that right?';
-    }
     case 'q11': {
       const allergies = value.allergies?.length ? value.allergies.join(', ') : 'no food allergies';
       const intolerances = value.intolerances?.length ? `${value.intolerances.join(', ')} intolerance` : 'no intolerances';
       return `So ${allergies}, and ${intolerances}. Sahi hai?`;
-    }
-    case 'q18': {
-      return `That is ${value.caffeine_cups_per_day} cups of tea or coffee per day and ${value.sugar_intake} sugar intake — can you confirm that?`;
-    }
-    case 'q19': {
-      return `Just confirming: comfortable food budget around ₹${value.amount_inr} per ${value.period}, right?`;
-    }
-    case 'q27': {
-      return `That calculates to ${value.hours} hours of sleep (${value.bed_time} to ${value.wake_time}, ${value.quality} quality) — is that right?`;
     }
     default:
       return 'Could you confirm that answer is right?';
@@ -371,7 +343,7 @@ export function validateQuestionAnswer(params: {
   existingPartial?: Record<string, any>;
   alreadyConfirmed?: boolean;
 }): ServerValidationResult {
-  const { questionId, extraction, signupProfile, existingPartial, alreadyConfirmed } = params;
+  const { questionId, extraction, signupProfile, existingPartial } = params;
   const qConfig: QuestionConfigEntry | undefined = QUESTION_BY_ID[questionId];
   if (!qConfig) {
     return {
@@ -528,7 +500,6 @@ export function validateQuestionAnswer(params: {
 
       // Adult realism checks (age >= 18)
       if (isAdult) {
-        // Rate check if both kgChange and durationWeeks are known
         if (realism.kgChange !== undefined && realism.durationWeeks && realism.durationWeeks > 0) {
           const ratePerWeek = realism.kgChange / realism.durationWeeks;
           if (realism.direction === 'loss' && ratePerWeek > REALISM_CONFIG.maxWeeklyLossKg) {
@@ -650,146 +621,6 @@ export function validateQuestionAnswer(params: {
       };
     }
 
-    case 'q06': {
-      const rawArr = Array.isArray(val) ? val : Array.isArray(val?.injuries) ? val.injuries : [];
-      const parsedInjuries = rawArr
-        .map((item: any) => {
-          if (typeof item === 'string') {
-            const bp = item.trim();
-            return bp && !EXPLICIT_NONE_RE.test(bp) && !hasExplicitNone(bp) ? { body_part: bp.toLowerCase(), note: raw || bp } : null;
-          }
-          if (item && typeof item === 'object') {
-            const bp = normalizeText(item.body_part).toLowerCase();
-            const note = normalizeText(item.note) || bp;
-            return bp && !EXPLICIT_NONE_RE.test(bp) && !hasExplicitNone(bp) ? { body_part: bp, note } : null;
-          }
-          return null;
-        })
-        .filter(Boolean) as Array<{ body_part: string; note: string }>;
-
-      const explicitNone = hasExplicitNone(raw) && parsedInjuries.length === 0;
-      const injuries = explicitNone ? [] : parsedInjuries;
-      if (!explicitNone && injuries.length === 0) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please name the injured/painful body part (or say "none" if you have no pain or injury).',
-        };
-      }
-
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: injuries,
-        reason: '',
-      };
-    }
-
-    case 'q07': {
-      const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
-      const allNonePhrase = /\b(no to both|neither|no restriction.*no symptom|none for both|dono nahi|kuch nahi)\b/i.test(raw);
-      let doctorRestricted: boolean | undefined =
-        typeof obj.doctor_restricted === 'boolean' ? obj.doctor_restricted : allNonePhrase ? false : undefined;
-
-      // Deterministic rescue if user clearly answered both in raw
-      if (doctorRestricted === undefined && /\b(no doctor|doctor.*no|not restricted)\b/i.test(raw)) {
-        doctorRestricted = false;
-      }
-
-      const symptomsRaw = Array.isArray(obj.symptoms)
-        ? cleanStringList(obj.symptoms).map((s) => s.toLowerCase())
-        : undefined;
-      const symptomsAnswered =
-        symptomsRaw !== undefined ||
-        allNonePhrase ||
-        /\b(no (chest pain|dizziness|breathlessness|symptoms)|none of those)\b/i.test(raw);
-
-      if (doctorRestricted === undefined || !symptomsAnswered) {
-        const partial: Record<string, any> = {};
-        if (doctorRestricted !== undefined) partial.doctor_restricted = doctorRestricted;
-        if (symptomsAnswered) partial.symptoms = symptomsRaw || [];
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          partialValue: partial,
-          reason:
-            doctorRestricted === undefined
-              ? 'Please confirm whether any doctor has ever restricted exercise for you.'
-              : 'Please also confirm whether you experience chest pain, dizziness, or unusual breathlessness.',
-        };
-      }
-
-      const symptoms = symptomsRaw || [];
-      const normalized = {
-        doctor_restricted: doctorRestricted,
-        symptoms,
-        note: normalizeText(obj.note) || (doctorRestricted || symptoms.length > 0 ? raw : 'none'),
-      };
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: normalized,
-        triggersClearance: doctorRestricted || symptoms.length > 0,
-        reason: '',
-      };
-    }
-
-    case 'q09': {
-      const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
-      const has: boolean | undefined =
-        typeof obj.has === 'boolean' ? obj.has : hasExplicitNone(raw) ? false : undefined;
-
-      if (has === undefined) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please confirm yes or no if you have had any recent surgery or major illness.',
-        };
-      }
-
-      if (has) {
-        const what = normalizeText(obj.what);
-        const when = normalizeText(obj.when);
-        if (!what || !when) {
-          return {
-            accepted: false,
-            verdict: 'incomplete',
-            needsConfirmation: false,
-            normalizedValue: null,
-            partialValue: { has: true, ...(what ? { what } : {}), ...(when ? { when } : {}) },
-            reason: !what
-              ? 'Please tell me what the surgery or major illness was (and when it happened).'
-              : 'Please also tell me roughly when that surgery or illness occurred.',
-          };
-        }
-        const normalized = { has: true, what, when };
-        return {
-          accepted: true,
-          verdict: 'valid',
-          needsConfirmation: false,
-          normalizedValue: normalized,
-          reason: '',
-        };
-      }
-
-      const normalized = { has: false };
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: normalized,
-        reason: '',
-      };
-    }
-
     case 'q11': {
       const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
       const bothNone =
@@ -839,7 +670,6 @@ export function validateQuestionAnswer(params: {
         }
       }
 
-      // Also inspect raw utterance for "lactose intolerant" just in case
       if (/\blactose\s*(intoleran(t|ce))?/i.test(raw) && !intolerancesOut.includes('lactose')) {
         intolerancesOut.push('lactose');
       }
@@ -857,501 +687,7 @@ export function validateQuestionAnswer(params: {
       };
     }
 
-    case 'q13': {
-      const explicitNone = hasExplicitNone(raw) && cleanStringList(Array.isArray(val) ? val : val?.food_exclusions).length === 0;
-      const list = explicitNone ? [] : cleanStringList(Array.isArray(val) ? val : val?.food_exclusions);
-      if (!explicitNone && list.length === 0) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please name any foods you dislike or avoid, or say "none".',
-        };
-      }
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: list.map((s) => s.toLowerCase()),
-        reason: '',
-      };
-    }
-
-    case 'q14': {
-      const allowed = new Set(['self', 'family', 'mess_tiffin', 'outside', 'other']);
-      const rawArr = Array.isArray(val) ? val : Array.isArray(val?.food_source) ? val.food_source : typeof val === 'string' ? [val] : [];
-      const mapped = rawArr
-        .map((s: any) => String(s || '').trim().toLowerCase())
-        .map((s: string) => {
-          if (s.includes('self') || s.includes('myself') || s.includes('i cook')) return 'self';
-          if (s.includes('family') || s.includes('mom') || s.includes('mother') || s.includes('wife') || s.includes('parent') || s.includes('cook at home')) return 'family';
-          if (s.includes('mess') || s.includes('tiffin') || s.includes('pg') || s.includes('hostel')) return 'mess_tiffin';
-          if (s.includes('outside') || s.includes('order') || s.includes('swiggy') || s.includes('zomato') || s.includes('restaurant')) return 'outside';
-          if (allowed.has(s)) return s;
-          return null;
-        })
-        .filter((s: string | null): s is string => Boolean(s && allowed.has(s)));
-
-      const deduped = Array.from(new Set(mapped));
-      if (deduped.length === 0) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please choose at least one food source: self, family, mess/tiffin, outside, or other.',
-        };
-      }
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: deduped,
-        reason: '',
-      };
-    }
-
-    case 'q16': {
-      const rawArr = Array.isArray(val) ? val : Array.isArray(val?.meal_timings) ? val.meal_timings : [];
-      const meals: Array<{ meal: string; time: string; skipped: boolean }> = [];
-      for (const item of rawArr) {
-        if (!item || typeof item !== 'object') continue;
-        const meal = normalizeText(item.meal).toLowerCase();
-        const skipped = Boolean(item.skipped);
-        const timeStr = normalizeText(item.time);
-        if (!meal) continue;
-        if (!skipped) {
-          const parsed = parseTimeToHHMM(timeStr);
-          if (!parsed && !/^(morning|noon|afternoon|evening|night|early morning|late night|\d{1,2}\s*[-to]+\s*\d{1,2}\s*(am|pm)?)/i.test(timeStr)) {
-            continue;
-          }
-          meals.push({ meal, time: parsed ? parsed.hhmm : timeStr, skipped: false });
-        } else {
-          meals.push({ meal, time: '', skipped: true });
-        }
-      }
-      if (!meals.some((m) => !m.skipped)) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please share at least one regular meal and its approximate time (skipped meals can be noted too).',
-        };
-      }
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: meals,
-        reason: '',
-      };
-    }
-
-    case 'q18': {
-      const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
-      const periodRaw = normalizeText(obj.caffeine_period || obj.period).toLowerCase();
-      const rawWeekly =
-        typeof obj.caffeine_cups_per_week === 'number' && !isNaN(obj.caffeine_cups_per_week)
-          ? obj.caffeine_cups_per_week
-          : undefined;
-      let cups =
-        typeof obj.caffeine_cups_per_day === 'number' && !isNaN(obj.caffeine_cups_per_day)
-          ? obj.caffeine_cups_per_day
-          : undefined;
-
-      if (rawWeekly !== undefined && rawWeekly >= 0) {
-        if (rawWeekly > 105) {
-          return {
-            accepted: false,
-            verdict: 'unrealistic',
-            needsConfirmation: false,
-            normalizedValue: null,
-            reason: 'Weekly tea or coffee cups look unrealistic (max 15 per day / 105 per week).',
-          };
-        }
-        cups = rawWeekly === 0 ? 0 : Math.max(0.1, Math.round((rawWeekly / 7) * 100) / 100);
-      } else if (periodRaw === 'week' && cups !== undefined && cups > 0 && cups === Math.trunc(cups)) {
-        // Keep exact weekly equivalent if caller passed count with period='week'
-        const wk = cups;
-        cups = Math.max(0.1, Math.round((wk / 7) * 100) / 100);
-        obj.caffeine_cups_per_week = wk;
-      }
-
-      const sugarRaw = normalizeText(obj.sugar_intake).toLowerCase();
-      const validSugar = new Set(['none', 'low', 'moderate', 'high']);
-
-      if (cups === undefined || !validSugar.has(sugarRaw)) {
-        const partial: Record<string, any> = {};
-        if (cups !== undefined && cups >= REALISM_CONFIG.caffeineMinCups && cups <= REALISM_CONFIG.caffeineMaxCups) {
-          partial.caffeine_cups_per_day = cups;
-          if (obj.caffeine_cups_per_week !== undefined) partial.caffeine_cups_per_week = obj.caffeine_cups_per_week;
-          if (periodRaw) partial.caffeine_period = periodRaw;
-        }
-        if (validSugar.has(sugarRaw)) partial.sugar_intake = sugarRaw;
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          partialValue: partial,
-          reason:
-            cups === undefined
-              ? 'Please tell me how many cups of tea or coffee you have per day or per week (0 to 15 per day).'
-              : 'Please also tell me whether your sugary food/drink intake is none, low, moderate, or high.',
-        };
-      }
-
-      if (cups < REALISM_CONFIG.caffeineMinCups || cups > REALISM_CONFIG.caffeineMaxCups) {
-        return {
-          accepted: false,
-          verdict: 'unrealistic',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please give daily tea or coffee cups between 0 and 15.',
-        };
-      }
-
-      const normalized: Record<string, any> = {
-        caffeine_cups_per_day: cups > 0 && cups < 1 ? Math.round(cups * 100) / 100 : Math.round(cups * 10) / 10,
-        sugar_intake: sugarRaw,
-      };
-      if (periodRaw === 'week' || obj.caffeine_cups_per_week !== undefined) {
-        normalized.caffeine_period = 'week';
-        if (obj.caffeine_cups_per_week !== undefined) {
-          normalized.caffeine_cups_per_week = obj.caffeine_cups_per_week;
-        }
-      }
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: normalized,
-        reason: '',
-      };
-    }
-
-    case 'q19': {
-      const obj = typeof val === 'object' && val !== null ? val : {};
-      const noLimit = Boolean(obj.no_limit) || /\b(no limit|no budget limit|budget not an issue|no strict budget|unlimited)\b/i.test(raw);
-      if (noLimit) {
-        return {
-          accepted: true,
-          verdict: 'valid',
-          needsConfirmation: false,
-          normalizedValue: { no_limit: true },
-          reason: '',
-        };
-      }
-      const amount = typeof obj.amount_inr === 'number' && !isNaN(obj.amount_inr) ? obj.amount_inr : undefined;
-      const period = normalizeText(obj.period).toLowerCase();
-      if (!amount || amount <= 0 || !['day', 'week', 'month'].includes(period)) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please mention an INR amount above 0 along with day, week, or month (or say "no limit").',
-        };
-      }
-
-      const normalized = { no_limit: false, amount_inr: Math.round(amount), period };
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: normalized,
-        reason: '',
-      };
-    }
-
-    case 'q21': {
-      // Reject ranges such as "3 to 4", "4-5"
-      if (/\b\d\s*(to|-|or)\s*\d\b/i.test(raw)) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please pick one exact number of days per week from 1 to 7 rather than a range.',
-        };
-      }
-      const days = typeof val === 'number' ? val : typeof val?.workout_days_per_week === 'number' ? val.workout_days_per_week : NaN;
-      if (isNaN(days) || !Number.isInteger(days)) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please give a single whole number between 1 and 7.',
-        };
-      }
-      if (days === 0) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Even 1 short home session a week helps build the habit—could we start with at least 1 day?',
-        };
-      }
-      if (days < 1 || days > 7) {
-        return {
-          accepted: false,
-          verdict: 'unrealistic',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Workout days per week must be between 1 and 7.',
-        };
-      }
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: days,
-        reason: '',
-      };
-    }
-
-    case 'q23': {
-      const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
-      const rawEquipStr = typeof obj.equipment === 'string' ? normalizeText(obj.equipment).toLowerCase() : '';
-      const strNoneEquip = /^(none|no|nothing|nil|na|n\/a|no equipments?|zero equipment|bodyweight(?: only)?|koi equipment nahi|kuch nahi)$/.test(
-        rawEquipStr
-      );
-      if (typeof obj.equipment === 'string') {
-        obj.equipment = strNoneEquip
-          ? []
-          : rawEquipStr
-              .split(/,|and/)
-              .map((s) => s.trim())
-              .filter(Boolean);
-      }
-      const mentionsGym = /\b(gym|fitness center|health club)\b/i.test(raw) && !/\b(no gym|not going to gym|don'?t go to gym)\b/i.test(raw);
-      const noEquipPhrase = /\b(no equipments?|zero equipment|bodyweight only|nothing at home|kuch nahi|koi equipment nahi)\b/i.test(raw) || strNoneEquip;
-      const equipmentProvided = Array.isArray(obj.equipment) || noEquipPhrase || Array.isArray(existingPartial?.equipment) || mentionsGym;
-      const equipment = noEquipPhrase && !Array.isArray(existingPartial?.equipment) && !mentionsGym
-        ? []
-        : mentionsGym && (!Array.isArray(obj.equipment) || obj.equipment.length === 0)
-        ? ['dumbbell', 'barbell', 'cable', 'leverage machine', 'smith machine']
-        : cleanStringList(obj.equipment ?? existingPartial?.equipment ?? []).map((e) => e.toLowerCase());
-
-      const spaceRaw = normalizeText(obj.space).toLowerCase();
-      const validSpace = ['small', 'medium', 'large'].includes(spaceRaw)
-        ? spaceRaw
-        : mentionsGym
-        ? 'large'
-        : undefined;
-
-      if (!equipmentProvided || !validSpace) {
-        const partial: Record<string, any> = {};
-        if (equipmentProvided) partial.equipment = equipment;
-        if (validSpace) partial.space = validSpace;
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          partialValue: partial,
-          reason: !equipmentProvided
-            ? 'Please tell me what workout equipment you have at home (or say "no equipment") along with your space.'
-            : 'Got your home equipment—how much space do you have at home: small, medium, or large?',
-        };
-      }
-
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: { equipment, space: validSpace },
-        reason: '',
-      };
-    }
-
-    case 'q24': {
-      const allowed = new Set(['yoga', 'strength', 'cardio', 'mixed']);
-      const rawArr = Array.isArray(val) ? val : Array.isArray(val?.workout_preference) ? val.workout_preference : typeof val === 'string' ? [val] : [];
-      const mapped = rawArr
-        .map((s: any) => String(s || '').trim().toLowerCase())
-        .map((s: string) => {
-          if (s.includes('yoga') || s.includes('stretch')) return 'yoga';
-          if (s.includes('strength') || s.includes('weight') || s.includes('resistance') || s.includes('muscle')) return 'strength';
-          if (s.includes('cardio') || s.includes('hiit') || s.includes('walk') || s.includes('run')) return 'cardio';
-          if (s.includes('mix')) return 'mixed';
-          return allowed.has(s) ? s : null;
-        })
-        .filter((s: string | null): s is string => Boolean(s && allowed.has(s)));
-
-      const deduped = Array.from(new Set(mapped));
-      if (deduped.length === 0) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please choose at least one preferred workout style: yoga, strength, cardio, or mixed.',
-        };
-      }
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: deduped,
-        reason: '',
-      };
-    }
-
-    case 'q25': {
-      const obj = typeof val === 'object' && val !== null ? val : typeof val === 'string' ? { slot: val } : {};
-      const slotRaw = normalizeText(obj.slot ?? obj.workout_time).toLowerCase();
-      if (!['morning', 'afternoon', 'evening', 'night', 'flexible'].includes(slotRaw)) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please choose one workout window: morning, afternoon, evening, night, or flexible.',
-        };
-      }
-      let timeHhmm: string | undefined;
-      if (obj.time_hhmm) {
-        const parsed = parseTimeToHHMM(String(obj.time_hhmm));
-        if (parsed) timeHhmm = parsed.hhmm;
-      }
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: timeHhmm ? { slot: slotRaw, time_hhmm: timeHhmm } : { slot: slotRaw },
-        reason: '',
-      };
-    }
-
-    case 'q27': {
-      const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
-      const bedParsed = parseTimeToHHMM(String(obj.bed_time || ''));
-      const wakeParsed = parseTimeToHHMM(String(obj.wake_time || ''));
-      const qualityRaw = normalizeText(obj.quality).toLowerCase();
-      const validQuality = ['good', 'average', 'poor'].includes(qualityRaw) ? qualityRaw : undefined;
-
-      if (!bedParsed || !wakeParsed || !validQuality) {
-        const partial: Record<string, any> = {};
-        if (bedParsed) partial.bed_time = bedParsed.hhmm;
-        if (wakeParsed) partial.wake_time = wakeParsed.hhmm;
-        if (validQuality) partial.quality = validQuality;
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          partialValue: partial,
-          reason: !bedParsed
-            ? 'Please tell me what time you usually go to sleep.'
-            : !wakeParsed
-            ? 'Please tell me what time you usually wake up.'
-            : 'Please also rate your sleep quality as good, average, or poor.',
-        };
-      }
-
-      const computedHours = computeSleepHours(bedParsed.hhmm, wakeParsed.hhmm);
-      if (computedHours === null) {
-        return {
-          accepted: false,
-          verdict: 'unclear',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Could not compute sleep duration from those times. Please give bedtime and wake time.',
-        };
-      }
-
-      const normalized = {
-        bed_time: bedParsed.hhmm,
-        wake_time: wakeParsed.hhmm,
-        hours: computedHours,
-        quality: validQuality,
-      };
-
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: normalized,
-        reason: '',
-      };
-    }
-
-    case 'q28': {
-      const obj = typeof val === 'object' && val !== null ? val : typeof val === 'string' ? { category: val } : {};
-      const catRaw = normalizeText(obj.category ?? obj.occupation_activity).toLowerCase();
-      if (!['desk', 'field', 'student', 'homemaker', 'physical_labour', 'other'].includes(catRaw)) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          reason: 'Please choose your typical daytime activity: desk, field, student, homemaker, physical_labour, or other.',
-        };
-      }
-      const desc = normalizeText(obj.description);
-      if (catRaw === 'other' && desc.length < 3) {
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          partialValue: { category: 'other' },
-          reason: 'Could you share a short description of your typical day?',
-        };
-      }
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: desc ? { category: catRaw, description: desc } : { category: catRaw },
-        reason: '',
-      };
-    }
-
-    case 'q30': {
-      const obj = typeof val === 'object' && val !== null ? { ...(existingPartial || {}), ...val } : { ...(existingPartial || {}) };
-      const allNone = /\b(none for all|all none|don'?t use any|never touched any|teeno nahi|none at all|no smoking alcohol or tobacco)\b/i.test(raw);
-      const allowed = new Set(['none', 'occasional', 'regular']);
-      const smoking = normalizeText(obj.smoking || (allNone ? 'none' : '')).toLowerCase();
-      const alcohol = normalizeText(obj.alcohol || (allNone ? 'none' : '')).toLowerCase();
-      const tobacco = normalizeText(obj.tobacco || (allNone ? 'none' : '')).toLowerCase();
-
-      if (!allowed.has(smoking) || !allowed.has(alcohol) || !allowed.has(tobacco)) {
-        const partial: Record<string, any> = {};
-        if (allowed.has(smoking)) partial.smoking = smoking;
-        if (allowed.has(alcohol)) partial.alcohol = alcohol;
-        if (allowed.has(tobacco)) partial.tobacco = tobacco;
-        const missing = [
-          !allowed.has(smoking) ? 'smoking' : null,
-          !allowed.has(alcohol) ? 'alcohol' : null,
-          !allowed.has(tobacco) ? 'tobacco' : null,
-        ].filter(Boolean);
-        return {
-          accepted: false,
-          verdict: 'incomplete',
-          needsConfirmation: false,
-          normalizedValue: null,
-          partialValue: partial,
-          reason: `Please specify none, occasional, or regular for ${missing.join(', ')}.`,
-        };
-      }
-
-      return {
-        accepted: true,
-        verdict: 'valid',
-        needsConfirmation: false,
-        normalizedValue: { smoking, alcohol, tobacco },
-        reason: '',
-      };
-    }
-
     default:
-      // Extensible path for any future question added in questions.config.ts
       if (val === undefined || val === null || val === '') {
         return {
           accepted: false,
@@ -1379,7 +715,7 @@ export interface Layer3CheckResult {
 }
 
 /**
- * Layer 3: Pre-commit verification. Re-validates every answer and checks cross-question contradictions.
+ * Layer 3: Pre-commit verification. Re-validates every answer and checks safety clearance triggers.
  */
 export function runLayer3PreCommitValidation(
   answers: Record<string, { status: string; value: any; raw_utterance: string }>,
@@ -1388,7 +724,6 @@ export function runLayer3PreCommitValidation(
   const reopen = new Set<string>();
   const reasons: string[] = [];
 
-  // 1. Re-validate all configured questions
   for (const q of ONBOARDING_QUESTIONS) {
     const entry = answers[q.id];
     if (!entry || entry.status !== 'answered') {
@@ -1397,13 +732,8 @@ export function runLayer3PreCommitValidation(
       continue;
     }
 
-    // Wrap answer as alreadyConfirmed for deterministic structural check
     const rawForCheck =
       q.id === 'q05' && Array.isArray(entry.value) && entry.value.length === 0
-        ? 'none'
-        : q.id === 'q06' && Array.isArray(entry.value) && entry.value.length === 0
-        ? 'none'
-        : q.id === 'q13' && Array.isArray(entry.value) && entry.value.length === 0
         ? 'none'
         : entry.raw_utterance || JSON.stringify(entry.value);
 
@@ -1427,41 +757,15 @@ export function runLayer3PreCommitValidation(
     }
   }
 
-  // 2. Cross-question contradiction checks
   const q05Val: string[] = Array.isArray(answers.q05?.value) ? answers.q05.value : [];
-  const q06Val: Array<{ body_part: string; note: string }> = Array.isArray(answers.q06?.value) ? answers.q06.value : [];
-  const q07Val = answers.q07?.value || {};
-  const q09Val = answers.q09?.value || {};
-  const q09Raw = `${answers.q09?.value?.what || ''} ${answers.q09?.raw_utterance || ''}`.toLowerCase();
   const q05Raw = q05Val.join(' ').toLowerCase();
-  const q06Raw = q06Val.map((i) => `${i.body_part} ${i.note}`).join(' ').toLowerCase();
 
-  // Example from spec: doctor restriction mentioned in q09 or q05/q06 but denied in q07
-  const restrictionHintRegex = /\b(doctor (told|advised|restricted|forbade|said no|banned)|avoid exercise|not allowed to exercise|bed rest|no workout)\b/i;
-  if (
-    q07Val.doctor_restricted === false &&
-    (restrictionHintRegex.test(q09Raw) || restrictionHintRegex.test(q05Raw) || restrictionHintRegex.test(q06Raw))
-  ) {
-    reopen.add('q07');
-    reasons.push('Doctor restriction mentioned elsewhere contradicts q07 doctor_restricted=false.');
-  }
-
-  // Contradiction check: severe chest/cardiac issue in q05/q09 vs denied symptoms/restriction in q07
-  if (
-    q07Val.doctor_restricted === false &&
-    (!Array.isArray(q07Val.symptoms) || q07Val.symptoms.length === 0) &&
-    /\b(heart attack|angina|bypass|stent|pacemaker|arrhythmia|cardiac)\b/i.test(`${q05Raw} ${q09Raw}`)
-  ) {
-    reopen.add('q07');
-    reasons.push('Cardiac history in medical conditions or surgery requires confirming q07 exercise risk.');
-  }
-
-  // Compute exercise_clearance_required flag (Section 9)
   const hasPregnancyOrDelivery = /\b(pregnant|pregnancy|postpartum|recent delivery|recently delivered)\b/i.test(q05Raw);
-  const hasQ07Risk =
-    Boolean(q07Val.doctor_restricted) ||
-    (Array.isArray(q07Val.symptoms) && q07Val.symptoms.length > 0);
-  const exerciseClearanceRequired = hasQ07Risk || hasPregnancyOrDelivery;
+  const hasCardiacOrRestrictedCondition =
+    /\b(doctor (told|advised|restricted|forbade|said no|banned)|avoid exercise|not allowed to exercise|bed rest|no workout|heart attack|angina|bypass|stent|pacemaker|arrhythmia|cardiac)\b/i.test(
+      q05Raw
+    );
+  const exerciseClearanceRequired = hasPregnancyOrDelivery || hasCardiacOrRestrictedCondition;
 
   return {
     ok: reopen.size === 0,
@@ -1470,3 +774,5 @@ export function runLayer3PreCommitValidation(
     exerciseClearanceRequired,
   };
 }
+
+export { buildConfirmationReadback };

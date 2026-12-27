@@ -21,6 +21,7 @@ const activityRoutes_js_1 = require("./routes/activityRoutes.js");
 const profileRoutes_js_1 = require("./routes/profileRoutes.js");
 const labReportRoutes_js_1 = require("./routes/labReportRoutes.js");
 const exerciseRoutes_js_1 = require("./routes/exerciseRoutes.js");
+const routineRoutes_js_1 = require("./routes/routineRoutes.js");
 const scheduledCallQueue_js_1 = require("./queue/scheduledCallQueue.js");
 const aiCallRoutes_js_1 = require("./routes/aiCallRoutes.js");
 const aiCallScheduler_js_1 = require("./queue/aiCallScheduler.js");
@@ -316,6 +317,7 @@ app.use('/api/activity', activityRoutes_js_1.activityRouter);
 app.use('/api/profile', profileRoutes_js_1.profileRouter);
 app.use('/api/lab-reports', labReportRoutes_js_1.labReportRouter);
 app.use('/api/exercises', exerciseRoutes_js_1.exerciseRouter);
+app.use('/api/routine', routineRoutes_js_1.routineRouter);
 // Server-to-Server Signed Coach Agent Routes (P2/P3/P4)
 app.use('/api/coach', coachRoutes_js_1.coachRouter);
 // OAuth Callback Bridge for Supabase Redirects

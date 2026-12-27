@@ -43,6 +43,10 @@ export interface UserProfileEntity {
   timezone: string; // e.g. 'Asia/Kolkata'
   location?: string;
   occupation?: string;
+  goal?: string | null;
+  customGoal?: string | null;
+  waterGoalMl?: number | null;
+  stepGoal?: number | null;
   createdAt: string;
   updatedAt: string;
 }

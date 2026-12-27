@@ -15,7 +15,6 @@ export type ModalType =
   | 'incoming_call'
   | 'livekit_call'
   | 'activity_detail'
-  | 'calendar_schedule'
   | 'fitness_journey'
   | 'sleep_stats';
 
@@ -315,6 +314,44 @@ export interface MealRecommendationData {
   createdAt: string;
 }
 
+export interface WaterClarificationPrompt {
+  id: string;
+  count: number;
+  unit: string;
+  localDate: string;
+  title: string;
+  options: { label: string; amountMl: number }[];
+  status: 'pending' | 'logged';
+  loggedMl?: number;
+  chosenLabel?: string;
+}
+
+export interface ProfileUpdatePrompt {
+  id: string;
+  field: 'diet_type' | 'skin_type';
+  proposedValue: string;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  declineLabel: string;
+  status: 'pending' | 'confirmed' | 'declined';
+}
+
+export interface RemovedMealPayload {
+  id: string;
+  mealName: string;
+  consumptionDate: string;
+  calories: number;
+}
+
+export interface ChatActionLink {
+  type: 'open_plan' | 'open_checkin' | 'open_labs' | 'open_workout' | 'check_routine';
+  label: string;
+  workoutId?: string;
+  targetDateIso?: string;
+  cardKind?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'coach';
@@ -329,11 +366,12 @@ export interface ChatMessage {
   mealClarification?: MealClarificationData;
   loggedMeal?: MealAnalysisResult;
   loggedSleep?: LoggedSleepPayload;
-  actionLink?: {
-    type: 'open_plan' | 'open_checkin' | 'open_labs' | 'open_workout';
-    label: string;
-    workoutId?: string;
-  };
+  waterPrompt?: WaterClarificationPrompt;
+  profileUpdatePrompt?: ProfileUpdatePrompt;
+  loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+  removedMeal?: RemovedMealPayload;
+  routineSyncNeeded?: boolean;
+  actionLink?: ChatActionLink;
 }
 
 export interface ProgressMetric {

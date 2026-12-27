@@ -30,6 +30,7 @@ export class SupabaseDb {
   private static avatarsCatalogEnsured = false;
   private static appMediaAssetsEnsured = false;
   private static postCallPlanJobsEnsured = false;
+  private static routineSyncTablesEnsured = false;
 
   public static async ensureIdleColumns(): Promise<void> {
     if (this.idleColumnsEnsured) return;
@@ -104,6 +105,75 @@ export class SupabaseDb {
       this.postCallPlanJobsEnsured = true;
     } catch (err: any) {
       console.warn('[SupabaseDb.ensurePostCallPlanJobsTable] warning:', err.message);
+    }
+  }
+
+  public static async ensureRoutineSyncTables(): Promise<void> {
+    if (this.routineSyncTablesEnsured) return;
+    const p = this.getPool();
+    if (!p) return;
+    try {
+      await p.query(
+        `CREATE TABLE IF NOT EXISTS public.weight_logs (
+           id TEXT PRIMARY KEY,
+           user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+           local_date DATE NOT NULL,
+           weight_kg NUMERIC(5,2) NOT NULL CHECK (weight_kg > 20 AND weight_kg < 350),
+           source TEXT NOT NULL DEFAULT 'user',
+           notes TEXT,
+           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           UNIQUE (user_id, local_date)
+         );
+         CREATE INDEX IF NOT EXISTS idx_weight_logs_user_date
+           ON public.weight_logs (user_id, local_date DESC);
+
+         CREATE TABLE IF NOT EXISTS public.caffeine_logs (
+           id TEXT PRIMARY KEY,
+           user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+           local_date DATE NOT NULL,
+           label TEXT NOT NULL DEFAULT 'Coffee',
+           mg INTEGER NOT NULL DEFAULT 120,
+           calories INTEGER NOT NULL DEFAULT 60,
+           logged_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           source TEXT NOT NULL DEFAULT 'user',
+           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+         );
+         CREATE INDEX IF NOT EXISTS idx_caffeine_logs_user_date
+           ON public.caffeine_logs (user_id, local_date DESC);
+
+         CREATE TABLE IF NOT EXISTS public.user_daily_routine_plans (
+           id TEXT PRIMARY KEY,
+           user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+           local_date DATE NOT NULL,
+           meal_slots JSONB NOT NULL DEFAULT '{}'::jsonb,
+           recommended_meals JSONB NOT NULL DEFAULT '[]'::jsonb,
+           workout_override JSONB,
+           source TEXT NOT NULL DEFAULT 'coach',
+           generation_reason TEXT,
+           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           UNIQUE (user_id, local_date)
+         );
+         CREATE INDEX IF NOT EXISTS idx_user_daily_routine_plans_user_date
+           ON public.user_daily_routine_plans (user_id, local_date DESC);
+
+         CREATE TABLE IF NOT EXISTS public.user_routine_card_states (
+           user_id TEXT PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+           layout_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+           pcos_cycle_meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+           microbiome_swaps JSONB NOT NULL DEFAULT '{}'::jsonb,
+           daily_cards_by_date JSONB NOT NULL DEFAULT '{}'::jsonb,
+           calorie_bank_adj JSONB NOT NULL DEFAULT '{}'::jsonb,
+           water_reminder_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+           spf_timer_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+         );`
+      );
+      this.routineSyncTablesEnsured = true;
+    } catch (err: any) {
+      console.warn('[SupabaseDb.ensureRoutineSyncTables] warning:', err.message);
     }
   }
 
@@ -789,6 +859,37 @@ export class SupabaseDb {
   }
 
   /**
+   * Shared helper to persist system-derived JSON state in `profile_facts`.
+   */
+  private static async upsertSystemProfileFact(
+    userId: string,
+    factSuffix: string,
+    category: string,
+    key: string,
+    payload: Record<string, any>
+  ): Promise<void> {
+    const p = this.getPool();
+    if (!p) return;
+
+    await p.query(
+      `INSERT INTO profiles (id, name, height_cm, created_at, updated_at)
+       VALUES ($1, $2, NULL, NOW(), NOW())
+       ON CONFLICT (id) DO NOTHING;`,
+      [userId, userId.replace('usr_', '')]
+    );
+    const id = `fact_${userId}_${factSuffix}`;
+    await p.query(
+      `INSERT INTO profile_facts (
+         id, user_id, category, key, value, confidence, verification_status, created_at, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, 1.0, 'system_derived', NOW(), NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         value = EXCLUDED.value,
+         updated_at = NOW();`,
+      [id, userId, category, key, JSON.stringify(payload)]
+    );
+  }
+
+  /**
    * Persists user's streak state into PostgreSQL `profile_facts`.
    */
   public static async upsertStreakState(
@@ -797,28 +898,34 @@ export class SupabaseDb {
     lastCompletedDate: string | null,
     lastActiveDate: string
   ): Promise<void> {
-    const p = this.getPool();
-    if (!p) return;
-
     try {
-      await p.query(
-        `INSERT INTO profiles (id, name, height_cm, created_at, updated_at)
-         VALUES ($1, $2, NULL, NOW(), NOW())
-         ON CONFLICT (id) DO NOTHING;`,
-        [userId, userId.replace('usr_', '')]
-      );
-      const id = `fact_${userId}_streak_state`;
-      await p.query(
-        `INSERT INTO profile_facts (
-           id, user_id, category, key, value, confidence, verification_status, created_at, updated_at
-         ) VALUES ($1, $2, 'streak', 'streak_state', $3, 1.0, 'system_derived', NOW(), NOW())
-         ON CONFLICT (id) DO UPDATE SET
-           value = EXCLUDED.value,
-           updated_at = NOW();`,
-        [id, userId, JSON.stringify({ streakDays, lastCompletedDate, lastActiveDate })]
-      );
+      await this.upsertSystemProfileFact(userId, 'streak_state', 'streak', 'streak_state', {
+        streakDays,
+        lastCompletedDate,
+        lastActiveDate,
+      });
     } catch (err: any) {
       console.warn('[SupabaseDb.upsertStreakState] Error:', err.message);
+    }
+  }
+
+  /**
+   * Persists user's bedtime & duration schedule into PostgreSQL `profile_facts`.
+   */
+  public static async upsertSleepSchedule(
+    userId: string,
+    bedtimeHour: number,
+    bedtimeMinute: number,
+    targetDurationMinutes: number
+  ): Promise<void> {
+    try {
+      await this.upsertSystemProfileFact(userId, 'sleep_schedule', 'sleep', 'sleep_schedule', {
+        bedtimeHour,
+        bedtimeMinute,
+        targetDurationMinutes,
+      });
+    } catch (err: any) {
+      console.warn('[SupabaseDb.upsertSleepSchedule] Error:', err.message);
     }
   }
 
@@ -842,6 +949,7 @@ export class SupabaseDb {
         todayMeals,
         sleepRes,
         streakRes,
+        sleepSchedRes,
         habitsRes,
         recentHabitsRes,
       ] = await Promise.all([
@@ -864,6 +972,10 @@ export class SupabaseDb {
           [`fact_${userId}_streak_state`]
         ).catch(() => ({ rows: [] })),
         p.query(
+          `SELECT value FROM profile_facts WHERE id = $1 LIMIT 1;`,
+          [`fact_${userId}_sleep_schedule`]
+        ).catch(() => ({ rows: [] })),
+        p.query(
           `SELECT habit_key, completed FROM habit_logs WHERE user_id = $1 AND local_date = $2;`,
           [userId, localDate]
         ).catch(() => ({ rows: [] })),
@@ -877,6 +989,7 @@ export class SupabaseDb {
         todayMeals,
         sleepLogs: sleepRes.rows || [],
         streakState: streakRes.rows[0]?.value || null,
+        sleepSchedule: sleepSchedRes.rows[0]?.value || null,
         habitLogs: habitsRes.rows || [],
         habitHistory: recentHabitsRes || [],
       };

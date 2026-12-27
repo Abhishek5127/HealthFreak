@@ -148,6 +148,7 @@ export class SleepService {
         AsyncStorage.setItem(STORAGE_SCHEDULE_KEY, json),
       ]);
     } catch {}
+    syncService.recordSleepSchedule(clean).then(() => syncService.flush()).catch(() => {});
     this.notify();
     return clean;
   }
@@ -920,13 +921,52 @@ export class SleepService {
   }
 
   /**
-   * Hydrates sleep session and 7-day history from PostgreSQL `sleep_logs` rows on login/rebuild/refresh.
+   * Hydrates sleep session, 7-day history, and sleep schedule from PostgreSQL on login/rebuild/refresh.
    */
-  public async hydrateFromRemote(remoteLogs: any[]): Promise<void> {
-    if (!Array.isArray(remoteLogs) || remoteLogs.length === 0) return;
+  public async hydrateFromRemote(
+    remoteLogs: any[],
+    remoteSchedule?: Partial<SleepScheduleTarget> | null
+  ): Promise<void> {
+    let changed = this.rolloverStaleDayIfNeeded();
+
+    if (
+      remoteSchedule &&
+      typeof remoteSchedule.bedtimeHour === 'number' &&
+      typeof remoteSchedule.bedtimeMinute === 'number' &&
+      typeof remoteSchedule.targetDurationMinutes === 'number'
+    ) {
+      const normalized: SleepScheduleTarget = {
+        bedtimeHour: Math.max(0, Math.min(23, Math.round(remoteSchedule.bedtimeHour))),
+        bedtimeMinute: Math.max(0, Math.min(59, Math.round(remoteSchedule.bedtimeMinute))),
+        targetDurationMinutes: Math.max(240, Math.min(720, Math.round(remoteSchedule.targetDurationMinutes))),
+      };
+      const curSched = this.getScheduleTarget();
+      if (
+        normalized.bedtimeHour !== curSched.bedtimeHour ||
+        normalized.bedtimeMinute !== curSched.bedtimeMinute ||
+        normalized.targetDurationMinutes !== curSched.targetDurationMinutes
+      ) {
+        this.state.scheduleTarget = normalized;
+        try {
+          const json = JSON.stringify(normalized);
+          await Promise.all([
+            expoSecureStoreAdapter.setItem(STORAGE_SCHEDULE_KEY, json),
+            AsyncStorage.setItem(STORAGE_SCHEDULE_KEY, json),
+          ]);
+        } catch {}
+        changed = true;
+      }
+    }
+
+    if (!Array.isArray(remoteLogs) || remoteLogs.length === 0) {
+      if (changed) {
+        await this.persist();
+        this.notify();
+      }
+      return;
+    }
 
     const todayStr = getLocalDateStr(new Date());
-    let changed = this.rolloverStaleDayIfNeeded();
 
     const bestByDate = new Map<
       string,
@@ -1042,6 +1082,90 @@ export class SleepService {
       await this.persist();
       this.notify();
     }
+  }
+
+  /**
+   * Returns any real local sleep nights missing from remote Postgres `sleep_logs`
+   * so widget, offline, or prior-device sessions automatically reconcile upward.
+   */
+  public getMissingRemoteSyncItems(remoteLogs: any[]): {
+    localDate: string;
+    bedTime: string;
+    wakeTime: string;
+    durationHours: number;
+    qualityRating?: number;
+  }[] {
+    const remoteDateMaxHours = new Map<string, number>();
+    for (const r of remoteLogs || []) {
+      const dStr =
+        typeof r?.local_date === 'string'
+          ? r.local_date.slice(0, 10)
+          : r?.wake_time
+          ? getLocalDateStr(new Date(r.wake_time))
+          : '';
+      const hrs = Number(r?.duration_hours || 0);
+      if (dStr && hrs > 0) {
+        remoteDateMaxHours.set(dStr, Math.max(remoteDateMaxHours.get(dStr) || 0, hrs));
+      }
+    }
+
+    const candidates: SleepHistoryItem[] = [...this.state.history];
+    const todayStr = getLocalDateStr(new Date());
+    const cs = this.state.currentSession;
+    if (!cs.isSleeping && cs.durationMinutes > 0 && cs.bedtimeIso && cs.wakeTimeIso) {
+      if (!candidates.some((c) => c.date === todayStr && c.durationMinutes >= cs.durationMinutes)) {
+        candidates.push({
+          id: `sleep_cur_${todayStr}`,
+          date: todayStr,
+          dayLabel: DAY_NAMES[new Date().getDay()],
+          bedtimeIso: cs.bedtimeIso,
+          wakeTimeIso: cs.wakeTimeIso,
+          durationMinutes: cs.durationMinutes,
+          recoveryScore: cs.recoveryScore,
+          qualityLabel: cs.qualityLabel,
+          deepSleepMinutes: cs.deepSleepMinutes,
+          remSleepMinutes: cs.remSleepMinutes,
+          lightSleepMinutes: cs.lightSleepMinutes,
+          source: 'manual',
+        });
+      }
+    }
+
+    const missing: {
+      localDate: string;
+      bedTime: string;
+      wakeTime: string;
+      durationHours: number;
+      qualityRating?: number;
+    }[] = [];
+
+    for (const item of candidates) {
+      if (
+        !item?.date ||
+        item.durationMinutes <= 0 ||
+        item.source === 'historical' ||
+        item.id?.startsWith('hist_sleep_') ||
+        item.id?.startsWith('empty_')
+      ) {
+        continue;
+      }
+      const durationHours = +(item.durationMinutes / 60).toFixed(2);
+      const existingRemoteHours = remoteDateMaxHours.get(item.date) || 0;
+      if (durationHours > existingRemoteHours + 0.05 && item.bedtimeIso && item.wakeTimeIso) {
+        missing.push({
+          localDate: item.date,
+          bedTime: item.bedtimeIso,
+          wakeTime: item.wakeTimeIso,
+          durationHours,
+          qualityRating:
+            item.recoveryScore > 0
+              ? Math.max(1, Math.min(5, Math.round(item.recoveryScore / 20)))
+              : undefined,
+        });
+      }
+    }
+
+    return missing;
   }
 
   /**
@@ -1162,6 +1286,40 @@ export class SleepService {
     } catch (e) {
       console.warn('[SleepService] error saving sleep state:', e);
     }
+  }
+
+  public async clearForSignOut(): Promise<void> {
+    this.state = {
+      currentSession: {
+        isSleeping: false,
+        bedtimeIso: null,
+        wakeTimeIso: null,
+        durationMinutes: 0,
+        recoveryScore: 0,
+        qualityLabel: 'No sleep logged',
+        deepSleepMinutes: 0,
+        remSleepMinutes: 0,
+        lightSleepMinutes: 0,
+      },
+      history: [],
+      autoSleepPrompt: null,
+      scheduleTarget: { ...DEFAULT_SCHEDULE_TARGET },
+    };
+    const keys = [
+      STORAGE_SESSION_KEY,
+      STORAGE_HISTORY_KEY,
+      STORAGE_LAST_ACTIVE_KEY,
+      STORAGE_PROMPT_DISMISSED_KEY,
+      STORAGE_SCHEDULE_KEY,
+    ];
+    await Promise.all(
+      keys.flatMap((k) => [
+        AsyncStorage.removeItem(k).catch(() => {}),
+        expoSecureStoreAdapter.removeItem(k).catch(() => {}),
+      ])
+    );
+    syncSleepWidgetToHomeScreen(this.state.currentSession).catch(() => {});
+    this.notify();
   }
 }
 

@@ -101,29 +101,29 @@ class TestOnboardingValidationAndGuard(unittest.TestCase):
         self.assertTrue(res_en.accepted, res_en.error)
         self.assertIn("belly fat", res_en.normalized_value.lower())
 
-        # Hindi Devanagari q14 valid
+        # Hindi Devanagari q05 valid
         res_hi = validate_and_normalize_answer(
-            question_id="q14",
-            raw_value='["family"]',
-            evidence="घर का बना",
-            latest_transcript="मेरा रोज़ का खाना घर का बना होता है mummy बनाती हैं",
-            current_question_id="q14",
-            answered_map={qid: "ok" for qid in ("q01", "q02", "q05", "q06", "q07", "q09", "q11", "q13")},
+            question_id="q05",
+            raw_value="[]",
+            evidence="कोई बीमारी नहीं",
+            latest_transcript="मुझे कोई बीमारी नहीं है",
+            current_question_id="q05",
+            answered_map={"q01": "Lose weight", "q02": {"has_target": False, "description": "no target"}},
         )
         self.assertTrue(res_hi.accepted, res_hi.error)
-        self.assertEqual(res_hi.normalized_value, ["family"])
+        self.assertEqual(res_hi.normalized_value, [])
 
-        # Hinglish q21 valid with Devanagari number / word
+        # Hinglish q02 valid with Devanagari / Hinglish word
         res_hg = validate_and_normalize_answer(
-            question_id="q21",
-            raw_value="4",
-            evidence="chaar din",
-            latest_transcript="Hafte mein chaar din workout kar sakta hoon",
-            current_question_id="q21",
-            answered_map={qid: "ok" for qid in MANDATORY_IDS[:12]},
+            question_id="q02",
+            raw_value='{"has_target": true, "description": "teen mahine"}',
+            evidence="teen mahine",
+            latest_transcript="Teen mahine mein fitness improve karni hai",
+            current_question_id="q02",
+            answered_map={"q01": "Improve fitness"},
         )
         self.assertTrue(res_hg.accepted, res_hg.error)
-        self.assertEqual(res_hg.normalized_value, 4)
+        self.assertEqual(res_hg.normalized_value["has_target"], True)
 
     def test_off_topic_rejected(self):
         res = validate_and_normalize_answer(
@@ -197,7 +197,7 @@ class TestOnboardingValidationAndGuard(unittest.TestCase):
             evidence="hmm",
             latest_transcript="hmm...",
             current_question_id="q11",
-            answered_map={qid: "ok" for qid in ("q01", "q02", "q05", "q06", "q07", "q09")},
+            answered_map={"q01": "ok", "q02": "ok", "q05": "ok"},
         )
         self.assertFalse(res_safety.accepted)
         self.assertTrue(res_safety.needs_safety_confirm)
@@ -231,7 +231,7 @@ class TestOnboardingValidationAndGuard(unittest.TestCase):
         self.assertEqual(rt.current_question_id, "q05")
 
     def test_unclear_allergy_triggers_readback_and_clear_negative_passes(self):
-        answered = {qid: "ok" for qid in ("q01", "q02", "q05", "q06", "q07", "q09")}
+        answered = {"q01": "ok", "q02": "ok", "q05": "ok"}
         unclear = validate_and_normalize_answer(
             question_id="q11",
             raw_value='{"allergies": ["peanuts"], "intolerances": []}',
@@ -279,7 +279,7 @@ class TestOnboardingValidationAndGuard(unittest.TestCase):
         prompt = rt.render_trimmed_prompt()
         self.assertIn("CURRENT QUESTION [q01]", prompt)
         self.assertIn("NEXT QUESTION [q02]", prompt)
-        for qid in ("q09", "q16", "q21", "q27", "q30"):
+        for qid in ("q05", "q11"):
             self.assertNotIn(f"[{qid}]", prompt)
 
 
@@ -381,7 +381,7 @@ class TestOnboardingAgentAndQueue(unittest.IsolatedAsyncioTestCase):
         self.assertIn("q01", rt.skipped_for_later)
         self.assertEqual(rt.current_question_id, "q02")
 
-        # Mark remaining 18 questions answered -> q01 returns cleanly at the end
+        # Mark remaining 3 questions answered -> q01 returns cleanly at the end
         rt.answered_map.update({qid: "ok" for qid in MANDATORY_IDS if qid != "q01"})
         cur, nxt = pick_next_questions(rt.answered_map, rt.skipped_for_later)
         self.assertIsNotNone(cur)
@@ -438,7 +438,7 @@ class TestOnboardingAgentAndQueue(unittest.IsolatedAsyncioTestCase):
         rt_resumed = OnboardingRuntime.from_backend_data(dropped_backend_payload, language="en-IN")
         self.assertEqual(rt_resumed.current_question_id, "q05")
         self.assertEqual(rt_resumed.progress_snapshot()["answeredCount"], 2)
-        self.assertEqual(rt_resumed.progress_snapshot()["remainingCount"], 17)
+        self.assertEqual(rt_resumed.progress_snapshot()["remainingCount"], 2)
         prompt = rt_resumed.render_trimmed_prompt()
         self.assertIn("CURRENT QUESTION [q05]", prompt)
         self.assertNotIn("CURRENT QUESTION [q01]", prompt)
@@ -473,16 +473,14 @@ class TestOnboardingAgentAndQueue(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_strip_wav_riff_header(raw_pcm), raw_pcm)
 
 
-class TestRealCallReplay_1798017451491(unittest.IsolatedAsyncioTestCase):
-    """Replay tests built from real turns in task-41632.log (call_direct_1798017451491)."""
+class TestFourQuestionOnboardingReplay(unittest.IsolatedAsyncioTestCase):
+    """End-to-end replay tests for the 4-question Coach Mack onboarding flow."""
 
-    def _row_16_of_19_answered(self) -> dict[str, object]:
-        saved_ids = [qid for qid in MANDATORY_IDS if qid not in ("q18", "q23", "q27")]
-        return {qid: "saved_ok" for qid in saved_ids}
+    def _row_2_of_4_answered(self) -> dict[str, object]:
+        return {"q01": "Lose belly fat", "q02": {"has_target": True, "description": "3 months"}}
 
-    async def test_1_q18_answered_across_4_fragments_and_no_zero_weekly(self):
-        answered = {qid: "saved_ok" for qid in MANDATORY_IDS if SPEC_BY_ID[qid].order < SPEC_BY_ID["q18"].order}
-        rt = _make_runtime(answered_map=answered)
+    async def test_1_q11_hesitation_triggers_confirm_then_accepts(self):
+        rt = _make_runtime(answered_map=self._row_2_of_4_answered() | {"q05": []})
         saved_calls: list[tuple[str, object]] = []
 
         async def _fake_post(item):
@@ -491,14 +489,14 @@ class TestRealCallReplay_1798017451491(unittest.IsolatedAsyncioTestCase):
             return {"accepted": True}
 
         queue = OnboardingSaveQueue(
-            call_id="call_replay_q18",
+            call_id="call_replay_q11",
             backend_url="http://127.0.0.1:3001",
             signer=lambda m, p, c, b=b"": {},
             http_session_factory=lambda: MagicMock(),
             post_fn=_fake_post,
         )
         state = CoachState(
-            call_id="call_replay_q18",
+            call_id="call_replay_q11",
             call_mode="onboarding_new",
             language="en-IN",
             onboarding_runtime=rt,
@@ -506,53 +504,37 @@ class TestRealCallReplay_1798017451491(unittest.IsolatedAsyncioTestCase):
         )
         agent = _TestableOnboardingAgent(rt.render_trimmed_prompt(), state)
         try:
-            # Fragment 1..3: "Around two." -> "Mug of coffee." -> "In a week."
-            for frag, reply in (
-                ("Around two.", "Is that 2 cups per day or per week?"),
-                ("Mug of coffee.", "Got it, 2 mugs of coffee — per day or per week?"),
-                ("In a week.", "Got it, 2 cups a week. How much sugar do you take — none, low, moderate, or high?"),
-            ):
-                turn_ctx = llm.ChatContext()
-                await agent.on_user_turn_completed(turn_ctx, llm.ChatMessage(role="user", content=[frag]))
-                penalized = rt.note_assistant_turn_finished(frag, reply)
-                self.assertFalse(penalized)
-                self.assertEqual(rt.attempt_counts.get("q18", 0), 0)
-
-            self.assertEqual(rt.partial_values["q18"]["caffeine_period"], "week")
-            self.assertEqual(rt.partial_values["q18"]["caffeine_cups_per_week"], 2.0)
-            self.assertAlmostEqual(rt.partial_values["q18"]["caffeine_cups_per_day"], 0.29, places=2)
-
-            # Reject any hallucinated 0 daily cups when weekly non-zero is in turn buffer
-            bad_zero = await agent.submit_answer(
-                context=SimpleNamespace(),
-                question_id="q18",
-                value_json='{"caffeine_cups_per_day": 0, "sugar_intake": "moderate"}',
-                evidence="2 cups a week",
+            await agent.on_user_turn_completed(
+                llm.ChatContext(),
+                llm.ChatMessage(role="user", content=["I think maybe lactose upsets my stomach"]),
             )
-            self.assertIsNotNone(bad_zero)
-            self.assertIn("weekly figure into 0 daily cups", bad_zero.lower())
-            self.assertNotIn("q18", rt.answered_map)
+            rb_err = await agent.submit_answer(
+                context=SimpleNamespace(),
+                question_id="q11",
+                value_json='{"allergies": [], "intolerances": ["lactose"]}',
+                evidence="maybe lactose",
+            )
+            self.assertIsNotNone(rb_err)
+            self.assertEqual(rt.pending_safety_qid, "q11")
+            self.assertNotIn("q11", rt.answered_map)
 
-            # Fragment 4 + valid submit/confirm
-            turn_ctx = llm.ChatContext()
-            await agent.on_user_turn_completed(turn_ctx, llm.ChatMessage(role="user", content=["Two teaspoon of sugar."]))
-            rt.pending_confirmation = {
-                "question_id": "q18",
-                "value": {"caffeine_cups_per_day": 0.29, "caffeine_period": "week", "caffeine_cups_per_week": 2, "sugar_intake": "moderate"},
-                "prompt": "2 cups a week with moderate sugar, is that right?",
-            }
-            rt.pending_safety_qid = "q18"
-            turn_ctx2 = llm.ChatContext()
-            await agent.on_user_turn_completed(turn_ctx2, llm.ChatMessage(role="user", content=["Yes, correct."]))
-
-            self.assertIn("q18", rt.answered_map)
-            self.assertEqual(rt.answered_map["q18"]["caffeine_cups_per_week"], 2)
-            self.assertAlmostEqual(rt.answered_map["q18"]["caffeine_cups_per_day"], 0.29, places=2)
-            self.assertNotEqual(rt.answered_map["q18"]["caffeine_cups_per_day"], 0)
+            await agent.on_user_turn_completed(
+                llm.ChatContext(),
+                llm.ChatMessage(role="user", content=["Yes, correct"]),
+            )
+            ok_res = await agent.submit_answer(
+                context=SimpleNamespace(),
+                question_id="q11",
+                value_json='{"allergies": [], "intolerances": ["lactose"]}',
+                evidence="Yes, correct",
+                confirmed="true",
+            )
+            self.assertIsNone(ok_res)
+            self.assertEqual(rt.answered_map["q11"], {"allergies": [], "intolerances": ["lactose"]})
         finally:
             await queue.aclose(timeout=2.0)
         self.assertEqual(len(saved_calls), 1)
-        self.assertEqual(saved_calls[0][0], "q18")
+        self.assertEqual(saved_calls[0][0], "q11")
 
     async def test_2_can_you_talk_in_english_adds_no_attempt_and_stays_english(self):
         old_key = os.environ.get("SARVAM_API_KEY")
@@ -620,77 +602,53 @@ class TestRealCallReplay_1798017451491(unittest.IsolatedAsyncioTestCase):
             if old_key is None:
                 os.environ.pop("SARVAM_API_KEY", None)
 
-    async def test_3_q23_no_equipment_then_medium(self):
-        answered = {qid: "saved_ok" for qid in MANDATORY_IDS if SPEC_BY_ID[qid].order < SPEC_BY_ID["q23"].order}
-        rt = _make_runtime(answered_map=answered)
-        state = CoachState(call_id="call_replay_q23", call_mode="onboarding_new", language="en-IN", onboarding_runtime=rt)
-        agent = _TestableOnboardingAgent(rt.render_trimmed_prompt(), state)
-
-        # Turn 1: "no equipment" -> partial recorded, zero failed attempts, fallback asks only for space
-        await agent.on_user_turn_completed(llm.ChatContext(), llm.ChatMessage(role="user", content=["No equipment"]))
-        part_res = await agent.submit_answer(SimpleNamespace(), "q23", '{"equipment": "none"}', "No equipment")
-        self.assertIsNotNone(part_res)
-        self.assertEqual(rt.attempt_counts.get("q23", 0), 0)
-        self.assertEqual(rt.partial_values["q23"], {"equipment": []})
-        self.assertIn("small, medium, or large", rt.fallback_spoken_question().lower())
-
-        # Turn 2: "medium" -> merged cleanly with partial equipment=[]
-        await agent.on_user_turn_completed(llm.ChatContext(), llm.ChatMessage(role="user", content=["Medium"]))
-        ok_res = await agent.submit_answer(SimpleNamespace(), "q23", '{"space": "medium"}', "Medium")
-        self.assertIsNone(ok_res)
-        self.assertEqual(rt.answered_map["q23"], {"equipment": [], "space": "medium"})
-        self.assertEqual(rt.turn_buffer, [])
-
-    async def test_4_q27_times_then_bilkul_correct(self):
-        answered = {qid: "saved_ok" for qid in MANDATORY_IDS if SPEC_BY_ID[qid].order < SPEC_BY_ID["q27"].order}
-        rt = _make_runtime(answered_map=answered)
-        state = CoachState(call_id="call_replay_q27", call_mode="onboarding_new", language="en-IN", onboarding_runtime=rt)
+    async def test_3_q05_pregnancy_readback_then_bilkul_correct(self):
+        rt = _make_runtime(answered_map=self._row_2_of_4_answered())
+        state = CoachState(call_id="call_replay_q05_confirm", call_mode="onboarding_new", language="en-IN", onboarding_runtime=rt)
         agent = _TestableOnboardingAgent(rt.render_trimmed_prompt(), state)
 
         await agent.on_user_turn_completed(
             llm.ChatContext(),
-            llm.ChatMessage(role="user", content=["I sleep around 2 AM and wake up at 9:30 AM, sleep quality average"]),
+            llm.ChatMessage(role="user", content=["I am pregnant right now"]),
         )
-        # Bot reads back candidate value
-        penalized = rt.note_assistant_turn_finished(
-            "I sleep around 2 AM and wake up at 9:30 AM, sleep quality average",
-            "Got it: bed time 2:00 AM, wake time 9:30 AM, quality average. Is that correct?",
-        )
-        self.assertFalse(penalized)
-        self.assertIsNotNone(rt.pending_confirmation)
-        self.assertEqual(rt.pending_confirmation["question_id"], "q27")
+        err_out = await agent.submit_answer(SimpleNamespace(), "q05", '["pregnancy"]', "pregnant")
+        self.assertIsNotNone(err_out)
+        self.assertEqual(rt.pending_safety_qid, "q05")
+        rt.pending_confirmation = {
+            "question_id": "q05",
+            "value": ["pregnancy"],
+            "prompt": rt.pending_safety_readback,
+        }
 
         # User confirms in mixed Hindi/English -> saves pending value directly without re-checking evidence
         await agent.on_user_turn_completed(llm.ChatContext(), llm.ChatMessage(role="user", content=["बिल्कुल correct"]))
-        self.assertEqual(rt.answered_map["q27"], {"bed_time": "02:00", "wake_time": "09:30", "hours": 7.5, "quality": "average"})
-        # Redundant tool call on same turn is also harmless
-        self.assertIsNone(await agent.submit_answer(SimpleNamespace(), "q27", "{}", "बिल्कुल correct", confirmed="false"))
+        self.assertEqual(rt.answered_map["q05"], ["pregnancy"])
+        self.assertIsNone(await agent.submit_answer(SimpleNamespace(), "q05", "{}", "बिल्कुल correct", confirmed="false"))
 
-    async def test_5_deferred_question_answered_immediately_is_saved(self):
-        answered = {qid: "saved_ok" for qid in MANDATORY_IDS if qid not in ("q18", "q23", "q27")}
-        rt = _make_runtime(answered_map=answered, skipped_for_later=["q18", "q23"])
-        self.assertEqual(rt.current_question_id, "q27")  # non-deferred missing q27 is active while q23 is deferred
+    async def test_4_deferred_question_answered_immediately_is_saved(self):
+        rt = _make_runtime(answered_map=self._row_2_of_4_answered(), skipped_for_later=["q05"])
+        self.assertEqual(rt.current_question_id, "q11")
         state = CoachState(
             call_id="call_replay_def",
             call_mode="onboarding_resume",
             language="en-IN",
-            latest_user_transcript="No equipment and large room",
+            latest_user_transcript="No medical conditions at all",
             onboarding_runtime=rt,
         )
         agent = _TestableOnboardingAgent(rt.render_trimmed_prompt(), state)
-        agent._turn_spoke_text = "Got it, saved."
+        agent._turn_spoke_text = "Got it."
         res = await agent.submit_answer(
             SimpleNamespace(),
-            "q23",
-            '{"equipment": "कोई equipment नहीं", "space": "large"}',
-            "No equipment and large room",
+            "q05",
+            "[]",
+            "No medical conditions at all",
         )
         self.assertIsNone(res)
-        self.assertEqual(rt.answered_map["q23"], {"equipment": [], "space": "large"})
-        self.assertNotIn("q23", rt.skipped_for_later)
+        self.assertEqual(rt.answered_map["q05"], [])
+        self.assertNotIn("q05", rt.skipped_for_later)
 
-    async def test_6_end_call_refused_at_16_of_19_even_after_bot_asks_are_we_done(self):
-        rt = _make_runtime(answered_map=self._row_16_of_19_answered(), skipped_for_later=["q18", "q23", "q27"])
+    async def test_5_end_call_refused_at_2_of_4_even_after_bot_asks_are_we_done(self):
+        rt = _make_runtime(answered_map=self._row_2_of_4_answered(), skipped_for_later=["q05", "q11"])
         rt.last_assistant_reply = "We will skip that for now, so are we done?"
         state = CoachState(
             call_id="call_replay_end",
@@ -704,7 +662,7 @@ class TestRealCallReplay_1798017451491(unittest.IsolatedAsyncioTestCase):
         refused = await agent.end_call(SimpleNamespace(session=agent.session, speech_handle=None))
         self.assertIsNotNone(refused)
         self.assertIn("REFUSED", refused)
-        for missing_id in ("q18", "q23", "q27"):
+        for missing_id in ("q05", "q11"):
             self.assertIn(missing_id, refused)
         agent.session.shutdown.assert_not_called()
 
@@ -716,8 +674,11 @@ class TestRealCallReplay_1798017451491(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(rt.completed)
         agent.session.shutdown.assert_called_once()
 
-    async def test_7_resume_row_asks_only_q18_q23_q27(self):
-        answered_items = [{"question_id": qid, "value": "ok"} for qid in MANDATORY_IDS if qid not in ("q18", "q23", "q27")]
+    async def test_6_resume_row_asks_only_q05_and_q11(self):
+        answered_items = [
+            {"question_id": "q01", "value": "Lose fat"},
+            {"question_id": "q02", "value": {"has_target": True, "description": "3 months"}},
+        ]
         payload = {
             "mode": "onboarding_resume",
             "firstName": "Abhishek",
@@ -725,34 +686,26 @@ class TestRealCallReplay_1798017451491(unittest.IsolatedAsyncioTestCase):
             "signupProfile": {"age": 22, "height_cm": 175, "weight_kg": 70},
             "state": {
                 "answered": answered_items,
-                "deferred": [{"question_id": "q18"}, {"question_id": "q23"}, {"question_id": "q27"}],
-                "partials": {"q23": {"equipment": []}},
+                "deferred": [{"question_id": "q05"}, {"question_id": "q11"}],
                 "pendingConfirmation": None,
             },
         }
         rt = OnboardingRuntime.from_backend_data(payload)
         self.assertEqual(rt.language, "en-IN")
-        self.assertEqual(rt.missing_question_ids(), ["q18", "q23", "q27"])
-        self.assertEqual(rt.current_question_id, "q18")
-        self.assertIn("Just 3 left", rt.fallback_spoken_question())
-
-        rt.mark_answered("q18", {"caffeine_cups_per_day": 0.29, "sugar_intake": "moderate"})
-        self.assertEqual(rt.current_question_id, "q23")
-        p23 = rt.render_trimmed_prompt()
-        self.assertIn('ALREADY COLLECTED FOR [q23]: {"equipment": []}', p23)
+        self.assertEqual(rt.missing_question_ids(), ["q05", "q11"])
+        self.assertEqual(rt.current_question_id, "q05")
         self.assertIn("Just 2 left", rt.fallback_spoken_question())
 
-        rt.mark_answered("q23", {"equipment": [], "space": "medium"})
-        self.assertEqual(rt.current_question_id, "q27")
+        rt.mark_answered("q05", [])
+        self.assertEqual(rt.current_question_id, "q11")
         self.assertIn("Just 1 left", rt.fallback_spoken_question())
 
-        rt.mark_answered("q27", {"bed_time": "02:00", "wake_time": "09:30", "hours": 7.5, "quality": "average"})
+        rt.mark_answered("q11", {"allergies": [], "intolerances": ["lactose"]})
         self.assertTrue(rt.completed)
         self.assertEqual(rt.missing_question_ids(), [])
 
-    async def test_8_noise_and_complaints_add_no_attempts(self):
-        answered = {qid: "saved_ok" for qid in MANDATORY_IDS if qid not in ("q18", "q23", "q27")}
-        rt = _make_runtime(answered_map=answered)
+    async def test_7_noise_and_complaints_add_no_attempts(self):
+        rt = _make_runtime(answered_map=self._row_2_of_4_answered())
         state = CoachState(call_id="call_replay_noise", call_mode="onboarding_new", language="en-IN", onboarding_runtime=rt)
         agent = _TestableOnboardingAgent(rt.render_trimmed_prompt(), state)
 
@@ -764,11 +717,11 @@ class TestRealCallReplay_1798017451491(unittest.IsolatedAsyncioTestCase):
             "Why are you asking this again?",
         ):
             await agent.on_user_turn_completed(llm.ChatContext(), llm.ChatMessage(role="user", content=[utterance]))
-            rt.note_assistant_turn_finished(utterance, "How many cups of tea or coffee do you have per day or week?")
+            rt.note_assistant_turn_finished(utterance, "Do you have any medical conditions like diabetes or thyroid?")
 
-        self.assertEqual(rt.attempt_counts.get("q18", 0), 0)
-        self.assertEqual(rt.current_question_id, "q18")
-        self.assertNotIn("q18", rt.skipped_for_later)
+        self.assertEqual(rt.attempt_counts.get("q05", 0), 0)
+        self.assertEqual(rt.current_question_id, "q05")
+        self.assertNotIn("q05", rt.skipped_for_later)
 
 
 if __name__ == "__main__":

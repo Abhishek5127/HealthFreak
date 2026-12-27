@@ -31,6 +31,13 @@ const DAY_LIST = [
 export function isMealChartRequest(message: string, history?: Array<{ role: string; content: string }>): boolean {
   const lower = message.toLowerCase();
 
+  // Never hijack single-day routine edits/additions ("suggest me some fruits in my today's meal plan routine", "update it in routine")
+  const explicitMultiDayChart = /\b(7\s*day|7-day|weekly\s+chart|meal\s+chart|diet\s+chart|full\s+week\s+meal|next\s*\d+\s*days|agle\s*\d+\s*din)\b/i.test(lower);
+  const targetsSingleDayOrRoutine = /\b(today['’]?s?|tomorrow['’]?s?|tommorow['’]?s?|in\s+(?:my\s+)?(?:today['’]?s?\s+)?(?:meal\s+plan\s+)?routine|update\s+(?:it|this|that)\s+in\s+routine|breakfast|lunch|dinner|snack)\b/i.test(lower);
+  if (targetsSingleDayOrRoutine && !explicitMultiDayChart) {
+    return false;
+  }
+
   // Direct meal/diet chart keywords
   const hasChartWord = /\b(chart|plan|schedule|routine|table|menu|7\s*day|7-day|weekly|week\s*ka|next\s*\d+\s*days|agle\s*\d+\s*din)\b/i.test(lower);
   const hasMealWord = /\b(meal|diet|food|khana|sabji|sabzi|skincare|skin\s*care|glow|weight|nutrition|breakfast|lunch|snacks?|dinner|eat|protein|veg|vegan)\b/i.test(lower);

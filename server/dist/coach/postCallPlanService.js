@@ -11,6 +11,7 @@ const chatPersistenceService_js_1 = require("../services/chatPersistenceService.
 const masterPlanService_js_1 = require("../plans/masterPlanService.js");
 const conversationalLoggingService_js_1 = require("../services/conversationalLoggingService.js");
 const mealRecommendationService_js_2 = require("../nutrition/mealRecommendationService.js");
+const coachActionService_js_1 = require("../services/coachActionService.js");
 const jobMemoryStore = new Map();
 const inflightByCallId = new Map();
 function formatStatusLabel(types) {
@@ -405,12 +406,50 @@ Return JSON:
                 }
                 catch { }
             }
+            let handledRoutineCardInLoop = false;
             for (const ut of turns.filter((t) => t.role === 'user')) {
                 const turnTxt = ut.text.trim();
                 if (!turnTxt)
                     continue;
                 const turnIsPlanAsk = (0, mealRecommendationService_js_2.isMealSuggestionRequest)(turnTxt) || heuristicDetectPostCallPlanIntent([ut]).wantsMealPlan;
                 const hasSleepMention = /\b(slept|sleep|soya|soyi|went\s+to\s+bed|woke\s+up|utha|uthi)\b/i.test(turnTxt);
+                // Execute routine mutations requested during the call (tomorrow workout, breakfast swap, weekly overhaul, coffee week, distance->steps, period, skin type, microbiome swap, meal removal)
+                const actionHandled = await coachActionService_js_1.CoachActionService.tryHandleChatMessage({
+                    userId,
+                    message: turnTxt,
+                    cleanHistory: turns.slice(-8).map((t) => ({ role: t.role === 'user' ? 'user' : 'assistant', content: t.text })),
+                }).catch(() => null);
+                if (actionHandled?.handled && (actionHandled.actionLink || actionHandled.removedMeal || actionHandled.waterPrompt || actionHandled.profileUpdatePrompt)) {
+                    if (actionHandled.actionLink?.cardKind === 'workout' || actionHandled.workoutActivity) {
+                        handledRoutineCardInLoop = true;
+                    }
+                    if (actionHandled.actionLink?.cardKind === 'food' || actionHandled.mealRecommendation) {
+                        handledRoutineCardInLoop = true;
+                    }
+                    await chatPersistenceService_js_1.ChatPersistenceService.saveMessage({
+                        userId,
+                        speaker: 'coach',
+                        messageId: `msg_postcall_action_${callId}_${Buffer.from(turnTxt).toString('hex').slice(0, 8)}`,
+                        provider: 'sarvam',
+                        text: actionHandled.actionLink?.cardKind === 'workout'
+                            ? 'I updated your Workout Routine from our call — tap below to view that day.'
+                            : actionHandled.actionLink?.cardKind === 'food'
+                                ? 'I updated your Routine food recommendations from our call.'
+                                : actionHandled.removedMeal
+                                    ? `Removed "${actionHandled.removedMeal.mealName}" from your food diary.`
+                                    : 'I updated your routine details from our call.',
+                        metadata: {
+                            ...(actionHandled.workoutActivity ? { workoutActivity: actionHandled.workoutActivity } : {}),
+                            ...(actionHandled.mealRecommendation ? { mealRecommendation: actionHandled.mealRecommendation } : {}),
+                            ...(actionHandled.waterPrompt ? { waterPrompt: actionHandled.waterPrompt } : {}),
+                            ...(actionHandled.profileUpdatePrompt ? { profileUpdatePrompt: actionHandled.profileUpdatePrompt } : {}),
+                            ...(actionHandled.removedMeal ? { removedMeal: actionHandled.removedMeal } : {}),
+                            ...(actionHandled.actionLink ? { actionLink: actionHandled.actionLink } : {}),
+                            ...(actionHandled.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
+                        },
+                    }).catch(() => { });
+                    continue;
+                }
                 if (turnIsPlanAsk && !hasSleepMention)
                     continue;
                 if (callAlreadyLoggedMeal && !hasSleepMention)
@@ -423,7 +462,7 @@ Return JSON:
                     }).catch(() => { });
                 }
             }
-            if (requestedTypes.length === 0) {
+            if (handledRoutineCardInLoop || requestedTypes.length === 0) {
                 const skippedJob = {
                     callId,
                     userId,
@@ -508,10 +547,12 @@ Return JSON:
                         metadata: {
                             workoutActivity: workoutResult,
                             actionLink: {
-                                type: 'open_workout',
-                                label: 'Start Guided Workout',
+                                type: 'check_routine',
+                                label: 'Check out routine',
                                 workoutId: workoutResult.id,
+                                cardKind: 'workout',
                             },
+                            routineSyncNeeded: true,
                         },
                     });
                     if (savedW)

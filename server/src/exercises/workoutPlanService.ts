@@ -553,9 +553,7 @@ export class WorkoutPlanService {
       .getActiveProfileFacts(userId)
       .map((f) => `${f.key} ${typeof f.value === 'string' ? f.value : JSON.stringify(f.value)}`);
 
-    const hpInjuries = (hp?.injuries || []).map((i) => `${i.body_part} ${i.note || ''}`.trim());
     const hpConditions = hp?.medical_conditions || [];
-    const hpRecentSurgery = hp?.recent_surgery?.has ? [hp.recent_surgery.what || 'recent surgery'] : [];
 
     // Conversation history user turns (scanned synchronously so same-session pain isn't missed!)
     const userHistoryTexts = (conversationHistory || [])
@@ -567,7 +565,7 @@ export class WorkoutPlanService {
       .filter(Boolean);
 
     const structuredConditionSignals = extractPainContextFromText(
-      [...knownConditions, ...memConditions, ...memFacts, ...openIssueTexts, ...hpInjuries, ...hpConditions, ...hpRecentSurgery].join(' | '),
+      [...knownConditions, ...memConditions, ...memFacts, ...openIssueTexts, ...hpConditions].join(' | '),
       { assumeAllIsCondition: true }
     );
     const conversationSignals = extractPainContextFromText([...userHistoryTexts, userMessage].join(' | '), {
@@ -583,7 +581,7 @@ export class WorkoutPlanService {
       if (!parsedIntent.locationOverride) workoutLocation = workoutLocation === 'gym' ? 'both' : 'home';
     }
 
-    const rawProfileEquipment = [...profileEquipment, ...(hp?.equipment || [])]
+    const rawProfileEquipment = [...profileEquipment]
       .map((e) => String(e).toLowerCase().trim())
       .filter(Boolean);
 
@@ -673,9 +671,7 @@ export class WorkoutPlanService {
       explicitMood || msgMood || historyMood || checkinMood || snapshotMood || 'Balanced'
     );
 
-    const workoutPreferences = Array.isArray(hp?.workout_preference)
-      ? hp.workout_preference.map((w) => String(w).toLowerCase().trim()).filter(Boolean)
-      : [];
+    const workoutPreferences: string[] = [];
 
     return {
       location: workoutLocation,
@@ -703,7 +699,6 @@ export class WorkoutPlanService {
         ...knownConditions,
         ...memConditions,
         ...openIssueTexts,
-        ...hpInjuries,
         ...hpConditions,
         ...painAreasForSql.map((p) => `${p} pain`),
       ].filter(Boolean),
@@ -1147,6 +1142,7 @@ export class WorkoutPlanService {
     mood?: string;
     source?: 'ai_coach' | 'plan_engine' | 'voice_coach' | 'manual';
     exerciseCount?: number;
+    skipPersist?: boolean;
   }): Promise<GeneratedWorkoutActivity> {
     const {
       userId,
@@ -1155,6 +1151,7 @@ export class WorkoutPlanService {
       mood: explicitMood,
       source = 'ai_coach',
       exerciseCount,
+      skipPersist = false,
     } = params;
 
     const pool = SupabaseDb.getPool();
@@ -1490,6 +1487,7 @@ export class WorkoutPlanService {
       recencyRelaxed,
       shortenedNote,
       source,
+      skipPersist,
     });
   }
 
@@ -1842,6 +1840,7 @@ export class WorkoutPlanService {
     recencyRelaxed: boolean;
     shortenedNote: string | null;
     source: 'ai_coach' | 'plan_engine' | 'voice_coach' | 'manual';
+    skipPersist?: boolean;
   }): Promise<GeneratedWorkoutActivity> {
     const pool = SupabaseDb.getPool()!;
     const selectedUuids = params.chosen.map((c) => c.row.id);
@@ -1936,6 +1935,37 @@ export class WorkoutPlanService {
       noSafeExercises: false,
       recencyRelaxed: params.recencyRelaxed,
     };
+
+    if (params.skipPersist) {
+      return {
+        id: `wko_routine_${Date.now()}`,
+        userId: params.userId,
+        title,
+        subtitle,
+        location: params.constraints.location,
+        goal: params.constraints.goal,
+        mood: params.constraints.mood,
+        targetIntensity: avgTargetIntensity,
+        totalDurationMin,
+        estimatedCalories,
+        safetySummary,
+        safetyFlags,
+        excludedConditions: params.constraints.rawConditions,
+        exercises,
+        source: params.source,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        poolStats: {
+          requestKind: params.requestKind,
+          focusKeys: params.focusKeys,
+          totalSafePool: params.safePoolCount,
+          focusPoolCount: params.focusPoolCount,
+          recencyRelaxed: params.recencyRelaxed,
+          shortenedNote: params.shortenedNote,
+          noSafeExercises: false,
+        },
+      };
+    }
 
     const insertRes = await pool.query(
       `INSERT INTO public.workout_activities (
@@ -2239,5 +2269,172 @@ export class WorkoutPlanService {
       [workoutId, userId]
     );
     return (res.rowCount || 0) > 0;
+  }
+
+  /**
+   * Builds a standalone routine workout override object (sets/reps/3D preview keys) for today or future dates,
+   * respecting recency/injuries without corrupting today's active workout row when targeting a future date.
+   */
+  public static async generateRoutineWorkoutPayload(params: {
+    userId: string;
+    focusPrompt: string;
+    persistAsTodayWorkout?: boolean;
+    source?: 'ai_coach' | 'plan_engine' | 'voice_coach' | 'manual';
+  }): Promise<{
+    workoutOverride: any;
+    workoutActivity?: GeneratedWorkoutActivity;
+  }> {
+    const { userId, focusPrompt, persistAsTodayWorkout = false, source = 'ai_coach' } = params;
+    const activity = await this.generateAndSaveWorkoutActivity({
+      userId,
+      userMessage: focusPrompt,
+      source,
+      skipPersist: !persistAsTodayWorkout,
+    });
+
+    if (!persistAsTodayWorkout && activity?.id) {
+      // Keep future-day routine plan isolated from today's active card if we generated via the pipeline
+      const pool = SupabaseDb.getPool();
+      if (pool) {
+        await pool.query(
+          `UPDATE public.workout_activities SET status = 'archived' WHERE id = $1::uuid AND user_id = $2`,
+          [activity.id, userId]
+        ).catch(() => {});
+      }
+    }
+
+    const workoutOverride = {
+      id: activity.id || `wko_${Date.now()}`,
+      planName: activity.title || 'Custom Routine',
+      primaryFocus:
+        (activity.poolStats?.focusKeys || []).join(' & ') ||
+        activity.subtitle ||
+        'Targeted Session',
+      location: activity.location || 'home',
+      durationMin: activity.totalDurationMin || 25,
+      estimatedCalories: activity.estimatedCalories || 160,
+      safetySummary: activity.safetySummary,
+      exercises: (activity.exercises || []).map((ex) => ({
+        exerciseId: ex.exerciseId,
+        sourceId: ex.sourceId,
+        name: ex.name,
+        targetMuscle: ex.targetMuscle,
+        muscle_group: ex.targetMuscle,
+        sets: ex.sets,
+        reps: ex.reps,
+        durationSeconds: ex.durationSeconds,
+        restSeconds: ex.restSeconds,
+        instructions: ex.instructionsEn || ex.whyChosen,
+        thumbPath: ex.thumbPath,
+        whyChosen: ex.whyChosen,
+      })),
+      updatedAt: new Date().toISOString(),
+    };
+
+    return {
+      workoutOverride,
+      ...(persistAsTodayWorkout ? { workoutActivity: activity } : {}),
+    };
+  }
+
+  /**
+   * Progressively increases strength/intensity of an existing workout or generates a higher-intensity one (#7).
+   */
+  public static async boostWorkoutIntensity(params: {
+    userId: string;
+    existingOverride?: any | null;
+  }): Promise<{
+    workoutOverride: any;
+    boostSummary: string;
+    workoutActivity?: GeneratedWorkoutActivity;
+  }> {
+    let baseOverride = params.existingOverride;
+    let latestAct: GeneratedWorkoutActivity | null = null;
+
+    if (!baseOverride || !Array.isArray(baseOverride.exercises) || baseOverride.exercises.length === 0) {
+      const recent = await this.getUserWorkoutActivities(params.userId, 1);
+      if (recent.length > 0 && recent[0].exercises.length > 0) {
+        latestAct = recent[0];
+        baseOverride = {
+          id: latestAct.id,
+          planName: latestAct.title,
+          primaryFocus: latestAct.subtitle || 'Strength Boost',
+          location: latestAct.location,
+          durationMin: latestAct.totalDurationMin,
+          exercises: latestAct.exercises,
+        };
+      }
+    }
+
+    if (!baseOverride || !Array.isArray(baseOverride.exercises) || baseOverride.exercises.length === 0) {
+      const fresh = await this.generateRoutineWorkoutPayload({
+        userId: params.userId,
+        focusPrompt: 'high intensity strength progressive overload workout',
+        persistAsTodayWorkout: true,
+        source: 'ai_coach',
+      });
+      return {
+        workoutOverride: fresh.workoutOverride,
+        workoutActivity: fresh.workoutActivity,
+        boostSummary: `Built a fresh high-intensity strength session (${fresh.workoutOverride.exercises.length} exercises, ~${fresh.workoutOverride.durationMin} min).`,
+      };
+    }
+
+    const upgradedExercises = baseOverride.exercises.map((ex: any) => {
+      const prevSets = Number(ex.sets || 3);
+      const nextSets = Math.min(5, prevSets + 1);
+      const prevReps = typeof ex.reps === 'number' ? ex.reps : null;
+      const nextReps = prevReps ? Math.min(25, prevReps + 2) : null;
+      const prevDur = typeof ex.durationSeconds === 'number' ? ex.durationSeconds : null;
+      const nextDur = prevDur ? Math.min(90, prevDur + 10) : null;
+      const nextRest = Math.max(30, Number(ex.restSeconds || 45) - 5);
+      return {
+        ...ex,
+        sets: nextSets,
+        reps: nextReps,
+        durationSeconds: nextDur,
+        restSeconds: nextRest,
+        instructions: ex.instructions || ex.instructionsEn || 'Control eccentric tempo (2s down) and drive powerfully.',
+      };
+    });
+
+    const nextDuration = Math.min(75, Math.round(Number(baseOverride.durationMin || 25) * 1.2));
+    const upgradedOverride = {
+      ...baseOverride,
+      planName: `${String(baseOverride.planName || 'Daily Workout').replace(/\s*\(High Strength\)/i, '')} (High Strength)`,
+      durationMin: nextDuration,
+      exercises: upgradedExercises,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const pool = SupabaseDb.getPool();
+    if (pool && latestAct?.id) {
+      await pool
+        .query(
+          `UPDATE public.workout_activities
+           SET title = $1, exercises = $2::jsonb, total_duration_min = $3, updated_at = NOW()
+           WHERE id = $4::uuid AND user_id = $5`,
+          [
+            upgradedOverride.planName,
+            JSON.stringify(upgradedExercises),
+            nextDuration,
+            latestAct.id,
+            params.userId,
+          ]
+        )
+        .catch(() => {});
+      latestAct = {
+        ...latestAct,
+        title: upgradedOverride.planName,
+        exercises: upgradedExercises,
+        totalDurationMin: nextDuration,
+      };
+    }
+
+    return {
+      workoutOverride: upgradedOverride,
+      ...(latestAct ? { workoutActivity: latestAct } : {}),
+      boostSummary: `Increased volume & strength progression across ${upgradedExercises.length} exercises (+1 set each, +2 reps / +10s holds, crisp rest intervals).`,
+    };
   }
 }

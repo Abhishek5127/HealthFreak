@@ -27,7 +27,6 @@ function collectForbiddenFoodTokens(healthProfile) {
     const rawList = [
         ...(healthProfile.allergies || []),
         ...(healthProfile.intolerances || []),
-        ...(healthProfile.food_exclusions || []),
     ];
     const entries = [];
     for (const item of rawList) {
@@ -96,7 +95,6 @@ class PlanService {
         const allConditions = [
             ...knownConditions,
             ...(healthProfile?.medical_conditions || []),
-            ...(healthProfile?.injuries || []).map((i) => `${i.body_part} ${i.note || ''}`),
         ];
         // Joint / Knee pain rules
         const hasKneePain = allConditions.some((c) => c.toLowerCase().includes('knee') || c.toLowerCase().includes('joint'));
@@ -108,7 +106,6 @@ class PlanService {
         // Cardiovascular / Hypertension rules
         const hasCardioCondition = allConditions.some((c) => c.toLowerCase().includes('hypertension') || c.toLowerCase().includes('heart') || c.toLowerCase().includes('bp'));
         const forbiddenCardioKeywords = ['max heart rate sprint', 'valsalva heavy deadlift'];
-        const noEquipment = Array.isArray(healthProfile?.equipment) && healthProfile.equipment.length === 0;
         for (const item of draft.items) {
             const lowerName = item.name.toLowerCase();
             const lowerDetails = item.details.toLowerCase();
@@ -133,10 +130,6 @@ class PlanService {
             }
             let itemViolation = false;
             if (item.category === 'movement') {
-                if (noEquipment && /\b(dumbbell|barbell|kettlebell|gym machine)\b/i.test(combined)) {
-                    violations.push(`Equipment mismatch for "${item.name}": user has no home equipment`);
-                    itemViolation = true;
-                }
                 if (hasKneePain) {
                     for (const kw of forbiddenKneeKeywords) {
                         if (combined.includes(kw)) {

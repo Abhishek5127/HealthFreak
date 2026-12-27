@@ -64,25 +64,8 @@ export interface HealthProfileRecord {
   goal_detail: string;
   target_timeline: any;
   medical_conditions: string[];
-  injuries: Array<{ body_part: string; note: string }>;
-  exercise_risk: { doctor_restricted: boolean; symptoms: string[]; note: string };
-  recent_surgery: { has: boolean; what?: string; when?: string };
   allergies: string[];
   intolerances: string[];
-  food_exclusions: string[];
-  food_source: string[];
-  meal_timings: Array<{ meal: string; time: string; skipped: boolean }>;
-  caffeine_cups_per_day: number;
-  sugar_intake: 'none' | 'low' | 'moderate' | 'high';
-  food_budget: { no_limit: boolean; amount_inr?: number; period?: 'day' | 'week' | 'month' };
-  workout_days_per_week: number;
-  equipment: string[];
-  space: 'small' | 'medium' | 'large';
-  workout_preference: string[];
-  workout_time: { slot: string; time_hhmm?: string };
-  sleep: { bed_time: string; wake_time: string; hours: number; quality: string };
-  occupation_activity: { category: string; description?: string };
-  substance_use: { smoking: string; alcohol: string; tobacco: string };
   extra_answers: Record<string, any>;
   exercise_clearance_required: boolean;
   clearance_confirmed_at: string | null;
@@ -240,18 +223,6 @@ function buildHealthProfilePayload(
     } else if (q.id === 'q11') {
       payload.allergies = val?.allergies ?? [];
       payload.intolerances = val?.intolerances ?? [];
-    } else if (q.id === 'q18') {
-      payload.caffeine_cups_per_day = val?.caffeine_cups_per_day ?? 0;
-      payload.sugar_intake = val?.sugar_intake ?? 'none';
-      if (val?.caffeine_period || val?.caffeine_cups_per_week !== undefined) {
-        payload.extra_answers.caffeine_schedule = {
-          caffeine_period: val?.caffeine_period || 'week',
-          caffeine_cups_per_week: val?.caffeine_cups_per_week,
-        };
-      }
-    } else if (q.id === 'q23') {
-      payload.equipment = val?.equipment ?? [];
-      payload.space = val?.space ?? 'small';
     } else {
       // Dynamic multi-field mapping for future questions
       for (const col of q.profileColumns) {
@@ -318,12 +289,7 @@ export class OnboardingSessionService {
         [userId]
       );
       if (res.rows.length === 0) return null;
-      const row = res.rows[0];
-      return {
-        ...row,
-        caffeine_cups_per_day: Number(row.caffeine_cups_per_day),
-        workout_days_per_week: Number(row.workout_days_per_week),
-      };
+      return res.rows[0] as HealthProfileRecord;
     } catch (err: any) {
       if (err?.code === '42P01' || /does not exist/i.test(String(err?.message))) {
         return null;
@@ -725,7 +691,7 @@ export class OnboardingSessionService {
   }
 
   /**
-   * Processes one answer submission through Layer 2 validation, draft save, and (if all 19 answered) Layer 3 + atomic commit.
+   * Processes one answer submission through Layer 2 validation, draft save, and (if all 4 answered) Layer 3 + atomic commit.
    */
   public static async submitAnswer(params: {
     userId: string;
@@ -949,7 +915,7 @@ export class OnboardingSessionService {
         };
       }
 
-      // All 19 answers look answered -> run Layer 3 and try atomic commit!
+      // All 4 answers look answered -> run Layer 3 and try atomic commit!
       return this.tryLayer3AndCommit({
         userId,
         callId,
@@ -1254,11 +1220,7 @@ export class OnboardingSessionService {
         `SELECT * FROM public.commit_onboarding_health_profile($1, $2, $3::jsonb)`,
         [userId, expectedVersion, JSON.stringify(payload)]
       );
-      committed = {
-        ...commitRes.rows[0],
-        caffeine_cups_per_day: Number(commitRes.rows[0].caffeine_cups_per_day),
-        workout_days_per_week: Number(commitRes.rows[0].workout_days_per_week),
-      };
+      committed = commitRes.rows[0] as HealthProfileRecord;
     }
 
     // Trigger post-commit plan generation exactly once (idempotently guarded by plans_generated_at)
@@ -1340,11 +1302,7 @@ export class OnboardingSessionService {
       return { ok: false, healthProfile: null, clearancePending: false };
     }
     notifyProfileMutated(userId);
-    const updated: HealthProfileRecord = {
-      ...res.rows[0],
-      caffeine_cups_per_day: Number(res.rows[0].caffeine_cups_per_day),
-      workout_days_per_week: Number(res.rows[0].workout_days_per_week),
-    };
+    const updated = res.rows[0] as HealthProfileRecord;
     if (postCommitPlanHook) {
       await postCommitPlanHook(userId, updated).catch(() => {});
     }

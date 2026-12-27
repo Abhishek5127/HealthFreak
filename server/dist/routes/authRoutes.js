@@ -161,6 +161,10 @@ exports.authRouter.post('/sync-profile', authMiddleware_js_1.authenticateSupabas
                         timezone: row.timezone || 'Asia/Kolkata',
                         location: row.location,
                         occupation: row.occupation,
+                        goal: row.goal,
+                        customGoal: row.custom_goal,
+                        waterGoalMl: row.water_goal_ml,
+                        stepGoal: row.step_goal,
                         createdAt: row.created_at?.toISOString?.() || row.created_at,
                         updatedAt: row.updated_at?.toISOString?.() || row.updated_at,
                     };

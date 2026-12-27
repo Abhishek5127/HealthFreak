@@ -156,9 +156,6 @@ class HealthMemoryEngine {
             if (committedHealthProfile.intolerances?.length) {
                 promptLines.push(`INTOLERANCES (NEVER TRIGGER): ${committedHealthProfile.intolerances.join(', ')}`);
             }
-            if (committedHealthProfile.food_exclusions?.length) {
-                promptLines.push(`EXCLUDED FOODS: ${committedHealthProfile.food_exclusions.join(', ')}`);
-            }
             if ((0, sessionService_js_1.isExerciseClearancePending)(committedHealthProfile)) {
                 promptLines.push('SAFETY GATE: exercise_clearance_required=true (withhold workouts until cleared).');
             }
@@ -235,7 +232,6 @@ class HealthMemoryEngine {
                 ? [
                     ...(committedHealthProfile.allergies || []).map((a) => `no_${a}`),
                     ...(committedHealthProfile.intolerances || []).map((i) => `${i}_free`),
-                    ...(committedHealthProfile.food_exclusions || []).map((e) => `avoid_${e}`),
                 ]
                 : isDietOrMeal
                     ? ['Balanced protein intake', 'Home-cooked meals']

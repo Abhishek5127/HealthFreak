@@ -775,7 +775,7 @@ export const DashboardScreen: React.FC = () => {
       {/* 10. Today's Focus Workout */}
       <SectionHeader
         title="Today's Focus Workout"
-        actionText="View all in Plan"
+        actionText="View all in Routine"
         onActionPress={() => setActiveTab('plan')}
       />
       {clearancePending ? (
@@ -787,13 +787,13 @@ export const DashboardScreen: React.FC = () => {
             <View style={styles.focusInfoCol}>
               <Text style={styles.focusTitleText}>Workouts Paused Pending Clearance</Text>
               <Text style={styles.focusMetaText}>
-                Confirm doctor clearance on the Plan tab to unlock home workouts.
+                Confirm doctor clearance in Routine to unlock home workouts.
               </Text>
             </View>
           </View>
           <View style={styles.focusActionsRow}>
             <GlassButton
-              title="Open Plan & Confirm Clearance"
+              title="Open Routine & Confirm Clearance"
               titleColor="#FFFFFF"
               icon={<Zap size={14} color="#FFFFFF" />}
               size="sm"

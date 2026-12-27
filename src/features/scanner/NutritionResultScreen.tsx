@@ -101,6 +101,7 @@ export const NutritionResultScreen: React.FC = () => {
     triggerHaptic('success');
     await saveMealToDiary({
       ...meal,
+      imageUri: undefined,
       mealType: selectedMealType as any,
     });
     setActiveModal(null);

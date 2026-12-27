@@ -163,6 +163,7 @@ healthRouter.get('/hydrate', authenticateSupabaseToken as any, async (req: Reque
         todayMeals: [],
         sleepLogs: [],
         streakState: null,
+        sleepSchedule: null,
         habitLogs: [],
       },
     });

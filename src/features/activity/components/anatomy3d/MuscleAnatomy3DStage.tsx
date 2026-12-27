@@ -26,6 +26,7 @@ export interface MuscleAnatomy3DStageProps {
   primaryMuscles?: string[];
   secondaryMuscles?: string[];
   isPlaying?: boolean;
+  minHeight?: number;
 }
 
 export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
@@ -33,6 +34,7 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
   primaryMuscles = [],
   secondaryMuscles = [],
   isPlaying = true,
+  minHeight = 280,
 }) => {
   const [glError, setGlError] = useState<string | null>(null);
   const [isModelReady, setIsModelReady] = useState(false);
@@ -378,7 +380,7 @@ export const MuscleAnatomy3DStage: React.FC<MuscleAnatomy3DStageProps> = ({
 
   return (
     <View
-      style={styles.stageWrap}
+      style={[styles.stageWrap, { minHeight }]}
       onLayout={handleStageLayout}
       onStartShouldSetResponder={() => true}
       onMoveShouldSetResponder={() => true}

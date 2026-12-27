@@ -37,6 +37,7 @@ export interface CoachContextPack {
       active_minutes?: number;
       mood?: string | null;
       weight_kg?: number | null;
+      sleep_hours?: number | null;
     };
     yesterday: {
       steps: number;
@@ -50,7 +51,16 @@ export interface CoachContextPack {
       avg_calories: number;
       avg_protein_g: number;
       adherence_rate_pct: number;
+      avg_sleep_hours?: number | null;
+      sleep_nights_logged?: number;
     };
+    recent_sleep?: Array<{
+      date: string;
+      duration_hours: number;
+      bed_time?: string | null;
+      wake_time?: string | null;
+      quality_rating?: number | null;
+    }>;
   };
   achievements?: {
     wins: string[];
@@ -151,8 +161,8 @@ export class CoachContextService {
 
     if (pool && isCacheFresh && cachedOrdinary) {
       // Cache hit for ordinary context: STILL fetch safety-critical health profile, open issues,
-      // and today's live metrics fresh in 1 parallel RTT.
-      const [freshTodaySnapshots, freshIssuesRes, freshHealthProfile] = await Promise.all([
+      // sleep logs, and today's live metrics fresh in 1 parallel RTT.
+      const [freshTodaySnapshots, freshIssuesRes, freshHealthProfile, freshSleepRes] = await Promise.all([
         HealthSnapshotService.getRecentSnapshots(userId, 1).catch(() => [] as DailySnapshotRecord[]),
         pool
           .query(
@@ -165,7 +175,23 @@ export class CoachContextService {
           )
           .catch(() => ({ rows: [] as any[] })),
         OnboardingSessionService.getHealthProfile(userId).catch(() => null),
+        pool
+          .query(
+            `SELECT COALESCE(local_date::text, (wake_time AT TIME ZONE COALESCE($2, 'Asia/Kolkata'))::date::text) AS local_date,
+                    duration_hours, bed_time, wake_time, quality_rating
+             FROM sleep_logs
+             WHERE user_id = $1
+             ORDER BY wake_time DESC NULLS LAST, local_date DESC
+             LIMIT 14;`,
+            [userId, cachedOrdinary.profile.tz || 'Asia/Kolkata']
+          )
+          .catch(() => ({ rows: [] as any[] })),
       ]);
+
+      const cachedSleepParsed = this.summarizeSleepRows(
+        freshSleepRes.rows || [],
+        cachedOrdinary.profile.tz || 'Asia/Kolkata'
+      );
 
       const todayRow = freshTodaySnapshots[0] || cachedOrdinary.today_baseline || {
         steps: 0,
@@ -223,9 +249,15 @@ export class CoachContextService {
             active_minutes: (todayRow as any).active_minutes || 0,
             mood: (todayRow as any).mood || null,
             weight_kg: (todayRow as any).weight_kg || null,
+            sleep_hours: cachedSleepParsed.latestSleepHours,
           },
           yesterday: cachedOrdinary.yesterday ? { ...cachedOrdinary.yesterday } : null,
-          seven_day_summary: { ...cachedOrdinary.seven_day_summary },
+          seven_day_summary: {
+            ...cachedOrdinary.seven_day_summary,
+            avg_sleep_hours: cachedSleepParsed.avgSleepHours,
+            sleep_nights_logged: cachedSleepParsed.nightsLogged,
+          },
+          recent_sleep: cachedSleepParsed.recentSleep,
         },
         achievements: cachedOrdinary.achievements
           ? {
@@ -267,6 +299,7 @@ export class CoachContextService {
       callNotesRes,
       nextCallRes,
       healthProfile,
+      sleepLogsRes,
     ] = await Promise.all([
       pool
         ? pool
@@ -344,6 +377,19 @@ export class CoachContextService {
             })
         : Promise.resolve({ rows: [] as any[] }),
       OnboardingSessionService.getHealthProfile(userId).catch(() => null),
+      pool
+        ? pool
+            .query(
+              `SELECT COALESCE(local_date::text, (wake_time AT TIME ZONE 'Asia/Kolkata')::date::text) AS local_date,
+                      duration_hours, bed_time, wake_time, quality_rating
+               FROM sleep_logs
+               WHERE user_id = $1
+               ORDER BY wake_time DESC NULLS LAST, local_date DESC
+               LIMIT 14;`,
+              [userId]
+            )
+            .catch(() => ({ rows: [] as any[] }))
+        : Promise.resolve({ rows: [] as any[] }),
     ]);
 
     if (profRes.rows[0]) {
@@ -401,6 +447,11 @@ export class CoachContextService {
       }
     }
 
+    const sleepSummary = this.summarizeSleepRows(
+      sleepLogsRes.rows || [],
+      profileData.tz || 'Asia/Kolkata'
+    );
+
     const metrics = {
       today: {
         steps: today.steps,
@@ -413,6 +464,7 @@ export class CoachContextService {
         active_minutes: (today as any).active_minutes || 0,
         mood: (today as any).mood || null,
         weight_kg: (today as any).weight_kg || null,
+        sleep_hours: sleepSummary.latestSleepHours,
       },
       yesterday,
       seven_day_summary: {
@@ -421,7 +473,10 @@ export class CoachContextService {
         avg_calories: count > 0 ? Math.round(totalCals / count) : 0,
         avg_protein_g: count > 0 ? Math.round(totalProtein / count) : 0,
         adherence_rate_pct: count > 0 ? Math.min(100, Math.round((hitCount / count) * 100)) : 0,
+        avg_sleep_hours: sleepSummary.avgSleepHours,
+        sleep_nights_logged: sleepSummary.nightsLogged,
       },
+      recent_sleep: sleepSummary.recentSleep,
     };
 
     const achievements = AchievementsEngine.evaluate({
@@ -642,10 +697,21 @@ export class CoachContextService {
         `- Yesterday: ${pack.metrics.yesterday.steps.toLocaleString()} steps | ${pack.metrics.yesterday.calories_in} kcal | ${pack.metrics.yesterday.protein_g}g protein.`
       );
     }
-    if (pack.metrics.seven_day_summary && pack.metrics.seven_day_summary.avg_steps > 0) {
+    if (pack.metrics.seven_day_summary && (pack.metrics.seven_day_summary.avg_steps > 0 || (pack.metrics.seven_day_summary.sleep_nights_logged || 0) > 0)) {
+      const sleepPart =
+        pack.metrics.seven_day_summary.avg_sleep_hours !== null &&
+        pack.metrics.seven_day_summary.avg_sleep_hours !== undefined
+          ? ` | Avg sleep ${pack.metrics.seven_day_summary.avg_sleep_hours}h across ${pack.metrics.seven_day_summary.sleep_nights_logged || 0} nights`
+          : '';
       lines.push(
-        `- 7-Day Trend: Avg ${pack.metrics.seven_day_summary.avg_steps.toLocaleString()} steps/day (${pack.metrics.seven_day_summary.steps_goal_hit_count}/7 hit goal) | Nutrition adherence ${pack.metrics.seven_day_summary.adherence_rate_pct}%.`
+        `- 7-Day Trend: Avg ${pack.metrics.seven_day_summary.avg_steps.toLocaleString()} steps/day (${pack.metrics.seven_day_summary.steps_goal_hit_count}/7 hit goal) | Nutrition adherence ${pack.metrics.seven_day_summary.adherence_rate_pct}%${sleepPart}.`
       );
+    }
+    if (pack.metrics.recent_sleep && pack.metrics.recent_sleep.length > 0) {
+      const nightStrs = pack.metrics.recent_sleep
+        .slice(0, 7)
+        .map((s) => `${s.date}: ${s.duration_hours}h${s.bed_time ? ` (bed ${s.bed_time})` : ''}`);
+      lines.push(`- Recent Sleep Nights: ${nightStrs.join('; ')}`);
     }
 
     if (pack.achievements?.wins && pack.achievements.wins.length > 0) {
@@ -692,19 +758,9 @@ export class CoachContextService {
       lines.push(`- Detailed Goal: ${hp.goal_detail} | Target Timeline: ${JSON.stringify(hp.target_timeline)}`);
       if (hp.allergies?.length) lines.push(`- Allergies (NEVER suggest): ${hp.allergies.join(', ')}`);
       if (hp.intolerances?.length) lines.push(`- Intolerances (NEVER trigger): ${hp.intolerances.join(', ')}`);
-      if (hp.food_exclusions?.length) lines.push(`- Excluded Foods: ${hp.food_exclusions.join(', ')}`);
-      if (hp.injuries?.length) {
-        lines.push(`- Injuries (RESPECT STRICTLY): ${hp.injuries.map((i) => `${i.body_part} (${i.note})`).join(', ')}`);
-      }
       if (hp.medical_conditions?.length) {
         lines.push(`- Medical Conditions: ${hp.medical_conditions.join(', ')}`);
       }
-      lines.push(
-        `- Workout setup: home space=${hp.space}, equipment=${hp.equipment?.length ? hp.equipment.join(', ') : 'none'}, days=${hp.workout_days_per_week}/wk, style=${hp.workout_preference?.join(', ')}, time=${hp.workout_time?.slot}`
-      );
-      lines.push(
-        `- Food context: source=${hp.food_source?.join(', ')}, budget=${JSON.stringify(hp.food_budget)}, sleep=${hp.sleep?.hours}h (${hp.sleep?.quality})`
-      );
       if (clearancePending) {
         lines.push('- SAFETY GATE ACTIVE: exercise_clearance_required=true and unconfirmed. WITHHOLD ALL WORKOUTS and remind user to confirm doctor clearance in Plan screen. Meal plans are still safe.');
       }
@@ -720,5 +776,82 @@ export class CoachContextService {
    */
   public static estimateTokens(text: string): number {
     return Math.ceil(text.length / 3.8);
+  }
+
+  private static summarizeSleepRows(
+    rows: any[],
+    tz: string = 'Asia/Kolkata'
+  ): {
+    latestSleepHours: number | null;
+    avgSleepHours: number | null;
+    nightsLogged: number;
+    recentSleep: Array<{
+      date: string;
+      duration_hours: number;
+      bed_time?: string | null;
+      wake_time?: string | null;
+      quality_rating?: number | null;
+    }>;
+  } {
+    const byDate = new Map<
+      string,
+      {
+        date: string;
+        duration_hours: number;
+        bed_time?: string | null;
+        wake_time?: string | null;
+        quality_rating?: number | null;
+      }
+    >();
+
+    const formatClock = (raw: any): string | null => {
+      if (!raw) return null;
+      const d = new Date(raw);
+      if (isNaN(d.getTime())) return null;
+      try {
+        return new Intl.DateTimeFormat('en-US', {
+          timeZone: tz,
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        }).format(d);
+      } catch {
+        return null;
+      }
+    };
+
+    for (const r of rows) {
+      const dateStr = String(r.local_date || '').slice(0, 10);
+      const hrs = Number(r.duration_hours || 0);
+      if (!dateStr || !Number.isFinite(hrs) || hrs <= 0) continue;
+      const prev = byDate.get(dateStr);
+      if (!prev || hrs > prev.duration_hours) {
+        byDate.set(dateStr, {
+          date: dateStr,
+          duration_hours: Math.round(hrs * 10) / 10,
+          bed_time: formatClock(r.bed_time),
+          wake_time: formatClock(r.wake_time),
+          quality_rating: r.quality_rating !== undefined && r.quality_rating !== null ? Number(r.quality_rating) : null,
+        });
+      }
+    }
+
+    const recentSleep = Array.from(byDate.values())
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 7);
+
+    if (recentSleep.length === 0) {
+      return { latestSleepHours: null, avgSleepHours: null, nightsLogged: 0, recentSleep: [] };
+    }
+
+    const avgSleepHours =
+      Math.round((recentSleep.reduce((s, x) => s + x.duration_hours, 0) / recentSleep.length) * 10) / 10;
+
+    return {
+      latestSleepHours: recentSleep[0].duration_hours,
+      avgSleepHours,
+      nightsLogged: recentSleep.length,
+      recentSleep,
+    };
   }
 }

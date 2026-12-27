@@ -203,6 +203,16 @@ export class StreakService {
       console.warn('[StreakService] error persisting streak:', e);
     }
   }
+
+  public async clearForSignOut(): Promise<void> {
+    this.state = {
+      streakDays: 0,
+      lastCompletedDate: null,
+      lastActiveDate: getTodayKey(),
+    };
+    await expoSecureStoreAdapter.removeItem(STORAGE_KEY).catch(() => {});
+    this.notify();
+  }
 }
 
 export const streakService = StreakService.getInstance();

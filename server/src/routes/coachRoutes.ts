@@ -27,6 +27,8 @@ import { OnboardingAgentTools } from '../onboarding/onboardingCoach.js';
 import { OnboardingSessionService, isExerciseClearancePending } from '../onboarding/sessionService.js';
 import { ConversationalLoggingService } from '../services/conversationalLoggingService.js';
 import { BulkSyncService } from '../services/bulkSyncService.js';
+import { CoachActionService } from '../services/coachActionService.js';
+import { RoutinePlanStoreService } from '../services/routinePlanStoreService.js';
 
 export const coachRouter = Router();
 
@@ -168,7 +170,11 @@ coachRouter.post('/log-water', async (req: Request, res: Response): Promise<void
     const coachReq = req as AuthenticatedCoachRequest;
     const userId = coachReq.coachUserId!;
     const { amount_ml, amount_text } = req.body;
-    const addedMl = parseWaterMlInput(amount_ml, amount_text);
+    const textStr = String(amount_text || '').toLowerCase();
+    const hasAmbiguousBottle =
+      (!amount_ml || Number(amount_ml) <= 0) &&
+      /\b(bottle|bottles|botal)\b/i.test(textStr) &&
+      !/\b(\d+\s*ml|\d+(?:\.\d+)?\s*(?:l|liter|litres?))\b/i.test(textStr);
 
     const pool = SupabaseDb.getPool();
     let tz = 'Asia/Kolkata';
@@ -179,6 +185,34 @@ coachRouter.post('/log-water', async (req: Request, res: Response): Promise<void
       } catch {}
     }
     const localDate = BulkSyncService.getTodayInTimezone(tz);
+
+    if (hasAmbiguousBottle) {
+      const wordMap: Record<string, number> = { a: 1, an: 1, one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4 };
+      const numMatch = textStr.match(/\b(\d+|a|an|one|ek|two|do|three|teen|four)\b/i);
+      const count = numMatch ? (wordMap[numMatch[1].toLowerCase()] || parseInt(numMatch[1], 10) || 1) : 1;
+      const waterPrompt = {
+        id: `wat_call_${Date.now()}`,
+        count,
+        unit: 'bottle',
+        localDate,
+        title: `Log ${count} ${count === 1 ? 'bottle' : 'bottles'} of water`,
+        options: [
+          { label: `${count} × 500 ml (${Math.round(count * 500)} ml)`, amountMl: Math.round(count * 500) },
+          { label: `${count} × 750 ml (${Math.round(count * 750)} ml)`, amountMl: Math.round(count * 750) },
+          { label: `${count} × 1 L (${Math.round(count * 1000)} ml)`, amountMl: Math.round(count * 1000) },
+        ],
+        status: 'pending',
+      };
+      res.json({
+        success: true,
+        needsWaterClarification: true,
+        waterPrompt,
+        message: `Ask user what size those ${count} bottle(s) were (500ml, 750ml, or 1L) so they can tap Log in the app.`,
+      });
+      return;
+    }
+
+    const addedMl = parseWaterMlInput(amount_ml, amount_text);
     const key = `${userId}_${localDate}`;
     const memoryStore = HealthMemoryStore.getInstance();
     const existing = memoryStore.dailyActivities.get(key);
@@ -589,15 +623,6 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
       if (Array.isArray(healthProfile.medical_conditions)) {
         conditions = [...conditions, ...healthProfile.medical_conditions];
       }
-      if (Array.isArray(healthProfile.injuries)) {
-        openIssues = [
-          ...openIssues,
-          ...healthProfile.injuries.map((inj) => ({
-            title: `${inj.body_part} ${inj.note || ''}`.trim(),
-            category: 'pain',
-          })),
-        ];
-      }
     }
 
     let workoutActivity: any = null;
@@ -636,7 +661,6 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
         body_part: String(body_part),
         userIssues: openIssues,
         conditions,
-        equipment: healthProfile?.equipment,
         limit: 4,
       });
     }
@@ -933,6 +957,64 @@ coachRouter.post('/onboarding/meta', async (req: Request, res: Response): Promis
     res.json({ success: result.ok, ...result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to save onboarding draft metadata' });
+  }
+});
+
+/**
+ * POST /api/coach/routine-action
+ * Executes structured routine/nutrition/habit/swap/period/skin mutations from LiveKit voice calls.
+ */
+coachRouter.post('/routine-action', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const coachReq = req as AuthenticatedCoachRequest;
+    const userId = coachReq.coachUserId!;
+    const body = req.body || {};
+
+    const result = await CoachActionService.executeRoutineMutation({
+      userId,
+      actionType: body.action_type || body.actionType || 'update_workout',
+      targetDateHint: body.target_date || body.targetDateHint,
+      slot: body.slot,
+      details: body.details,
+      dietOverride: body.diet_override || body.dietOverride,
+      distanceKm: body.distance_km !== undefined ? Number(body.distance_km) : body.distanceKm,
+      isRunning: Boolean(body.is_running ?? body.isRunning),
+      originalFood: body.original_food || body.originalFood,
+      replacementFood: body.replacement_food || body.replacementFood,
+      skinType: body.skin_type || body.skinType,
+    });
+
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to execute routine action' });
+  }
+});
+
+/**
+ * POST /api/coach/query-progress
+ * On-demand scoped progress/weight/monthly analytics query for LiveKit voice calls (#12, #16).
+ */
+coachRouter.post('/query-progress', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const coachReq = req as AuthenticatedCoachRequest;
+    const userId = coachReq.coachUserId!;
+    const body = req.body || {};
+
+    const tz = await RoutinePlanStoreService.resolveUserTimezone(userId);
+    const todayIso = BulkSyncService.getTodayInTimezone(tz);
+    const targetDateIso = body.target_date
+      ? RoutinePlanStoreService.resolveTargetDateIso(String(body.target_date), todayIso, true)
+      : todayIso;
+
+    const summary = await CoachActionService.queryScopedSummary({
+      userId,
+      period: body.period || 'week',
+      targetDateIso,
+      focus: body.focus,
+    });
+    res.json({ success: true, summary });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to query progress summary' });
   }
 });
 

@@ -32,6 +32,10 @@ import {
   Utensils,
   Moon,
   CheckCircle2,
+  Droplet,
+  Sparkles,
+  Check,
+  X,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
 import {
@@ -39,6 +43,8 @@ import {
   WorkoutActivityData,
   MealRecommendationItem,
   MealClarificationData,
+  WaterClarificationPrompt,
+  ProfileUpdatePrompt,
 } from '../../types';
 import { MealType } from '../../types/meal';
 import { MealClarificationCard } from './components/MealClarificationCard';
@@ -54,7 +60,10 @@ import { GRAIN_TEXTURE } from '../../utils/glassTheme';
 
 interface ChatBubbleItemProps {
   msg: ChatMessage;
-  onActionLink: (type: string, workout?: WorkoutActivityData) => void;
+  onActionLink: (
+    actionLink: NonNullable<ChatMessage['actionLink']>,
+    workout?: WorkoutActivityData
+  ) => void;
   onOpenWorkout: (workout: WorkoutActivityData) => void;
   loggedRecommendedIds: string[];
   onLogRecommendedMeal: (meal: MealRecommendationItem) => Promise<void>;
@@ -69,6 +78,16 @@ interface ChatBubbleItemProps {
       unitLabel?: string;
       per100g?: { calories: number; protein: number; carbs: number; fat: number; fiber: number };
     }>
+  ) => Promise<void>;
+  onConfirmWaterPrompt: (
+    messageId: string,
+    prompt: WaterClarificationPrompt,
+    option: { label: string; amountMl: number }
+  ) => Promise<void>;
+  onRespondProfileUpdate: (
+    messageId: string,
+    prompt: ProfileUpdatePrompt,
+    confirmed: boolean
   ) => Promise<void>;
 }
 
@@ -161,6 +180,8 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
     loggedRecommendedIds,
     onLogRecommendedMeal,
     onConfirmMealClarification,
+    onConfirmWaterPrompt,
+    onRespondProfileUpdate,
   }) => {
     const isUser = msg.sender === 'user';
     const parsedChart = !isUser && !msg.mealChart ? parseStructuredChart(msg.text) : null;
@@ -503,10 +524,129 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
             </View>
           )}
 
-          {msg.actionLink && !msg.workoutActivity && (
+          {msg.waterPrompt && (
+            <View style={styles.inlineLogCard}>
+              <View style={styles.inlineLogHeader}>
+                <View style={[styles.inlineLogBadgeIcon, { backgroundColor: 'rgba(56, 189, 248, 0.16)' }]}>
+                  <Droplet size={13} color="#38BDF8" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.inlineLogTag, { color: '#38BDF8' }]}>
+                    {msg.waterPrompt.status === 'logged' ? 'HYDRATION LOGGED' : 'SELECT BOTTLE SIZE'}
+                  </Text>
+                  <Text style={styles.inlineLogTitle} numberOfLines={1}>
+                    {msg.waterPrompt.title}
+                  </Text>
+                </View>
+                {msg.waterPrompt.status === 'logged' && msg.waterPrompt.loggedMl ? (
+                  <View style={[styles.inlineLogCalChip, { backgroundColor: 'rgba(56, 189, 248, 0.16)' }]}>
+                    <Text style={[styles.inlineLogCalText, { color: '#7DD3FC' }]}>
+                      +{msg.waterPrompt.loggedMl} ml
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              {msg.waterPrompt.status === 'logged' ? (
+                <View style={styles.inlineLogFooter}>
+                  <CheckCircle2 size={13} color="#38BDF8" />
+                  <Text style={styles.inlineLogMeta}>
+                    Logged {msg.waterPrompt.chosenLabel || `${msg.waterPrompt.loggedMl} ml`} to hydration tracker
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.promptButtonsWrap}>
+                  {msg.waterPrompt.options.map((opt) => (
+                    <Pressable
+                      key={opt.amountMl}
+                      onPress={() => onConfirmWaterPrompt(msg.id, msg.waterPrompt!, opt)}
+                      style={({ pressed }) => [styles.waterPromptBtn, pressed && { opacity: 0.78 }]}
+                    >
+                      <Text style={styles.waterPromptBtnText}>Log {opt.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
+          {msg.profileUpdatePrompt && (
+            <View style={styles.inlineLogCard}>
+              <View style={styles.inlineLogHeader}>
+                <View style={styles.inlineLogBadgeIcon}>
+                  <Sparkles size={13} color="#7AE69E" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.inlineLogTag}>
+                    {msg.profileUpdatePrompt.status === 'confirmed'
+                      ? 'PROFILE UPDATED'
+                      : msg.profileUpdatePrompt.status === 'declined'
+                      ? 'KEPT CURRENT PROFILE'
+                      : 'PROFILE PREFERENCE'}
+                  </Text>
+                  <Text style={styles.inlineLogTitle} numberOfLines={2}>
+                    {msg.profileUpdatePrompt.title}
+                  </Text>
+                </View>
+              </View>
+              {msg.profileUpdatePrompt.status === 'pending' ? (
+                <View style={styles.promptRowActions}>
+                  <Pressable
+                    onPress={() => onRespondProfileUpdate(msg.id, msg.profileUpdatePrompt!, true)}
+                    style={({ pressed }) => [styles.profileYesBtn, pressed && { opacity: 0.82 }]}
+                  >
+                    <Check size={13} color="#0D1912" strokeWidth={2.7} />
+                    <Text style={styles.profileYesText}>
+                      {msg.profileUpdatePrompt.confirmLabel}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => onRespondProfileUpdate(msg.id, msg.profileUpdatePrompt!, false)}
+                    style={({ pressed }) => [styles.profileNoBtn, pressed && { opacity: 0.82 }]}
+                  >
+                    <X size={13} color="#C3D1C6" />
+                    <Text style={styles.profileNoText}>
+                      {msg.profileUpdatePrompt.declineLabel}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={styles.inlineLogFooter}>
+                  <CheckCircle2 size={13} color="#7AE69E" />
+                  <Text style={styles.inlineLogMeta}>
+                    {msg.profileUpdatePrompt.status === 'confirmed'
+                      ? `Updated to ${msg.profileUpdatePrompt.proposedValue.replace(/_/g, ' ')}`
+                      : 'Kept existing saved profile preference'}
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
+
+          {msg.removedMeal && (
+            <View style={[styles.inlineLogCard, { borderColor: 'rgba(255, 113, 95, 0.28)' }]}>
+              <View style={styles.inlineLogHeader}>
+                <View style={[styles.inlineLogBadgeIcon, { backgroundColor: 'rgba(255, 113, 95, 0.16)' }]}>
+                  <X size={13} color="#FF715F" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.inlineLogTag, { color: '#FF9A8B' }]}>REMOVED FROM FOOD DIARY</Text>
+                  <Text style={styles.inlineLogTitle} numberOfLines={1}>
+                    {msg.removedMeal.mealName}
+                  </Text>
+                </View>
+                <View style={[styles.inlineLogCalChip, { backgroundColor: 'rgba(255, 113, 95, 0.14)' }]}>
+                  <Text style={[styles.inlineLogCalText, { color: '#FF9A8B' }]}>
+                    -{msg.removedMeal.calories} kcal
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {msg.actionLink && (!msg.workoutActivity || msg.actionLink.type === 'check_routine') && (
             <Pressable
               style={styles.actionLinkButton}
-              onPress={() => onActionLink(msg.actionLink!.type, msg.workoutActivity)}
+              onPress={() => onActionLink(msg.actionLink!, msg.workoutActivity)}
             >
               <Text style={styles.actionLinkLabel}>
                 {msg.actionLink.label}
@@ -541,7 +681,13 @@ const ChatBubbleItem = memo<ChatBubbleItemProps>(
       prev.msg.mealClarification?.status === next.msg.mealClarification?.status &&
       prev.msg.loggedMeal?.id === next.msg.loggedMeal?.id &&
       prev.msg.loggedSleep?.id === next.msg.loggedSleep?.id &&
+      prev.msg.waterPrompt?.id === next.msg.waterPrompt?.id &&
+      prev.msg.waterPrompt?.status === next.msg.waterPrompt?.status &&
+      prev.msg.profileUpdatePrompt?.id === next.msg.profileUpdatePrompt?.id &&
+      prev.msg.profileUpdatePrompt?.status === next.msg.profileUpdatePrompt?.status &&
+      prev.msg.removedMeal?.id === next.msg.removedMeal?.id &&
       prev.msg.actionLink?.type === next.msg.actionLink?.type &&
+      prev.msg.actionLink?.targetDateIso === next.msg.actionLink?.targetDateIso &&
       prev.msg.actionLink?.label === next.msg.actionLink?.label
     );
   }
@@ -641,14 +787,18 @@ export const CoachChatScreen: React.FC = () => {
     activeTab,
     chatMessages,
     isCoachTyping,
+    coachStatusLabel,
     postCallPlanStatus,
     refreshChatHistoryFromCloud,
     sendChatMessage,
     logRecommendedMeal,
     confirmMealClarification,
+    confirmWaterPrompt,
+    respondProfileUpdate,
     recentMeals,
     setActiveTab,
     setActiveModal,
+    openRoutineOnDate,
     openScheduleCallModal,
     startCall,
     openWorkoutActivity,
@@ -863,8 +1013,14 @@ export const CoachChatScreen: React.FC = () => {
     setInputText('');
   };
 
-  const handleActionLink = (type: string, workout?: WorkoutActivityData) => {
-    if (type === 'open_workout' && workout) {
+  const handleActionLink = (
+    actionLink: NonNullable<ChatMessage['actionLink']>,
+    workout?: WorkoutActivityData
+  ) => {
+    const type = actionLink.type;
+    if (type === 'check_routine') {
+      openRoutineOnDate(actionLink.targetDateIso, actionLink.cardKind);
+    } else if (type === 'open_workout' && workout) {
       openWorkoutActivity(workout, true);
     } else if (type === 'open_workout') {
       setActiveModal('activity_session');
@@ -885,10 +1041,16 @@ export const CoachChatScreen: React.FC = () => {
       loggedRecommendedIds={loggedRecommendedIds}
       onLogRecommendedMeal={logRecommendedMeal}
       onConfirmMealClarification={confirmMealClarification}
+      onConfirmWaterPrompt={confirmWaterPrompt}
+      onRespondProfileUpdate={respondProfileUpdate}
     />
   );
 
   const isGeneratingPostCallPlan = postCallPlanStatus.status === 'generating';
+  const activeGeneratingLabel =
+    (isGeneratingPostCallPlan && (postCallPlanStatus.label || 'Generating personalized plan')) ||
+    (isCoachTyping && coachStatusLabel) ||
+    '';
 
   const renderListHeader = () =>
     isGeneratingPostCallPlan || isCoachTyping ? (
@@ -905,9 +1067,9 @@ export const CoachChatScreen: React.FC = () => {
         </View>
         <View style={[styles.bubbleContainer, styles.bubbleCoach, styles.typingBubble]}>
           <WavingDotsIndicator dotColor="#7AE69E" size={6.5} />
-          {isGeneratingPostCallPlan ? (
+          {activeGeneratingLabel ? (
             <Text style={styles.generatingLabelText}>
-              {postCallPlanStatus.label || 'Generating personalized plan'}...
+              {activeGeneratingLabel.endsWith('...') ? activeGeneratingLabel : `${activeGeneratingLabel}...`}
             </Text>
           ) : null}
         </View>
@@ -1701,5 +1863,63 @@ const styles = StyleSheet.create({
   mealChartSlotLabel: {
     color: '#7AE69E',
     fontFamily: Typography.fontFamilies.sansBold,
+  },
+  promptButtonsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 6,
+  },
+  waterPromptBtn: {
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.42)',
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  waterPromptBtnText: {
+    color: '#E0F2FE',
+    fontSize: 12,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  promptRowActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+  },
+  profileYesBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#7AE69E',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  profileYesText: {
+    color: '#0D1912',
+    fontSize: 12,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  profileNoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+  },
+  profileNoText: {
+    color: '#C3D1C6',
+    fontSize: 12,
+    fontFamily: Typography.fontFamilies.sansSemiBold,
   },
 });

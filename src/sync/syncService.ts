@@ -25,6 +25,7 @@ export class SyncService {
   private lastSyncedAt: string | null = null;
   private lastError: string | null = null;
   private appStateSubscription: any = null;
+  private hasDirtyImmediateState = false;
 
   // Immediate in-memory cached state for today's counters
   private immediateState: ClientImmediateState = {
@@ -141,6 +142,7 @@ export class SyncService {
     const activeMinutes =
       typeof options?.activeMinutes === 'number' ? options.activeMinutes : undefined;
 
+    this.hasDirtyImmediateState = true;
     this.updateImmediateState({
       steps,
       step_goal: stepGoal,
@@ -166,6 +168,7 @@ export class SyncService {
    */
   public async recordWaterDelta(amountMl: number, totalWaterMl?: number, localDate?: string): Promise<void> {
     const date = localDate || getTodayLocalDate();
+    this.hasDirtyImmediateState = true;
     this.updateImmediateState({
       ...(totalWaterMl !== undefined ? { water_ml: totalWaterMl } : {}),
       water_reset: false,
@@ -182,12 +185,40 @@ export class SyncService {
    */
   public async recordWaterReset(localDate?: string): Promise<void> {
     const date = localDate || getTodayLocalDate();
+    this.hasDirtyImmediateState = true;
     this.updateImmediateState({ water_ml: 0, water_reset: true });
     await SyncQueue.enqueue('water_reset', date, {
       reset_water: true,
       logged_at: new Date().toISOString(),
     });
     this.triggerDebouncedFlush(600);
+  }
+
+  /**
+   * Records custom daily water target and queues for sync.
+   */
+  public async recordWaterGoal(waterGoalMl: number, localDate?: string): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    this.hasDirtyImmediateState = true;
+    this.updateImmediateState({ water_goal_ml: waterGoalMl });
+    await SyncQueue.enqueue('water_goal', date, { water_goal_ml: waterGoalMl });
+    this.triggerDebouncedFlush(800);
+  }
+
+  /**
+   * Records sleep schedule bedtime & target duration and queues for sync.
+   */
+  public async recordSleepSchedule(
+    schedule: { bedtimeHour: number; bedtimeMinute: number; targetDurationMinutes: number },
+    localDate?: string
+  ): Promise<void> {
+    const date = localDate || getTodayLocalDate();
+    await SyncQueue.enqueue('sleep_schedule', date, {
+      bedtime_hour: schedule.bedtimeHour,
+      bedtime_minute: schedule.bedtimeMinute,
+      target_duration_minutes: schedule.targetDurationMinutes,
+    });
+    this.triggerDebouncedFlush(800);
   }
 
   /**
@@ -213,6 +244,7 @@ export class SyncService {
    */
   public async recordMood(mood: string, energyScore?: number, localDate?: string): Promise<void> {
     const date = localDate || getTodayLocalDate();
+    this.hasDirtyImmediateState = true;
     this.updateImmediateState({ mood });
     await SyncQueue.enqueue('mood_checkin', date, {
       mood,
@@ -252,6 +284,7 @@ export class SyncService {
    */
   public async recordWeight(weightKg: number, localDate?: string): Promise<void> {
     const date = localDate || getTodayLocalDate();
+    this.hasDirtyImmediateState = true;
     this.updateImmediateState({ weight_kg: weightKg });
     await SyncQueue.enqueue('weight_entry', date, { weight_kg: weightKg });
     this.triggerDebouncedFlush();
@@ -297,25 +330,27 @@ export class SyncService {
       const events = await SyncQueue.peek(50);
       const queueSize = await SyncQueue.size();
 
-      // If nothing in queue and no immediate state changes, nothing to flush
-      if (events.length === 0 && queueSize === 0 && !this.immediateState.steps && !this.immediateState.water_ml) {
+      // If nothing in queue and no un-synced immediate state changes, avoid overwriting newer server resets
+      if (events.length === 0 && queueSize === 0 && !this.hasDirtyImmediateState) {
         this.isSyncing = false;
         return true;
       }
 
       const backendUrl = getBackendBaseUrl();
-      const payload = {
+      const payload: Record<string, any> = {
         events: events.map((e) => ({
           event_id: e.id,
           event_type: e.type,
           local_date: e.localDate,
           payload: e.payload,
         })),
-        client_state: {
+      };
+      if (this.hasDirtyImmediateState || events.length > 0) {
+        payload.client_state = {
           ...this.immediateState,
           last_synced_at: this.lastSyncedAt || undefined,
-        },
-      };
+        };
+      }
 
       const res = await fetchWithAuth(`${backendUrl}/api/health/sync`, {
         method: 'POST',
@@ -329,6 +364,7 @@ export class SyncService {
         await SyncQueue.remove(ids);
         this.immediateState.force_authoritative = false;
         this.immediateState.water_reset = false;
+        this.hasDirtyImmediateState = false;
 
         const nowIso = new Date().toISOString();
         this.lastSyncedAt = nowIso;
@@ -369,6 +405,21 @@ export class SyncService {
       lastError: this.lastError,
       isSyncing: this.isSyncing,
     };
+  }
+  /**
+   * Resets in-memory state and queued outbox items on sign-out.
+   */
+  public async resetForSignOut(): Promise<void> {
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    this.hasDirtyImmediateState = false;
+    this.immediateState = { local_date: getTodayLocalDate() };
+    this.lastSyncedAt = null;
+    this.lastError = null;
+    await SyncQueue.clear();
+    await AsyncStorage.removeItem(LAST_SYNCED_KEY).catch(() => {});
   }
 }
 

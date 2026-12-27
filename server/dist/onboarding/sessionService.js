@@ -97,20 +97,6 @@ function buildHealthProfilePayload(userId, answers, exerciseClearanceRequired) {
             payload.allergies = val?.allergies ?? [];
             payload.intolerances = val?.intolerances ?? [];
         }
-        else if (q.id === 'q18') {
-            payload.caffeine_cups_per_day = val?.caffeine_cups_per_day ?? 0;
-            payload.sugar_intake = val?.sugar_intake ?? 'none';
-            if (val?.caffeine_period || val?.caffeine_cups_per_week !== undefined) {
-                payload.extra_answers.caffeine_schedule = {
-                    caffeine_period: val?.caffeine_period || 'week',
-                    caffeine_cups_per_week: val?.caffeine_cups_per_week,
-                };
-            }
-        }
-        else if (q.id === 'q23') {
-            payload.equipment = val?.equipment ?? [];
-            payload.space = val?.space ?? 'small';
-        }
         else {
             // Dynamic multi-field mapping for future questions
             for (const col of q.profileColumns) {
@@ -170,12 +156,7 @@ class OnboardingSessionService {
             const res = await pool.query(`SELECT * FROM public.health_profiles WHERE user_id = $1 LIMIT 1`, [userId]);
             if (res.rows.length === 0)
                 return null;
-            const row = res.rows[0];
-            return {
-                ...row,
-                caffeine_cups_per_day: Number(row.caffeine_cups_per_day),
-                workout_days_per_week: Number(row.workout_days_per_week),
-            };
+            return res.rows[0];
         }
         catch (err) {
             if (err?.code === '42P01' || /does not exist/i.test(String(err?.message))) {
@@ -514,7 +495,7 @@ class OnboardingSessionService {
         });
     }
     /**
-     * Processes one answer submission through Layer 2 validation, draft save, and (if all 19 answered) Layer 3 + atomic commit.
+     * Processes one answer submission through Layer 2 validation, draft save, and (if all 4 answered) Layer 3 + atomic commit.
      */
     static async submitAnswer(params) {
         const { userId, callId, questionId, extraction, turnId, fallbackSignupProfile, lockTtlSeconds = DEFAULT_LOCK_TTL_SECONDS, } = params;
@@ -702,7 +683,7 @@ class OnboardingSessionService {
                     state: st,
                 };
             }
-            // All 19 answers look answered -> run Layer 3 and try atomic commit!
+            // All 4 answers look answered -> run Layer 3 and try atomic commit!
             return this.tryLayer3AndCommit({
                 userId,
                 callId,
@@ -960,11 +941,7 @@ class OnboardingSessionService {
         }
         else {
             const commitRes = await pool.query(`SELECT * FROM public.commit_onboarding_health_profile($1, $2, $3::jsonb)`, [userId, expectedVersion, JSON.stringify(payload)]);
-            committed = {
-                ...commitRes.rows[0],
-                caffeine_cups_per_day: Number(commitRes.rows[0].caffeine_cups_per_day),
-                workout_days_per_week: Number(commitRes.rows[0].workout_days_per_week),
-            };
+            committed = commitRes.rows[0];
         }
         // Trigger post-commit plan generation exactly once (idempotently guarded by plans_generated_at)
         notifyProfileMutated(userId);
@@ -1035,11 +1012,7 @@ class OnboardingSessionService {
             return { ok: false, healthProfile: null, clearancePending: false };
         }
         notifyProfileMutated(userId);
-        const updated = {
-            ...res.rows[0],
-            caffeine_cups_per_day: Number(res.rows[0].caffeine_cups_per_day),
-            workout_days_per_week: Number(res.rows[0].workout_days_per_week),
-        };
+        const updated = res.rows[0];
         if (postCommitPlanHook) {
             await postCommitPlanHook(userId, updated).catch(() => { });
         }

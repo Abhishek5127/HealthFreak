@@ -326,9 +326,9 @@ export class MasterPlanService {
     const goal = profileRow?.custom_goal || profileRow?.goal || 'metabolic_fitness';
     const dietPref = profileRow?.diet_type || 'Unknown';
     const activityLevel = profileRow?.activity_level || 'moderately_active';
-    const workoutLocation = profileRow?.workout_location || (healthProfile?.space ? 'home' : 'home');
+    const workoutLocation = profileRow?.workout_location || 'home';
     const profileEq = Array.isArray(profileRow?.workout_equipment) ? profileRow.workout_equipment : [];
-    const mergedEquipment = Array.from(new Set([...profileEq, ...(healthProfile?.equipment || [])]));
+    const mergedEquipment = Array.from(new Set(profileEq));
 
     const memConditions = (healthMemoryStore.healthConditions.get(userId) || [])
       .filter((c) => c.active)
@@ -364,24 +364,17 @@ export class MasterPlanService {
       }),
     ]);
 
-    const budgetText = healthProfile?.food_budget
-      ? healthProfile.food_budget.no_limit
-        ? 'No strict limit'
-        : `${healthProfile.food_budget.amount_inr} ${currency} per ${healthProfile.food_budget.period}`
-      : 'Unknown';
+    const budgetText = 'Unknown';
 
-    const mealTimingsText = healthProfile?.meal_timings?.length
-      ? healthProfile.meal_timings.map((m) => `${m.meal}: ${m.skipped ? 'skipped' : m.time}`).join(', ')
-      : 'Unknown';
-    const skippedMealsText = healthProfile?.meal_timings?.filter((m) => m.skipped).map((m) => m.meal).join(', ') || 'None reported';
+    const mealTimingsText = 'Unknown';
+    const skippedMealsText = 'None reported';
 
-    const sleepScheduleText = healthProfile?.sleep
-      ? `${healthProfile.sleep.bed_time} to ${healthProfile.sleep.wake_time} (~${healthProfile.sleep.hours}h)`
-      : recentSleepRows.length > 0
-      ? `Recent avg ~${recentSleepRows[0].duration_hours}h`
-      : profileRow?.baseline_sleep_hours
-      ? `~${profileRow.baseline_sleep_hours}h daily`
-      : 'Unknown';
+    const sleepScheduleText =
+      recentSleepRows.length > 0
+        ? `Recent avg ~${recentSleepRows[0].duration_hours}h`
+        : profileRow?.baseline_sleep_hours
+        ? `~${profileRow.baseline_sleep_hours}h daily`
+        : 'Unknown';
 
     const thirtyDay = ThirtyDayAnalysisService.getThirtyDayNutritionHistory(userId, tz);
 
@@ -407,23 +400,18 @@ export class MasterPlanService {
       DIETARY_PREFERENCE: String(dietPref),
       ALLERGIES: healthProfile?.allergies?.length ? healthProfile.allergies.join(', ') : 'None reported',
       INTOLERANCES: healthProfile?.intolerances?.length ? healthProfile.intolerances.join(', ') : 'None reported',
-      FOOD_EXCLUSIONS: healthProfile?.food_exclusions?.length ? healthProfile.food_exclusions.join(', ') : 'None reported',
-      FOOD_SOURCE: healthProfile?.food_source?.length ? healthProfile.food_source.join(', ') : 'Unknown',
-      MEAL_PREPARATION_CONTEXT: healthProfile?.food_source?.length
-        ? `Food prepared/sourced via: ${healthProfile.food_source.join(', ')}`
-        : 'Unknown',
+      FOOD_EXCLUSIONS: 'None reported',
+      FOOD_SOURCE: 'Unknown',
+      MEAL_PREPARATION_CONTEXT: 'Unknown',
       FOOD_BUDGET: budgetText,
-      CAFFEINE_CUPS_PER_DAY:
-        healthProfile?.caffeine_cups_per_day !== undefined ? `${healthProfile.caffeine_cups_per_day} cups/day` : 'Unknown',
-      SUGAR_INTAKE: healthProfile?.sugar_intake || 'Unknown',
+      CAFFEINE_CUPS_PER_DAY: 'Unknown',
+      SUGAR_INTAKE: 'Unknown',
 
       ACTIVITY_LEVEL: String(activityLevel),
-      OCCUPATION_ACTIVITY: healthProfile?.occupation_activity
-        ? `${healthProfile.occupation_activity.category}${healthProfile.occupation_activity.description ? ` (${healthProfile.occupation_activity.description})` : ''}`
-        : String(profileRow?.occupation || 'Unknown'),
-      DAILY_ROUTINE: `Meal times: ${mealTimingsText}; Breakfast consistency: ${thirtyDay.foodBehaviour.breakfastConsistencyPercentage}%`,
+      OCCUPATION_ACTIVITY: String(profileRow?.occupation || 'Unknown'),
+      DAILY_ROUTINE: `Breakfast consistency: ${thirtyDay.foodBehaviour.breakfastConsistencyPercentage}%`,
       SLEEP_SCHEDULE: sleepScheduleText,
-      SLEEP_QUALITY: healthProfile?.sleep?.quality || 'Unknown',
+      SLEEP_QUALITY: 'Unknown',
       WATER_INTAKE: profileRow?.water_goal_ml
         ? `${profileRow.water_goal_ml} ml target`
         : profileRow?.baseline_water_liters
@@ -433,22 +421,17 @@ export class MasterPlanService {
       SKIPPED_MEALS: skippedMealsText,
 
       MEDICAL_CONDITIONS: allConditions.length ? allConditions.join(', ') : 'None reported',
-      RECENT_SURGERY: healthProfile?.recent_surgery?.has
-        ? `${healthProfile.recent_surgery.what || 'Yes'} (${healthProfile.recent_surgery.when || 'recent'})`
-        : 'None reported',
+      RECENT_SURGERY: 'None reported',
       ALLERGIES_AND_INTOLERANCES: [
         ...(healthProfile?.allergies || []),
         ...(healthProfile?.intolerances || []),
       ].join(', ') || 'None reported',
       INJURIES:
         [
-          ...(healthProfile?.injuries || []).map((i) => `${i.body_part}${i.note ? ` (${i.note})` : ''}`),
           ...(profileRow?.injuries_note ? [String(profileRow.injuries_note)] : []),
           ...openIssues,
         ].join(', ') || 'None reported',
-      EXERCISE_RISK: healthProfile?.exercise_risk
-        ? `Doctor restricted=${healthProfile.exercise_risk.doctor_restricted}, symptoms=${(healthProfile.exercise_risk.symptoms || []).join('/') || 'none'}${healthProfile.exercise_risk.note ? `, note=${healthProfile.exercise_risk.note}` : ''}`
-        : 'None reported',
+      EXERCISE_RISK: 'None reported',
       PREGNANCY_STATUS: isPregnant ? 'Pregnant / nursing' : 'No',
       OTHER_HEALTH_INFORMATION:
         recentMeals.length > 0
@@ -469,12 +452,10 @@ export class MasterPlanService {
 
       WORKOUT_LOCATION: String(workoutLocation),
       AVAILABLE_EQUIPMENT: mergedEquipment.length ? mergedEquipment.join(', ') : 'None (bodyweight only)',
-      WORKOUT_SPACE: String(healthProfile?.space || 'small'),
-      WORKOUT_DAYS_PER_WEEK: String(healthProfile?.workout_days_per_week || 3),
-      WORKOUT_PREFERENCE: healthProfile?.workout_preference?.length
-        ? healthProfile.workout_preference.join(', ')
-        : 'mixed',
-      WORKOUT_TIME: healthProfile?.workout_time?.slot || String(profileRow?.preferred_call_time || 'flexible'),
+      WORKOUT_SPACE: 'standard',
+      WORKOUT_DAYS_PER_WEEK: '3',
+      WORKOUT_PREFERENCE: 'mixed',
+      WORKOUT_TIME: String(profileRow?.preferred_call_time || 'flexible'),
       CURRENT_WORKOUT_PLAN: existingMasterPlan?.workout_plan?.plan_title || latestPlan?.title || 'None',
       WORKOUT_HISTORY: recentWorkouts.length
         ? recentWorkouts.map((w) => `${w.title} (${w.status}, ${w.exercises.length} exercises)`).join(' | ')
@@ -1148,18 +1129,15 @@ export class MasterPlanService {
     const safePool = includesWorkout && SupabaseDb.getPool()
       ? await WorkoutPlanService.getSafe3dPoolForUser(params.userId, requestNotes).catch(() => ({ candidates: [] as any[] }))
       : { candidates: [] as any[] };
-    const prefList = (effectiveHp?.workout_preference || []).map((w) => String(w).toLowerCase());
     const goalKeyLower = String(assembled.vars.PRIMARY_GOAL || effectiveHp?.goal_detail || '').toLowerCase();
     const noteLower = String(requestNotes || '').toLowerCase();
     const prioritizeYogaOrCalm =
       /meditat|pranayam|breath|mindful|yoga|asana|stretch|flexib|mobility|calm|rest/.test(noteLower) ||
-      prefList.includes('yoga') ||
       goalKeyLower.includes('mindful') ||
       goalKeyLower.includes('energy_vitality') ||
       goalKeyLower.includes('wellness');
     const prioritizeAthletic =
       /athletic|agility|drill|plyo|stamina|cardio|speed|running/.test(noteLower) ||
-      prefList.includes('cardio') ||
       goalKeyLower.includes('metabolic');
 
     const rankedForPrompt = [...safePool.candidates].sort((a, b) => {

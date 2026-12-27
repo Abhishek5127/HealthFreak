@@ -144,6 +144,7 @@ exports.healthRouter.get('/hydrate', authMiddleware_js_1.authenticateSupabaseTok
                 todayMeals: [],
                 sleepLogs: [],
                 streakState: null,
+                sleepSchedule: null,
                 habitLogs: [],
             },
         });

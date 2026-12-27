@@ -4,6 +4,11 @@ import {
   TabType,
   ModalType,
   UserProfile,
+  WellnessGoal,
+  LanguagePreference,
+  GenderType,
+  ActivityLevel,
+  DietaryPreference,
   DailyActivityItem,
   ProgressMetric,
   ChatMessage,
@@ -17,6 +22,10 @@ import {
   LoggedSleepPayload,
   MasterPlanDetails,
   MasterPlanGenerationMode,
+  WaterClarificationPrompt,
+  ProfileUpdatePrompt,
+  RemovedMealPayload,
+  SkinType,
 } from '../types';
 import {
   fetchLatestWorkoutActivitiesApi,
@@ -34,6 +43,8 @@ import {
   fetchPostCallPlanStatusApi,
   PostCallPlanJobDTO,
   saveChatMessageToBackend,
+  confirmWaterPromptApi,
+  confirmProfileUpdateApi,
 } from '../services/aiChatService';
 import { fetchWithAuth } from '../services/apiClient';
 import { voiceClient } from '../services/voiceClient';
@@ -50,6 +61,8 @@ import { NavigationManager } from '../navigation/navigationManager';
 import { useAuth } from './AuthContext';
 import { ScheduledAICall, LiveKitTokenData, AICallService } from '../services/aiCallService';
 import { NotificationService } from '../services/notificationService';
+import { resyncWaterReminderNotifications } from '../services/waterReminderService';
+import { resyncSpfReminderNotifications } from '../services/skincareReminderService';
 import { PollingScheduler } from '../services/pollingScheduler';
 import { pedometerService, PedometerState } from '../features/activity/services/pedometerService';
 import { streakService } from '../services/streakService';
@@ -69,9 +82,80 @@ import {
 import { WidgetStateManager } from '../widgets/widgetStateManager';
 import { ActivitySyncService } from '../features/activity/services/activitySyncService';
 import { getLocalDateString } from '../features/activity/utils/stepDateUtils';
-import { HealthSyncService } from '../services/healthSyncService';
 import { keepAliveService } from '../services/keepAliveService';
+import {
+  RoutineSyncStateBundle,
+  routineSyncClient,
+  subscribeRoutineSyncUpdates,
+} from '../services/routineSyncClient';
 import { syncService } from '../sync/syncService';
+import { SyncQueue } from '../sync/syncQueue';
+import { calculatePersonalizedNutrition } from '../services/nutritionCalculator';
+
+function mapProfileLanguage(lang?: string | null): LanguagePreference {
+  const s = String(lang || '').trim().toLowerCase();
+  if (s === 'en' || s === 'english') return 'English';
+  if (s === 'hi' || s === 'hindi') return 'Hindi';
+  return 'Hinglish';
+}
+
+function buildSurveyAssessmentFromProfileRow(p: any): UserSurveyAssessment | null {
+  if (!p?.goal || (!p.weight_kg && !p.height_cm)) return null;
+  const goal = p.goal as WellnessGoal;
+  const currentWeightKg = Number(p.weight_kg || 65);
+  const targetWeightKg = Number(p.target_weight_kg || currentWeightKg);
+  const heightCm = Number(p.height_cm || 170);
+  const age = Number(p.age || 25);
+  const gender = (p.biological_sex === 'female' || p.biological_sex === 'other' ? p.biological_sex : 'male') as GenderType;
+  const activityLevel = (p.activity_level || 'lightly_active') as ActivityLevel;
+  const dietaryPreference = (p.diet_type || 'vegetarian') as DietaryPreference;
+  const waterIntakeLiters = p.baseline_water_liters
+    ? Number(p.baseline_water_liters)
+    : p.water_goal_ml
+    ? Number(p.water_goal_ml) / 1000
+    : undefined;
+  const sleepHours = p.baseline_sleep_hours ? Number(p.baseline_sleep_hours) : undefined;
+
+  const calculatedPlan = calculatePersonalizedNutrition({
+    goal,
+    currentWeightKg,
+    targetWeightKg,
+    heightCm,
+    age,
+    gender,
+    activityLevel,
+    dietaryPreference,
+    skinType: p.skin_type || undefined,
+    skinConcerns: Array.isArray(p.skin_concerns) ? p.skin_concerns : undefined,
+    waterIntakeLiters,
+    sleepHours,
+  });
+
+  return {
+    goal,
+    customGoal: p.custom_goal || undefined,
+    currentWeightKg,
+    targetWeightKg,
+    heightCm,
+    age,
+    gender,
+    activityLevel,
+    workoutLocation: p.workout_location || undefined,
+    workoutEquipment: Array.isArray(p.workout_equipment) ? p.workout_equipment : undefined,
+    dietaryPreference,
+    language: mapProfileLanguage(p.preferred_language),
+    weightPace: p.weight_pace || undefined,
+    skinType: p.skin_type || undefined,
+    skinConcerns: Array.isArray(p.skin_concerns) ? p.skin_concerns : undefined,
+    waterIntakeLiters,
+    sleepHours,
+    sunscreenHabit: p.sunscreen_habit || undefined,
+    hairConcerns: Array.isArray(p.hair_concerns) ? p.hair_concerns : undefined,
+    hormonalConcerns: Array.isArray(p.hormonal_focus) ? p.hormonal_focus : undefined,
+    calculatedPlan,
+    completedAt: p.updated_at || new Date().toISOString(),
+  };
+}
 
 export function computeProgressMetrics(
   currentSteps: number,
@@ -208,6 +292,7 @@ interface AppContextType {
   // Coach Chat
   chatMessages: ChatMessage[];
   isCoachTyping: boolean;
+  coachStatusLabel: string;
   postCallPlanStatus: {
     callId?: string;
     status: 'idle' | 'generating';
@@ -229,6 +314,16 @@ interface AppContextType {
       per100g?: { calories: number; protein: number; carbs: number; fat: number; fiber: number };
     }>
   ) => Promise<void>;
+  confirmWaterPrompt: (
+    messageId: string,
+    prompt: WaterClarificationPrompt,
+    option: { label: string; amountMl: number }
+  ) => Promise<void>;
+  respondProfileUpdate: (
+    messageId: string,
+    prompt: ProfileUpdatePrompt,
+    confirmed: boolean
+  ) => Promise<void>;
 
   // Audio / Voice Interaction
   isVoiceActive: boolean;
@@ -245,6 +340,7 @@ interface AppContextType {
   logWater: (amountMl?: number) => void;
   setCustomWaterTarget: (ml: number) => Promise<void>;
   resetWaterLogged: () => Promise<void>;
+  logWeight: (weightKg: number) => Promise<void>;
 
   // Scheduled & Incoming LiveKit AI Calls
   activeIncomingCall: ScheduledAICall | null;
@@ -262,6 +358,7 @@ interface AppContextType {
   applyExternallyLoggedSleep: (loggedSleep: LoggedSleepPayload) => Promise<void>;
   applyExternallyLoggedWater: (payload: { addedMl?: number; totalWaterMl?: number; localDate?: string }) => void;
   applyExternallyLoggedWorkout: (payload: { exerciseName: string; durationMinutes: number; caloriesBurned?: number }) => void;
+  applyExternallyRemovedMeal: (mealId: string) => void;
 
   // Live Pedometer & Physical Activity
   pedometerState: PedometerState;
@@ -283,6 +380,13 @@ interface AppContextType {
   // Insights Weekly Steps
   weeklySteps: number[];
 
+  // Cross-device Routine & Coach Sync
+  routineSyncBundle: RoutineSyncStateBundle | null;
+  refreshRoutineSyncState: (todayOverride?: string) => Promise<void>;
+  routineDeepLink: { targetDateIso?: string; cardKind?: string; nonce: number } | null;
+  openRoutineOnDate: (targetDateIso?: string, cardKind?: string) => void;
+  clearRoutineDeepLink: () => void;
+
   // Global HealthFreak Fetching / Loading Screen
   globalLoading: { visible: boolean; message: string; submessage?: string };
   showLoading: (message?: string, submessage?: string) => void;
@@ -303,9 +407,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const fetchedHabitYearsRef = React.useRef<Set<number>>(new Set());
   const lastWaterWriteAtRef = React.useRef<number>(0);
   const lastCloudRefreshAtRef = React.useRef<number>(0);
+  const lastPlanAndChatRefreshAtRef = React.useRef<number>(0);
+  const refreshChatHistoryRef = React.useRef<() => Promise<void>>(async () => {});
   const [userProfileState, setUserProfileState] = useState<UserProfile>(initialUserProfile);
   const [waterLoggedMl, setWaterLoggedMl] = useState<number>(0);
   const [waterTargetMl, setWaterTargetMl] = useState<number>(3200);
+  const [routineSyncBundle, setRoutineSyncBundle] = useState<RoutineSyncStateBundle | null>(null);
+  const [routineDeepLink, setRoutineDeepLink] = useState<{
+    targetDateIso?: string;
+    cardKind?: string;
+    nonce: number;
+  } | null>(null);
+
+  const refreshRoutineSyncState = useCallback(async (todayOverride?: string) => {
+    await routineSyncClient.fetchRoutineSyncState(todayOverride || getLocalDateString()).catch(() => {});
+  }, []);
+
+  const clearRoutineDeepLink = useCallback(() => {
+    setRoutineDeepLink(null);
+  }, []);
   const [globalLoading, setGlobalLoading] = useState<{ visible: boolean; message: string; submessage?: string }>({
     visible: false,
     message: 'Fetching health data...',
@@ -361,8 +481,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     computeProgressMetrics(pedometerService.getState().steps, [])
   );
   const [metricsStatus, setMetricsStatus] = useState<DataSyncStatus>('loading');
+
+  useEffect(() => {
+    return subscribeRoutineSyncUpdates((bundle) => {
+      setRoutineSyncBundle(bundle);
+      if (bundle?.profile) {
+        const nextSkin = bundle.profile.skin_type;
+        const nextDiet = bundle.profile.diet_type;
+        if (nextSkin || nextDiet) {
+          setUserProfileState((prev) => {
+            const curAssessment = prev.surveyAssessment;
+            if (!curAssessment) return prev;
+            const changedSkin = Boolean(nextSkin && nextSkin !== curAssessment.skinType);
+            const changedDiet = Boolean(nextDiet && nextDiet !== curAssessment.dietaryPreference);
+            if (!changedSkin && !changedDiet) return prev;
+            const updated: UserProfile = {
+              ...prev,
+              surveyAssessment: {
+                ...curAssessment,
+                ...(changedSkin ? { skinType: nextSkin as SkinType } : {}),
+                ...(changedDiet ? { dietaryPreference: nextDiet as DietaryPreference } : {}),
+              },
+            };
+            expoSecureStoreAdapter
+              .setItem('HEALTHFREAK_USER_PROFILE', JSON.stringify(updated))
+              .catch(() => {});
+            return updated;
+          });
+        }
+      }
+      const todayKey = bundle?.todayIso || getLocalDateString();
+      const cloudStepsToday = bundle?.stepsByDate?.[todayKey]?.steps || 0;
+      if (cloudStepsToday > 0) {
+        setPedometerState((prev) => {
+          if (cloudStepsToday <= (prev.steps || 0)) return prev;
+          const next = {
+            ...prev,
+            steps: cloudStepsToday,
+            distanceMeters: Math.round(cloudStepsToday * 0.74),
+            calories: Math.round(cloudStepsToday * 0.04),
+          };
+          setActivities((curActs) => {
+            setMetrics(computeProgressMetrics(cloudStepsToday, curActs));
+            return curActs;
+          });
+          return next;
+        });
+      }
+    });
+  }, []);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initialCoachMessages);
   const [isCoachTyping, setIsCoachTyping] = useState<boolean>(false);
+  const [coachStatusLabel, setCoachStatusLabel] = useState<string>('');
   const [postCallPlanStatus, setPostCallPlanStatus] = useState<{
     callId?: string;
     status: 'idle' | 'generating';
@@ -436,7 +606,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const saveMealToDiary = async (meal: MealAnalysisResult) => {
     triggerHaptic('success');
-    const updatedMeal: MealAnalysisResult = { ...meal, status: 'saved' };
+    // Privacy & sync requirement: never persist raw scanned camera photos in diary history
+    const updatedMeal: MealAnalysisResult = {
+      ...meal,
+      imageUri: undefined,
+      status: 'saved',
+    };
 
     setRecentMeals((prev) => {
       const filtered = prev.filter((m) => m.id !== updatedMeal.id);
@@ -462,6 +637,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRecentMeals((prev) => {
       const filtered = prev.filter((m) => m.id !== savedMeal.id);
       const nextMeals = [savedMeal, ...filtered];
+      const totals = recalculateDailyNutrition(nextMeals);
+      setTodaysNutrition((n) => ({
+        ...n,
+        ...totals,
+      }));
+      AppStorage.setTodaysMeals(nextMeals).catch(() => {});
+      return nextMeals;
+    });
+  }, []);
+
+  const applyExternallyRemovedMeal = useCallback((mealId: string) => {
+    if (!mealId) return;
+    setRecentMeals((prev) => {
+      const nextMeals = prev.filter((m) => m.id !== mealId);
       const totals = recalculateDailyNutrition(nextMeals);
       setTodaysNutrition((n) => ({
         ...n,
@@ -523,17 +712,127 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
+  const syncHydratedProfile = useCallback(
+    async (p: any, activeUserId?: string, allowRebuildAssessment: boolean = false) => {
+      if (!p) return;
+      pedometerService.setUserBiometrics(
+        p.height_cm ? Number(p.height_cm) : undefined,
+        p.weight_kg ? Number(p.weight_kg) : undefined,
+        p.biological_sex || undefined
+      );
+
+      if (p.water_goal_ml && Number(p.water_goal_ml) > 0) {
+        const nextTarget = Math.round(Number(p.water_goal_ml));
+        setWaterTargetMl((prev) => {
+          if (prev === nextTarget) return prev;
+          expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_TARGET_ML', String(nextTarget)).catch(() => {});
+          return nextTarget;
+        });
+      }
+
+      const mappedLang = mapProfileLanguage(p.preferred_language);
+      let rebuiltAssessment: UserSurveyAssessment | null = null;
+      if (allowRebuildAssessment) {
+        rebuiltAssessment = buildSurveyAssessmentFromProfileRow(p);
+        if (rebuiltAssessment) {
+          if (activeUserId) {
+            expoSecureStoreAdapter
+              .setItem(`HEALTHFREAK_SURVEY_ASSESSMENT_${activeUserId}`, JSON.stringify(rebuiltAssessment))
+              .catch(() => {});
+            expoSecureStoreAdapter
+              .setItem(`HEALTHFREAK_ONBOARDING_COMPLETED_${activeUserId}`, 'true')
+              .catch(() => {});
+          }
+          setTodaysNutrition((prev) => ({
+            ...prev,
+            caloriesTarget:
+              prev.caloriesTarget !== 2100 ? prev.caloriesTarget : rebuiltAssessment!.calculatedPlan.dailyCalories,
+            proteinTarget:
+              prev.proteinTarget !== 130 ? prev.proteinTarget : rebuiltAssessment!.calculatedPlan.proteinGrams,
+            carbsTarget:
+              prev.carbsTarget !== 220 ? prev.carbsTarget : rebuiltAssessment!.calculatedPlan.carbsGrams,
+            fatTarget:
+              prev.fatTarget !== 65 ? prev.fatTarget : rebuiltAssessment!.calculatedPlan.fatGrams,
+            fiberTarget:
+              prev.fiberTarget !== 35 ? prev.fiberTarget : rebuiltAssessment!.calculatedPlan.fiberGrams,
+          }));
+        }
+      }
+
+      if (p.avatar_url) {
+        expoSecureStoreAdapter.setItem('HEALTHFREAK_ACTIVE_AVATAR', String(p.avatar_url)).catch(() => {});
+        if (activeUserId) {
+          expoSecureStoreAdapter.setItem(`HEALTHFREAK_USER_AVATAR_${activeUserId}`, String(p.avatar_url)).catch(() => {});
+        }
+      }
+
+      setUserProfileState((prev) => ({
+        ...prev,
+        ...(p.name ? { name: p.name } : {}),
+        ...(p.avatar_url ? { avatarUrl: p.avatar_url } : {}),
+        ...(p.goal ? { selectedGoal: p.goal as WellnessGoal } : {}),
+        ...(p.custom_goal
+          ? { goalLabel: p.custom_goal }
+          : rebuiltAssessment?.calculatedPlan?.headline
+          ? { goalLabel: rebuiltAssessment.calculatedPlan.headline }
+          : {}),
+        language: mappedLang,
+        onboardingCompleted: Boolean(p.onboarding_completed) || prev.onboardingCompleted,
+        ...(!prev.surveyAssessment && rebuiltAssessment ? { surveyAssessment: rebuiltAssessment } : {}),
+      }));
+    },
+    []
+  );
+
+  const reconcileCloudWater = useCallback(
+    async (rawCloudWater: any, today: string, targetOverride?: number) => {
+      if (rawCloudWater === undefined || rawCloudWater === null) return;
+      if (Date.now() - lastWaterWriteAtRef.current <= 8000) return;
+
+      const cloudWater = Math.max(0, Math.round(Number(rawCloudWater) || 0));
+      const pendingQueue = await SyncQueue.peek(50).catch(() => []);
+      const hasPendingWater = pendingQueue.some(
+        (evt) => (evt.type === 'water_delta' || evt.type === 'water_reset') && evt.localDate === today
+      );
+      if (hasPendingWater) return;
+
+      const effectiveTarget = targetOverride && targetOverride > 0 ? targetOverride : waterTargetMl;
+      setWaterLoggedMl((prev) => {
+        if (prev === cloudWater) return prev;
+        expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', String(cloudWater)).catch(() => {});
+        expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
+        syncWidgetStateToHomeScreen(cloudWater, effectiveTarget).catch(() => {});
+        syncService.updateImmediateState({ water_ml: cloudWater, water_reset: cloudWater === 0 });
+        return cloudWater;
+      });
+    },
+    [waterTargetMl]
+  );
+
   const refreshTodayDataFromCloud = useCallback(async () => {
     if (!authProfile?.id) return;
     lastCloudRefreshAtRef.current = Date.now();
     try {
+      await Promise.all([
+        MealScannerService.flushPendingMeals().catch(() => {}),
+        syncService.flush().catch(() => {}),
+      ]);
+
       const today = getLocalDateString();
       const hydrateUrl = `${getBackendBaseUrl()}/api/health/hydrate?date=${encodeURIComponent(today)}`;
-      const res = await fetchWithAuth(hydrateUrl);
+      const [res, pendingMealIds] = await Promise.all([
+        fetchWithAuth(hydrateUrl),
+        MealScannerService.getPendingMealIds(),
+        routineSyncClient.fetchRoutineSyncState(today).catch(() => null),
+      ]);
       if (!res.ok) return;
       const json = await res.json();
       const bundle = json?.bundle;
       if (!bundle) return;
+
+      if (bundle.profile) {
+        await syncHydratedProfile(bundle.profile, authProfile.id, !userProfileState.surveyAssessment);
+      }
 
       if (Array.isArray(bundle.todayMeals)) {
         const remoteMeals: MealAnalysisResult[] = bundle.todayMeals.map((m: any) => ({ ...m, status: 'saved' }));
@@ -543,7 +842,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           for (const lm of prev) {
             const lmDate = lm.timestamp ? getLocalDateString(new Date(lm.timestamp)) : today;
             const ageMs = lm.timestamp ? Date.now() - new Date(lm.timestamp).getTime() : Infinity;
-            if (lmDate === today && !byId.has(lm.id) && (lm.status === 'draft' || ageMs < 15000)) {
+            if (
+              lmDate === today &&
+              !byId.has(lm.id) &&
+              (lm.status === 'draft' || pendingMealIds.has(lm.id) || ageMs < 15000)
+            ) {
               byId.set(lm.id, lm);
             }
           }
@@ -557,10 +860,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
-      if (Array.isArray(bundle.sleepLogs)) {
-        await sleepService.hydrateFromRemote(bundle.sleepLogs);
-        setSleepSession(sleepService.getSession());
-        setSleepHistory(sleepService.getHistory());
+      await sleepService.hydrateFromRemote(bundle.sleepLogs || [], bundle.sleepSchedule || null);
+      const unsyncedSleep = sleepService.getMissingRemoteSyncItems(bundle.sleepLogs || []);
+      if (unsyncedSleep.length > 0) {
+        Promise.all(
+          unsyncedSleep.map((s) =>
+            syncService.recordSleep(
+              {
+                bedTime: s.bedTime,
+                wakeTime: s.wakeTime,
+                durationHours: s.durationHours,
+                qualityRating: s.qualityRating,
+              },
+              s.localDate
+            )
+          )
+        )
+          .then(() => syncService.flush())
+          .catch(() => {});
+      }
+      setSleepSession(sleepService.getSession());
+      setSleepHistory(sleepService.getHistory());
+      setSleepScheduleState(sleepService.getScheduleTarget());
+
+      if (bundle.streakState) {
+        const hydratedStreak = await streakService.hydrateFromRemote(bundle.streakState);
+        setUserProfileState((prev) => (prev.streakDays === hydratedStreak ? prev : { ...prev, streakDays: hydratedStreak }));
+      }
+
+      if (Array.isArray(bundle.weeklySnapshots)) {
+        const { StepPersistenceService } = await import('../features/activity/services/stepPersistenceService');
+        for (const snap of bundle.weeklySnapshots) {
+          if (!snap?.local_date) continue;
+          const snapDate = String(snap.local_date).slice(0, 10);
+          if (snapDate === today && Platform.OS === 'android') {
+            const existingToday = await StepPersistenceService.getDailySummary(today);
+            if (existingToday && existingToday.source === 'device') {
+              continue;
+            }
+          }
+          const sSteps = Number(snap.steps || 0);
+          await StepPersistenceService.saveDailySummary(
+            {
+              date: snapDate,
+              steps: sSteps,
+              stepGoal: Number(snap.step_goal || bundle.profile?.step_goal || 10000),
+              distanceMeters: Math.round(sSteps * 0.74),
+              caloriesBurned: Math.round(sSteps * 70 * 0.0005),
+              activeMinutes: Number(snap.active_minutes || 0),
+              source: 'cloud',
+              updatedAt: snap.updated_at || new Date().toISOString(),
+            },
+            Platform.OS === 'web'
+          );
+        }
       }
 
       if (bundle.todaySnapshot) {
@@ -579,17 +932,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         pedometerService.getWeeklyStepsData().then((wData) => setWeeklySteps(wData)).catch(() => {});
 
-        if (Date.now() - lastWaterWriteAtRef.current > 8000 && tSnap.water_ml !== undefined && tSnap.water_ml !== null) {
-          const cloudWater = Math.max(0, Number(tSnap.water_ml) || 0);
-          setWaterLoggedMl((prev) => {
-            if (prev === cloudWater) return prev;
-            expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', cloudWater.toString()).catch(() => {});
-            expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
-            syncWidgetStateToHomeScreen(cloudWater, waterTargetMl).catch(() => {});
-            syncService.updateImmediateState({ water_ml: cloudWater, water_reset: cloudWater === 0 });
-            return cloudWater;
-          });
-        }
+        await reconcileCloudWater(
+          tSnap.water_ml,
+          today,
+          bundle.profile?.water_goal_ml ? Number(bundle.profile.water_goal_ml) : undefined
+        );
 
         if (tSnap.mood) {
           setUserProfileState((prev) =>
@@ -629,7 +976,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
     } catch {}
-  }, [authProfile?.id, waterTargetMl]);
+  }, [authProfile?.id, reconcileCloudWater, syncHydratedProfile, userProfileState.surveyAssessment]);
 
   // Listen for live meal/sleep updates logged during phone calls
   useEffect(() => {
@@ -699,6 +1046,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveModalState(null);
     }
     setActiveTabState(tab);
+    if (tab === 'plan') {
+      refreshRoutineSyncState().catch(() => {});
+    }
   };
 
   const setActiveModal = (modal: ModalType) => {
@@ -763,6 +1113,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setWaterTargetMl(ml);
     await expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_TARGET_ML', ml.toString());
     syncWidgetStateToHomeScreen(waterLoggedMl, ml).catch(() => {});
+    syncService.recordWaterGoal(ml, today).then(() => syncService.flush()).catch(() => {});
+    fetchWithAuth(`${getBackendBaseUrl()}/api/profile/onboarding`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ water_goal_ml: ml }),
+    }).catch(() => {});
     if (activeId) {
       ActivitySyncService.syncDailyWater(activeId, waterLoggedMl, ml, today).catch(() => {});
     }
@@ -781,6 +1137,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (activeId) {
       ActivitySyncService.syncDailyWater(activeId, 0, waterTargetMl, today).catch(() => {});
     }
+  };
+
+  const logWeight = async (rawWeightKg: number) => {
+    const cleanWeight = +Math.max(25, Math.min(300, rawWeightKg)).toFixed(1);
+    const today = getLocalDateString();
+    const activeId = userProfile.id || authProfile?.id;
+    triggerHaptic('success');
+
+    setUserProfileState((prev) => {
+      const updatedAssessment = prev.surveyAssessment
+        ? { ...prev.surveyAssessment, currentWeightKg: cleanWeight }
+        : undefined;
+      const next = {
+        ...prev,
+        ...(updatedAssessment ? { surveyAssessment: updatedAssessment } : {}),
+      };
+      expoSecureStoreAdapter.setItem('HEALTHFREAK_USER_PROFILE', JSON.stringify(next)).catch(() => {});
+      if (updatedAssessment && activeId) {
+        expoSecureStoreAdapter
+          .setItem(`HEALTHFREAK_SURVEY_ASSESSMENT_${activeId}`, JSON.stringify(updatedAssessment))
+          .catch(() => {});
+      }
+      return next;
+    });
+
+    pedometerService.setUserBiometrics(
+      userProfile.surveyAssessment?.heightCm,
+      cleanWeight,
+      userProfile.surveyAssessment?.gender
+    );
+    syncService.recordWeight(cleanWeight, today).then(() => syncService.flush()).catch(() => {});
   };
 
   const syncSurveyAssessmentToBackend = async (assessment: UserSurveyAssessment): Promise<boolean> => {
@@ -1532,6 +1919,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const mealClarification = m.mealClarification || localMatch?.mealClarification;
             const loggedMeal = m.loggedMeal || localMatch?.loggedMeal;
             const loggedSleep = m.loggedSleep || localMatch?.loggedSleep;
+            const waterPrompt = m.waterPrompt || localMatch?.waterPrompt;
+            const profileUpdatePrompt = m.profileUpdatePrompt || localMatch?.profileUpdatePrompt;
+            const loggedWater = m.loggedWater || localMatch?.loggedWater;
+            const removedMeal = m.removedMeal || localMatch?.removedMeal;
             let actionLink = m.actionLink || localMatch?.actionLink;
             const suggestions =
               Array.isArray(m.suggestions) && m.suggestions.length > 0
@@ -1583,6 +1974,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...(mealClarification ? { mealClarification } : {}),
               ...(loggedMeal ? { loggedMeal } : {}),
               ...(loggedSleep ? { loggedSleep } : {}),
+              ...(waterPrompt ? { waterPrompt } : {}),
+              ...(profileUpdatePrompt ? { profileUpdatePrompt } : {}),
+              ...(loggedWater ? { loggedWater } : {}),
+              ...(removedMeal ? { removedMeal } : {}),
               ...(actionLink ? { actionLink } : {}),
               ...(suggestions ? { suggestions } : {}),
             };
@@ -1613,6 +2008,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               const mealClarification = rm.mealClarification || live?.mealClarification;
               const loggedMeal = rm.loggedMeal || live?.loggedMeal;
               const loggedSleep = rm.loggedSleep || live?.loggedSleep;
+              const waterPrompt = rm.waterPrompt || live?.waterPrompt;
+              const profileUpdatePrompt = rm.profileUpdatePrompt || live?.profileUpdatePrompt;
+              const loggedWater = rm.loggedWater || live?.loggedWater;
+              const removedMeal = rm.removedMeal || live?.removedMeal;
               const actionLink = rm.actionLink || live?.actionLink;
               const suggestions = rm.suggestions?.length ? rm.suggestions : live?.suggestions;
               return {
@@ -1623,6 +2022,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ...(mealClarification ? { mealClarification } : {}),
                 ...(loggedMeal ? { loggedMeal } : {}),
                 ...(loggedSleep ? { loggedSleep } : {}),
+                ...(waterPrompt ? { waterPrompt } : {}),
+                ...(profileUpdatePrompt ? { profileUpdatePrompt } : {}),
+                ...(loggedWater ? { loggedWater } : {}),
+                ...(removedMeal ? { removedMeal } : {}),
                 ...(actionLink ? { actionLink } : {}),
                 ...(suggestions ? { suggestions } : {}),
               };
@@ -1784,6 +2187,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (hydrateRes.ok && !isCancelled) {
             const hydrateData = await hydrateRes.json();
             const bundle = hydrateData?.bundle;
+            const pendingMealIds = await MealScannerService.getPendingMealIds();
 
             if (bundle) {
               // 1. Hydrate Meals & Macros
@@ -1798,7 +2202,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 const byId = new Map<string, MealAnalysisResult>();
                 for (const rm of remoteMeals) byId.set(rm.id, { ...rm, status: 'saved' });
                 for (const lm of todayLocalMeals) {
-                  if (!byId.has(lm.id)) byId.set(lm.id, { ...lm, status: 'saved' });
+                  if (!byId.has(lm.id) && pendingMealIds.has(lm.id)) {
+                    byId.set(lm.id, { ...lm, status: 'saved' });
+                  }
                 }
 
                 const mergedMeals = Array.from(byId.values()).sort(
@@ -1814,26 +2220,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 AppStorage.setTodaysMeals(mergedMeals).catch(() => {});
               }
 
-              // 2. Hydrate Today's Steps, 7-day Step History & Biometrics
+              // 2. Hydrate Biometrics, Onboarding Goal, Survey Targets, Avatar & Water Goal
               if (bundle.profile) {
-                const p = bundle.profile;
-                pedometerService.setUserBiometrics(
-                  p.height_cm ? Number(p.height_cm) : undefined,
-                  p.weight_kg ? Number(p.weight_kg) : undefined,
-                  p.biological_sex || undefined
-                );
-                if (p.water_goal_ml && Number(p.water_goal_ml) > 0) {
-                  const targetMl = Number(p.water_goal_ml);
-                  setWaterTargetMl(targetMl);
-                  expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_TARGET_ML', String(targetMl)).catch(() => {});
-                }
-                if (p.goal || p.onboarding_completed) {
-                  setUserProfileState((prev) => ({
-                    ...prev,
-                    selectedGoal: p.goal || prev.selectedGoal,
-                    onboardingCompleted: Boolean(p.onboarding_completed) || prev.onboardingCompleted,
-                  }));
-                }
+                await syncHydratedProfile(bundle.profile, activeUserId, !raw);
               }
 
               if (Array.isArray(bundle.weeklySnapshots)) {
@@ -1848,16 +2237,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     }
                   }
                   const sSteps = Number(snap.steps || 0);
-                  await StepPersistenceService.saveDailySummary({
-                    date: snapDate,
-                    steps: sSteps,
-                    stepGoal: Number(snap.step_goal || 10000),
-                    distanceMeters: Math.round(sSteps * 0.74),
-                    caloriesBurned: Math.round(sSteps * 70 * 0.0005),
-                    activeMinutes: Number(snap.active_minutes || 0),
-                    source: 'cloud',
-                    updatedAt: snap.updated_at || new Date().toISOString(),
-                  });
+                  await StepPersistenceService.saveDailySummary(
+                    {
+                      date: snapDate,
+                      steps: sSteps,
+                      stepGoal: Number(snap.step_goal || 10000),
+                      distanceMeters: Math.round(sSteps * 0.74),
+                      caloriesBurned: Math.round(sSteps * 70 * 0.0005),
+                      activeMinutes: Number(snap.active_minutes || 0),
+                      source: 'cloud',
+                      updatedAt: snap.updated_at || new Date().toISOString(),
+                    },
+                    Platform.OS === 'web'
+                  );
                 }
               }
 
@@ -1875,19 +2267,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   cloudLongestIdle
                 );
 
-                // Hydrate Water Logged (keep highest between local widget, storage, and cloud)
-                const rawLocalWater = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED').catch(() => null);
-                const savedWaterDate = await expoSecureStoreAdapter.getItem('HEALTHFREAK_WATER_LOGGED_DATE').catch(() => null);
-                const localWater = savedWaterDate === today && rawLocalWater ? parseInt(rawLocalWater, 10) || 0 : 0;
-                const cloudWater = Number(tSnap.water_ml || 0);
-                const effectiveWater = Math.max(localWater, cloudWater);
-                if (effectiveWater > 0) {
-                  setWaterLoggedMl(effectiveWater);
-                  expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED', String(effectiveWater)).catch(() => {});
-                  expoSecureStoreAdapter.setItem('HEALTHFREAK_WATER_LOGGED_DATE', today).catch(() => {});
-                  syncWidgetStateToHomeScreen(effectiveWater, Number(bundle.profile?.water_goal_ml || waterTargetMl)).catch(() => {});
-                  syncService.updateImmediateState({ water_ml: effectiveWater });
-                }
+                await reconcileCloudWater(
+                  tSnap.water_ml,
+                  today,
+                  bundle.profile?.water_goal_ml ? Number(bundle.profile.water_goal_ml) : undefined
+                );
 
                 // Hydrate Mood Check-in
                 if (tSnap.mood) {
@@ -1911,12 +2295,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 if (!isCancelled) setWeeklySteps(wData);
               }).catch(() => {});
 
-              // 3. Hydrate Sleep History & Today Sleep Session
-              if (Array.isArray(bundle.sleepLogs) && bundle.sleepLogs.length > 0) {
-                await sleepService.hydrateFromRemote(bundle.sleepLogs);
-                setSleepSession(sleepService.getSession());
-                setSleepHistory(sleepService.getHistory());
-              }
+              // 3. Hydrate Sleep History, Today Sleep Session & Schedule
+              await sleepService.hydrateFromRemote(bundle.sleepLogs || [], bundle.sleepSchedule || null);
+              setSleepSession(sleepService.getSession());
+              setSleepHistory(sleepService.getHistory());
+              setSleepScheduleState(sleepService.getScheduleTarget());
 
               // 4. Hydrate Streak Days
               if (bundle.streakState) {
@@ -1968,21 +2351,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           console.warn('[AppContext] Cloud hydration fallback:', hydErr?.message);
         }
 
-        // Push current today's steps & flush outbox now that auth session & hydration completed
+        // Push current today's steps (native hardware only) & flush outbox now that auth session & hydration completed
         try {
-          const summary = await pedometerService.getCurrentTodaySummary();
-          const isNativeHardware = Platform.OS === 'android' && summary?.trackingEngine === 'hardware' && summary.steps > 0;
-          if (summary && (summary.steps > 0 || summary.idleMinutesToday > 0)) {
-            await syncService.recordSteps(
-              summary.steps,
-              summary.stepGoal,
-              summary.date,
-              summary.idleMinutesToday,
-              summary.longestIdleMinutes,
-              isNativeHardware
-                ? { forceAuthoritative: true, activeMinutes: summary.activeMinutes }
-                : undefined
-            );
+          if (Platform.OS !== 'web') {
+            const summary = await pedometerService.getCurrentTodaySummary();
+            const isNativeHardware = Platform.OS === 'android' && summary?.trackingEngine === 'hardware' && summary.steps > 0;
+            if (summary && (summary.steps > 0 || summary.idleMinutesToday > 0)) {
+              await syncService.recordSteps(
+                summary.steps,
+                summary.stepGoal,
+                summary.date,
+                summary.idleMinutesToday,
+                summary.longestIdleMinutes,
+                isNativeHardware
+                  ? { forceAuthoritative: true, activeMinutes: summary.activeMinutes }
+                  : undefined
+              );
+            }
           }
           await syncService.flush();
         } catch {}
@@ -2046,6 +2431,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           console.warn('[AppContext] Error syncing widget state on foreground:', e);
         }
 
+        // Resync local water & SPF notification triggers on app resume so Android Doze won't miss queued alerts
+        resyncWaterReminderNotifications().catch(() => {});
+        resyncSpfReminderNotifications().catch(() => {});
+
         // Cross-check permanently stored images with database on foreground resume
         syncMediaWithDatabase().catch(() => {});
 
@@ -2053,27 +2442,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pedometerService.refreshBatteryOptimizationStatus().catch(() => {});
         const activeId = userProfile.id || authProfile?.id;
         if (activeId) {
-          try {
-            const summary = await pedometerService.getCurrentTodaySummary();
-            const isNativeHardware =
-              Platform.OS === 'android' && summary?.trackingEngine === 'hardware' && summary.steps > 0;
-            if (summary && (summary.steps > 0 || summary.idleMinutesToday > 0)) {
-              await syncService.recordSteps(
-                summary.steps,
-                summary.stepGoal,
-                summary.date,
-                summary.idleMinutesToday,
-                summary.longestIdleMinutes,
-                isNativeHardware
-                  ? { forceAuthoritative: true, activeMinutes: summary.activeMinutes }
-                  : undefined
-              );
-            }
-          } catch {}
-          await syncService.flush().catch(() => {});
-          HealthSyncService.syncDailySnapshot(activeId).catch(() => {});
+          if (Platform.OS !== 'web') {
+            try {
+              const summary = await pedometerService.getCurrentTodaySummary();
+              const isNativeHardware =
+                Platform.OS === 'android' && summary?.trackingEngine === 'hardware' && summary.steps > 0;
+              if (summary && (summary.steps > 0 || summary.idleMinutesToday > 0)) {
+                await syncService.recordSteps(
+                  summary.steps,
+                  summary.stepGoal,
+                  summary.date,
+                  summary.idleMinutesToday,
+                  summary.longestIdleMinutes,
+                  isNativeHardware
+                    ? { forceAuthoritative: true, activeMinutes: summary.activeMinutes }
+                    : undefined
+                );
+              }
+            } catch {}
+          }
           if (Date.now() - lastCloudRefreshAtRef.current > 8000) {
-            refreshTodayDataFromCloud().catch(() => {});
+            await refreshTodayDataFromCloud().catch(() => {});
+          }
+          if (Date.now() - lastPlanAndChatRefreshAtRef.current > 45000) {
+            lastPlanAndChatRefreshAtRef.current = Date.now();
+            fetchActivePlan().catch(() => {});
+            refreshChatHistoryRef.current().catch(() => {});
           }
         }
       }
@@ -2085,8 +2479,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let webInterval: ReturnType<typeof setInterval> | null = null;
     const handleWebFocus = () => {
       if (Date.now() - lastCloudRefreshAtRef.current > 8000) {
-        syncService.flush().catch(() => {});
         refreshTodayDataFromCloud().catch(() => {});
+        routineSyncClient.fetchRoutineSyncState(getLocalDateString()).catch(() => {});
+      }
+      if (Date.now() - lastPlanAndChatRefreshAtRef.current > 45000) {
+        lastPlanAndChatRefreshAtRef.current = Date.now();
+        fetchActivePlan().catch(() => {});
+        refreshChatHistoryRef.current().catch(() => {});
       }
     };
     const handleVisibilityChange = () => {
@@ -2105,6 +2504,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (Date.now() - lastCloudRefreshAtRef.current > 20000) {
             refreshTodayDataFromCloud().catch(() => {});
           }
+          if (Date.now() - lastPlanAndChatRefreshAtRef.current > 45000) {
+            lastPlanAndChatRefreshAtRef.current = Date.now();
+            fetchActivePlan().catch(() => {});
+            refreshChatHistoryRef.current().catch(() => {});
+          }
         }
       }, 25000);
     }
@@ -2119,7 +2523,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (webInterval) clearInterval(webInterval);
     };
-  }, [userProfile.id, authProfile?.id, waterTargetMl, refreshTodayDataFromCloud]);
+  }, [userProfile.id, authProfile?.id, waterTargetMl, refreshTodayDataFromCloud, fetchActivePlan]);
 
 
   const setUserMood = (mood: CheckInMood) => {
@@ -2302,6 +2706,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return next;
     });
     setIsCoachTyping(true);
+    setCoachStatusLabel('');
 
     const coachMsgId = `msg_coach_${Date.now()}_${randSuffix}`;
     let accumulatedCoachText = '';
@@ -2327,6 +2732,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const activeName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
       const effectiveUserId = userProfile.id || '';
 
+      const liveActivityContext = {
+        todaySteps: todaySummary?.steps || todaySummary?.todaySteps || 0,
+        stepGoal: todaySummary?.stepGoal || 8000,
+        distanceMeters: todaySummary?.distanceMeters || 0,
+        caloriesBurned: todaySummary?.caloriesBurned || 0,
+        activeMinutes: todaySummary?.activeMinutes || 0,
+        todayWaterMl: waterLoggedMl,
+        recentSleep: sleepService
+          .getWeeklySleepData()
+          .filter((item) => item.durationMinutes > 0)
+          .map((item) => ({
+            date: item.date,
+            durationMinutes: item.durationMinutes,
+            bedtimeIso: item.bedtimeIso || undefined,
+            wakeTimeIso: item.wakeTimeIso || undefined,
+          })),
+        mood: userProfile.currentMood || 'balanced',
+      };
+
       await streamHealthCoachAI({
         message: trimmed,
         userId: effectiveUserId,
@@ -2334,13 +2758,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         history: historyForRequest,
         userMessageId: userMsg.id,
         coachMessageId: coachMsgId,
-        activityContext: {
-          todaySteps: todaySummary?.steps || todaySummary?.todaySteps || 0,
-          stepGoal: todaySummary?.stepGoal || 8000,
-          distanceMeters: todaySummary?.distanceMeters || 0,
-          caloriesBurned: todaySummary?.caloriesBurned || 0,
-          activeMinutes: todaySummary?.activeMinutes || 0,
-          mood: userProfile.currentMood || 'balanced',
+        activityContext: liveActivityContext,
+        onStatus: (label) => {
+          setCoachStatusLabel(label);
+        },
+        onRoutinePatch: (patch) => {
+          routineSyncClient.applyOptimisticRoutinePatch(patch);
         },
         onTextDelta: (delta) => {
           accumulatedCoachText += delta;
@@ -2351,13 +2774,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         onComplete: (res) => {
           const finalReplyText = (res.fullText || accumulatedCoachText).trim();
           const finalSuggestions: string[] = [];
-          const finalActionLink = res.workoutActivity
-            ? {
-                type: 'open_workout' as const,
-                label: 'Start Guided Workout',
-                workoutId: res.workoutActivity.id,
-              }
-            : undefined;
+          const finalActionLink =
+            res.actionLink ||
+            (res.workoutActivity
+              ? {
+                  type: 'open_workout' as const,
+                  label: 'Start Guided Workout',
+                  workoutId: res.workoutActivity.id,
+                }
+              : undefined);
           const completedAtIso = new Date().toISOString();
 
           if (res.workoutActivity) {
@@ -2369,6 +2794,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           if (res.loggedSleep) {
             applyExternallyLoggedSleep(res.loggedSleep).catch(() => {});
+          }
+          if (res.loggedWater) {
+            applyExternallyLoggedWater(res.loggedWater);
+          }
+          if (res.removedMeal?.id) {
+            applyExternallyRemovedMeal(res.removedMeal.id);
+          }
+          if (res.routinePatch) {
+            routineSyncClient.applyOptimisticRoutinePatch(res.routinePatch);
+          }
+          if (res.routineSyncNeeded) {
+            refreshRoutineSyncState().catch(() => {});
           }
           setChatMessages((prev) => {
             const next = prev.map((m) =>
@@ -2383,6 +2820,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     mealClarification: res.mealClarification,
                     loggedMeal: res.loggedMeal,
                     loggedSleep: res.loggedSleep,
+                    waterPrompt: res.waterPrompt,
+                    profileUpdatePrompt: res.profileUpdatePrompt,
+                    loggedWater: res.loggedWater,
+                    removedMeal: res.removedMeal,
                     actionLink: finalActionLink || m.actionLink,
                     suggestions: finalSuggestions,
                   }
@@ -2403,11 +2844,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               mealClarification: res.mealClarification,
               loggedMeal: res.loggedMeal,
               loggedSleep: res.loggedSleep,
+              waterPrompt: res.waterPrompt,
+              profileUpdatePrompt: res.profileUpdatePrompt,
+              loggedWater: res.loggedWater,
+              removedMeal: res.removedMeal,
               actionLink: finalActionLink,
               suggestions: finalSuggestions,
             }).catch(() => {});
           }
           setIsCoachTyping(false);
+          setCoachStatusLabel('');
           triggerHaptic('selection');
         },
       });
@@ -2422,14 +2868,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let fallbackClarification: MealClarificationData | undefined;
       let fallbackLoggedMeal: MealAnalysisResult | undefined;
       let fallbackLoggedSleep: LoggedSleepPayload | undefined;
+      let fallbackWaterPrompt: WaterClarificationPrompt | undefined;
+      let fallbackProfilePrompt: ProfileUpdatePrompt | undefined;
+      let fallbackRemovedMeal: RemovedMealPayload | undefined;
+      let fallbackActionLinkDirect: ChatMessage['actionLink'] | undefined;
 
       if (!fallbackText) {
         try {
+          let fallbackSteps: any = null;
+          try {
+            fallbackSteps = pedometerService.getState?.() || null;
+          } catch {}
           const directRes = await askHealthCoachAI(
             trimmed,
             firstName,
             [],
-            { mood: userProfile.currentMood || 'balanced' },
+            {
+              todaySteps: fallbackSteps?.steps || fallbackSteps?.todaySteps || 0,
+              stepGoal: fallbackSteps?.stepGoal || 8000,
+              todayWaterMl: waterLoggedMl,
+              recentSleep: sleepService
+                .getWeeklySleepData()
+                .filter((item) => item.durationMinutes > 0)
+                .map((item) => ({
+                  date: item.date,
+                  durationMinutes: item.durationMinutes,
+                  bedtimeIso: item.bedtimeIso || undefined,
+                  wakeTimeIso: item.wakeTimeIso || undefined,
+                })),
+              mood: userProfile.currentMood || 'balanced',
+            },
             userProfile.id || '',
             historyForRequest,
             undefined,
@@ -2444,6 +2912,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             fallbackClarification = directRes.mealClarification;
             fallbackLoggedMeal = directRes.loggedMeal;
             fallbackLoggedSleep = directRes.loggedSleep;
+            fallbackWaterPrompt = directRes.waterPrompt;
+            fallbackProfilePrompt = directRes.profileUpdatePrompt;
+            fallbackRemovedMeal = directRes.removedMeal;
+            fallbackActionLinkDirect = directRes.actionLink;
             if (directRes.workoutActivity) {
               openWorkoutActivity(directRes.workoutActivity, false);
               syncChatWorkoutMessages(directRes.workoutActivity);
@@ -2454,18 +2926,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (directRes.loggedSleep) {
               applyExternallyLoggedSleep(directRes.loggedSleep).catch(() => {});
             }
+            if (directRes.loggedWater) {
+              applyExternallyLoggedWater(directRes.loggedWater);
+            }
+            if (directRes.removedMeal?.id) {
+              applyExternallyRemovedMeal(directRes.removedMeal.id);
+            }
+            if (directRes.routinePatch) {
+              routineSyncClient.applyOptimisticRoutinePatch(directRes.routinePatch);
+            }
+            if (directRes.routineSyncNeeded) {
+              refreshRoutineSyncState().catch(() => {});
+            }
           }
         } catch {}
       }
 
       const fallbackIso = new Date().toISOString();
-      const fallbackActionLink = fallbackWorkout
-        ? {
-            type: 'open_workout' as const,
-            label: 'Start Guided Workout',
-            workoutId: fallbackWorkout.id,
-          }
-        : undefined;
+      const fallbackActionLink =
+        fallbackActionLinkDirect ||
+        (fallbackWorkout
+          ? {
+              type: 'open_workout' as const,
+              label: 'Start Guided Workout',
+              workoutId: fallbackWorkout.id,
+            }
+          : undefined);
 
       setChatMessages((prev) => {
         const next = prev.map((m) =>
@@ -2482,6 +2968,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 mealClarification: fallbackClarification,
                 loggedMeal: fallbackLoggedMeal,
                 loggedSleep: fallbackLoggedSleep,
+                waterPrompt: fallbackWaterPrompt,
+                profileUpdatePrompt: fallbackProfilePrompt,
+                removedMeal: fallbackRemovedMeal,
                 actionLink: fallbackActionLink || m.actionLink,
                 suggestions: fallbackSuggestions,
               }
@@ -2502,11 +2991,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           mealClarification: fallbackClarification,
           loggedMeal: fallbackLoggedMeal,
           loggedSleep: fallbackLoggedSleep,
+          waterPrompt: fallbackWaterPrompt,
+          profileUpdatePrompt: fallbackProfilePrompt,
+          removedMeal: fallbackRemovedMeal,
           actionLink: fallbackActionLink,
           suggestions: fallbackSuggestions,
         }).catch(() => {});
       }
       setIsCoachTyping(false);
+      setCoachStatusLabel('');
       triggerHaptic('selection');
     }
   };
@@ -2616,6 +3109,76 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  const confirmWaterPrompt = async (
+    messageId: string,
+    prompt: WaterClarificationPrompt,
+    option: { label: string; amountMl: number }
+  ): Promise<void> => {
+    triggerHaptic('success');
+    const serverRes = await confirmWaterPromptApi({
+      amountMl: option.amountMl,
+      localDate: prompt.localDate,
+      messageId,
+      optionLabel: option.label,
+    });
+    const addedMl = serverRes?.addedMl ?? option.amountMl;
+    applyExternallyLoggedWater({
+      addedMl,
+      totalWaterMl: serverRes?.totalWaterMl,
+      localDate: serverRes?.localDate || prompt.localDate,
+    });
+    const updatedPrompt: WaterClarificationPrompt = {
+      ...prompt,
+      status: 'logged',
+      loggedMl: addedMl,
+      chosenLabel: option.label,
+    };
+    setChatMessages((prev) => {
+      const next = prev.map((m) =>
+        m.id === messageId ? { ...m, waterPrompt: updatedPrompt } : m
+      );
+      AppStorage.setChatMessages(next).catch(() => {});
+      return next;
+    });
+  };
+
+  const respondProfileUpdate = async (
+    messageId: string,
+    prompt: ProfileUpdatePrompt,
+    confirmed: boolean
+  ): Promise<void> => {
+    triggerHaptic('selection');
+    await confirmProfileUpdateApi({
+      field: prompt.field,
+      value: prompt.proposedValue,
+      confirmed,
+      messageId,
+    });
+
+    if (confirmed && userProfile.surveyAssessment) {
+      const nextAssessment = { ...userProfile.surveyAssessment };
+      if (prompt.field === 'diet_type') {
+        nextAssessment.dietaryPreference = prompt.proposedValue as DietaryPreference;
+      } else if (prompt.field === 'skin_type') {
+        nextAssessment.skinType = prompt.proposedValue as SkinType;
+      }
+      updateUserProfile({ surveyAssessment: nextAssessment });
+      refreshRoutineSyncState().catch(() => {});
+    }
+
+    const updatedPrompt: ProfileUpdatePrompt = {
+      ...prompt,
+      status: confirmed ? 'confirmed' : 'declined',
+    };
+    setChatMessages((prev) => {
+      const next = prev.map((m) =>
+        m.id === messageId ? { ...m, profileUpdatePrompt: updatedPrompt } : m
+      );
+      AppStorage.setChatMessages(next).catch(() => {});
+      return next;
+    });
+  };
+
   const resetAll = async () => {
     if (isVoiceActive) {
       voiceClient.endSession();
@@ -2699,6 +3262,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     triggerHaptic('success');
     const { session: sess, summaryText } = await sleepService.wakeUp();
     setSleepSession(sess);
+    setSleepHistory(sleepService.getHistory());
 
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const userFirstName = userProfile.name?.trim() ? userProfile.name.split(' ')[0] : '';
@@ -2849,6 +3413,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ...(m.mealClarification ? { mealClarification: m.mealClarification } : {}),
             ...(m.loggedMeal ? { loggedMeal: m.loggedMeal } : {}),
             ...(m.loggedSleep ? { loggedSleep: m.loggedSleep } : {}),
+            ...(m.waterPrompt ? { waterPrompt: m.waterPrompt } : {}),
+            ...(m.profileUpdatePrompt ? { profileUpdatePrompt: m.profileUpdatePrompt } : {}),
+            ...(m.loggedWater ? { loggedWater: m.loggedWater } : {}),
+            ...(m.removedMeal ? { removedMeal: m.removedMeal } : {}),
             ...(actionLink ? { actionLink } : {}),
             ...(Array.isArray(m.suggestions) && m.suggestions.length > 0 ? { suggestions: m.suggestions } : {}),
           };
@@ -2892,6 +3460,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     } catch {}
   }, []);
+
+  useEffect(() => {
+    refreshChatHistoryRef.current = refreshChatHistoryFromCloud;
+  }, [refreshChatHistoryFromCloud]);
 
   const startPostCallPlanPolling = useCallback(
     (callId?: string) => {
@@ -2991,6 +3563,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTimeout(() => {
       refreshTodayDataFromCloud().catch(() => {});
       refreshChatHistoryFromCloud().catch(() => {});
+      refreshRoutineSyncState().catch(() => {});
       fetchActivePlan().catch(() => {});
     }, 350);
   };
@@ -3023,6 +3596,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const effectiveUserId = userProfile.id || '';
     NotificationService.init(effectiveUserId);
+    resyncWaterReminderNotifications().catch(() => {});
+    resyncSpfReminderNotifications().catch(() => {});
 
     const unsubscribe = NotificationService.listenForIncomingCalls(async ({ callId, roomName, topic, language }) => {
       if (activeIncomingCall || activeLiveKitCall) return;
@@ -3235,11 +3810,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateMealPortion,
         chatMessages,
         isCoachTyping,
+        coachStatusLabel,
         postCallPlanStatus,
         refreshChatHistoryFromCloud,
         sendChatMessage,
         logRecommendedMeal,
         confirmMealClarification,
+        confirmWaterPrompt,
+        respondProfileUpdate,
         isVoiceActive,
         setIsVoiceActive,
         triggerHaptic,
@@ -3250,6 +3828,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logWater,
         setCustomWaterTarget,
         resetWaterLogged,
+        logWeight,
         activeIncomingCall,
         activeLiveKitCall,
         isLiveKitCallMinimized,
@@ -3265,6 +3844,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyExternallyLoggedSleep,
         applyExternallyLoggedWater,
         applyExternallyLoggedWorkout,
+        applyExternallyRemovedMeal,
         pedometerState,
         addSimulatedSteps,
         resetPedometerSteps,
@@ -3279,6 +3859,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dismissAutoSleep,
         updateSleepSchedule,
         weeklySteps,
+        routineSyncBundle,
+        refreshRoutineSyncState,
+        routineDeepLink,
+        openRoutineOnDate: (targetDateIso?: string, cardKind?: string) => {
+          setRoutineDeepLink({ targetDateIso, cardKind, nonce: Date.now() });
+          setActiveModalState(null);
+          setActiveTabState('plan');
+          routineSyncClient.fetchRoutineSyncState(getLocalDateString()).catch(() => {});
+        },
+        clearRoutineDeepLink,
         globalLoading,
         showLoading,
         hideLoading,

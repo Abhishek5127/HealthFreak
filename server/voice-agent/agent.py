@@ -175,8 +175,10 @@ def _build_instructions(context_pack: Optional[ContextPack] = None, is_anonymous
         "Workouts: NEVER invent exercise plans verbally; call `suggest_workout` whenever user asks for a workout right now, or confirm briefly that you will send their workout/diet plan in Coach Chat right after the call.\n"
         "Meals & Diet Plans: If the user asks for a diet chart, meal suggestions, or workout plan to be sent after/during the call ('chat me bhej dena', 'send me a diet plan'), warmly confirm in 1 short sentence that you will prepare and send their personalized plan in chat right after the call ends, factoring in their situation and recent intake — NEVER recite long food lists or repetitive dal-chawal plans aloud, and NEVER call `log_meal` for suggested or future meals.\n"
         "Tools: `log_meal` (ONLY when the user explicitly says they ALREADY ATE/DRANK food; NEVER log un-eaten or recommended meals; if it returns NEEDS_CLARIFICATION ask that exact short question), "
-        "`log_sleep` (all sleep times/hours — NEVER call log_workout for sleep), `log_water`, `log_workout` (exercise only), "
+        "`log_sleep` (ONLY when user asks to log/update sleep — NEVER call log_workout for sleep), `log_water` (asks size if ambiguous like '2 bottles'), `log_workout` (exercise only), "
         "`suggest_workout` (immediate workout routines & body-part plans), `create_plan_draft` (full multi-week routine draft), "
+        "`query_progress_analytics` (ON-DEMAND scoped summary for day/week/30-day/weight_week — analyze what the user failed & could have done better, never just read numbers), "
+        "`update_routine_plan` (change tomorrow/today workouts, boost strength, change breakfast/daily meals, non-veg requests, weekly plan, log km -> steps, backfill 7d coffee, swap microbiome foods like walnuts, log period start, update skin type, or remove mistakenly logged meal; past planned dates cannot be edited), "
         "`resolve_issue`, `record_issue`, `end_call` (when user wants to hang up or says goodbye).\n"
         "Safety: For red-flag symptoms (chest pain, breathing trouble, fainting) tell them to call 112 right now. Never alter medications or diagnose."
     )
@@ -1010,42 +1012,6 @@ class OnboardingRuntime:
                 if is_en
                 else f"बस {len(missing)} सवाल बाकी हैं — "
             )
-        partial = self.partial_values.get(cur.id) or {}
-        if cur.id == "q23" and partial:
-            if "equipment" in partial and "space" not in partial:
-                return prefix + (
-                    "Got it — and is your workout space small, medium, or large?"
-                    if is_en
-                    else "समझ गया — और आपकी workout जगह small, medium या large है?"
-                )
-            if "space" in partial and "equipment" not in partial:
-                return prefix + (
-                    "Got it — what workout equipment do you have at home, or none?"
-                    if is_en
-                    else "समझ गया — आपके पास workout का क्या सामान है, या कोई equipment नहीं?"
-                )
-        if cur.id == "q18" and partial:
-            has_cups = "caffeine_cups_per_day" in partial
-            if "pending_cups_raw" in partial and not has_cups:
-                return prefix + (
-                    "Got it — is that per day or per week?"
-                    if is_en
-                    else "समझ गया — ये रोज़ का है या हफ्ते का?"
-                )
-            if has_cups and "sugar_intake" not in partial:
-                return prefix + (
-                    "Got it — how much sugar do you take with it: none, low, moderate, or high?"
-                    if is_en
-                    else "समझ गया — इसके साथ sugar कितनी लेते हैं: none, low, moderate या high?"
-                )
-        if cur.id == "q27" and partial:
-            has_times = bool(partial.get("bed_time") and partial.get("wake_time"))
-            if has_times and "quality" not in partial:
-                return prefix + (
-                    "Got your sleep times — is your sleep quality good, average, or poor?"
-                    if is_en
-                    else "सोने-जागने का समय मिल गया — आपकी नींद good, average, या poor रहती है?"
-                )
         return prefix + (cur.short_prompt if is_en else cur.short_prompt_hi)
 
 
@@ -1303,7 +1269,7 @@ class OnboardingCoachAgent(_BaseCoachAgent):
 
     @function_tool
     async def end_call(self, context: RunContext) -> Optional[str]:
-        """End the onboarding call ONLY when all 19 mandatory questions are valid or user explicitly asked to stop."""
+        """End the onboarding call ONLY when all 4 mandatory questions are valid or user explicitly asked to stop."""
         rt: Optional[OnboardingRuntime] = getattr(self.coach_state, "onboarding_runtime", None)
         if rt is not None:
             missing = rt.missing_question_ids()
@@ -1368,7 +1334,7 @@ class OnboardingCoachAgent(_BaseCoachAgent):
     async def submit_answer(
         self,
         context: RunContext,
-        question_id: Annotated[str, Field(description="Question ID e.g. q01..q30")],
+        question_id: Annotated[str, Field(description="Question ID: q01, q02, q05, or q11")],
         value_json: Annotated[str, Field(description="JSON-encoded structured value (or plain string for q01) extracted from user's speech")],
         evidence: Annotated[str, Field(description="Exact short quote of the user's own words from their latest utterance")],
         confirmed: Annotated[str, Field(description="Pass 'true' ONLY if user just confirmed a read-back; pass 'false' otherwise")] = "false",
@@ -1632,6 +1598,15 @@ class NormalCoachAgent(_BaseCoachAgent):
                 async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
                     if resp.status == 200:
                         data = await resp.json()
+                        if data.get("needsWaterClarification") and data.get("waterPrompt"):
+                            asyncio.create_task(
+                                _publish_ui_event(
+                                    self.coach_state,
+                                    "water_prompt",
+                                    {"waterPrompt": data["waterPrompt"]},
+                                )
+                            )
+                            return str(data.get("message") or "Ask user what bottle size they drank so they can tap Log in the app.")
                         asyncio.create_task(
                             _publish_ui_event(
                                 self.coach_state,
@@ -1921,6 +1896,125 @@ class NormalCoachAgent(_BaseCoachAgent):
         except Exception as err:
             logger.error(f"Exception creating plan draft: {err}")
             return "Server से connect नहीं हो पाया plan draft save करने के लिए।"
+
+    @function_tool
+    async def query_progress_analytics(
+        self,
+        context: RunContext,
+        period: Annotated[str, Field(description="Scope: 'day', 'week', 'month', or 'weight_week'")] = "week",
+        target_date: Annotated[str, Field(description="Optional date hint like 'yesterday', '2026-12-25', or empty for today/recent")] = "",
+        focus: Annotated[str, Field(description="Optional focus: 'overall', 'weight', 'sleep', 'nutrition', 'steps'")] = "overall",
+    ) -> str:
+        """Fetches ONLY the requested day, 7-day week, 30-day month, or weekly weight change on-demand and explains failures + next improvement."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return "Error: Call session ID missing."
+
+        backend_url = _get_backend_url()
+        path = "/api/coach/query-progress"
+        body_dict = {
+            "period": period,
+            "target_date": target_date,
+            "focus": focus,
+        }
+        body_bytes = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        summary = data.get("summary") or {}
+                        text = summary.get("coachingSummaryText") or "No detailed records found for that window yet."
+                        return f"ANALYTICS RESULT: {text} Explain the biggest misses/failures and 1 concrete fix clearly in 2-3 spoken sentences (do not read robotic tables)."
+                    err_txt = await resp.text()
+                    logger.warning(f"query_progress_analytics HTTP {resp.status}: {err_txt}")
+                    return "Could not load summary analytics right now."
+        except Exception as err:
+            logger.error(f"Exception querying progress analytics: {err}")
+            return "Could not reach server to fetch analytics."
+
+    @function_tool
+    async def update_routine_plan(
+        self,
+        context: RunContext,
+        action_type: Annotated[str, Field(description="One of: 'update_workout', 'boost_workout', 'update_meals', 'generate_weekly_plan', 'remove_logged_meal', 'log_distance_steps', 'backfill_coffee_week', 'swap_microbiome_food', 'track_period', 'update_skin_type', 'switch_diet_profile'")],
+        target_date: Annotated[str, Field(description="Target date word ('today', 'tomorrow', 'yesterday', weekday, or YYYY-MM-DD); empty defaults to today")] = "",
+        details: Annotated[str, Field(description="Specific request details (e.g. 'focus on abs', '2 cups', 'didn't mean to log pizza', 'dry skin')")] = "",
+        slot: Annotated[str, Field(description="Optional meal slot for 'update_meals': 'breakfast', 'lunch', 'dinner', 'snack', or 'full_day'")] = "full_day",
+        distance_km: Annotated[float, Field(description="Distance in km for 'log_distance_steps'")] = 0.0,
+        is_running: Annotated[bool, Field(description="True if running/jogging instead of walking")] = False,
+        original_food: Annotated[str, Field(description="Ingredient user lacks for 'swap_microbiome_food', e.g. 'walnuts'")] = "",
+        replacement_food: Annotated[str, Field(description="Optional explicit replacement ingredient")] = "",
+        skin_type: Annotated[str, Field(description="For 'update_skin_type': 'dry', 'oily', 'combination', 'sensitive', or 'normal'")] = "",
+        diet_override: Annotated[str, Field(description="For non-veg meals request without overwriting profile immediately: 'non_vegetarian'")] = "",
+    ) -> str:
+        """Executes live Routine updates (tomorrow/today workouts, strength boost, breakfast/daily meal swaps, weekly plan, log km->steps, 7d coffee backfill, microbiome swaps, period tracking, skin type, or remove erroneously logged food)."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return "Error: Call session ID missing."
+
+        backend_url = _get_backend_url()
+        path = "/api/coach/routine-action"
+        body_dict: Dict[str, Any] = {
+            "action_type": action_type,
+            "target_date": target_date,
+            "details": details,
+            "slot": slot,
+            "is_running": bool(is_running),
+        }
+        if distance_km and distance_km > 0:
+            body_dict["distance_km"] = float(distance_km)
+        if original_food:
+            body_dict["original_food"] = original_food
+        if replacement_food:
+            body_dict["replacement_food"] = replacement_food
+        if skin_type:
+            body_dict["skin_type"] = skin_type
+        if diet_override:
+            body_dict["diet_override"] = diet_override
+
+        body_bytes = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        if data.get("pastDateBlocked"):
+                            return "BLOCKED: Meal plans and workout plans for a past date cannot be changed — explain gently in 1-2 short sentences while letting them know past food/steps/weight logs can still be updated."
+                        if data.get("workoutActivity"):
+                            asyncio.create_task(
+                                _publish_ui_event(self.coach_state, "workout_activity", {"workoutActivity": data["workoutActivity"]})
+                            )
+                        if data.get("removedMeal"):
+                            asyncio.create_task(
+                                _publish_ui_event(self.coach_state, "removed_meal", {"removedMeal": data["removedMeal"]})
+                            )
+                        if data.get("profileUpdatePrompt"):
+                            asyncio.create_task(
+                                _publish_ui_event(self.coach_state, "profile_update_prompt", {"profileUpdatePrompt": data["profileUpdatePrompt"]})
+                            )
+                        if data.get("routineSyncNeeded"):
+                            asyncio.create_task(
+                                _publish_ui_event(
+                                    self.coach_state,
+                                    "routine_sync_updated",
+                                    {"actionLink": data.get("actionLink")},
+                                )
+                            )
+                        directive = str(data.get("promptDirective") or "Routine updated cleanly in the app.")
+                        return f"{directive} Confirm warmly in 1-2 short spoken sentences."
+                    err_txt = await resp.text()
+                    logger.warning(f"update_routine_plan HTTP {resp.status}: {err_txt}")
+                    return "Routine action note saved, let's check it in chat."
+        except Exception as err:
+            logger.error(f"Exception updating routine plan: {err}")
+            return "Could not connect to server to update routine."
 
     @function_tool
     async def end_call(self, context: RunContext) -> Optional[str]:

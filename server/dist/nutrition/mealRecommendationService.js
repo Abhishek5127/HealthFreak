@@ -64,10 +64,14 @@ class MealRecommendationService {
      * location, diet type, allergies, food source, budget, and conversation request.
      */
     static async generateMealRecommendation(params) {
-        const slotScope = detectRequestedMealSlot(params.userMessage);
+        const slotScope = params.slotOverride || detectRequestedMealSlot(params.userMessage);
         const assembled = await masterPlanService_js_1.MasterPlanService.assembleUserContext(params.userId);
         const { vars, healthProfile, serverTargets, nutritionState } = assembled;
-        const desiredCount = slotScope === 'full_day' ? '3 to 4 balanced daily meals (breakfast, lunch, snack, dinner)' : `1 to 2 distinct ${slotScope} options`;
+        const effectiveDiet = params.dietOverride || vars.DIETARY_PREFERENCE;
+        const targetDishCount = params.requestedCount || (slotScope === 'full_day' ? 6 : 2);
+        const desiredCount = slotScope === 'full_day'
+            ? `${targetDishCount} varied daily meals covering breakfast, lunch, pre/evening snack, dinner, and recovery/light option`
+            : `${targetDishCount} distinct ${slotScope} options`;
         const slotTimeHint = slotScope === 'breakfast'
             ? '08:30 AM'
             : slotScope === 'lunch'
@@ -90,7 +94,7 @@ ${params.callSituationContext ? `Situation & preferences mentioned on call: ${pa
 User profile:
 - Goal: ${vars.PRIMARY_GOAL} (${vars.GOAL_DETAIL})
 - Region: ${vars.CITY !== 'Unknown' ? vars.CITY + ', ' : ''}${vars.COUNTRY} | Currency: ${vars.CURRENCY}
-- Diet type: ${vars.DIETARY_PREFERENCE}
+- Diet type: ${effectiveDiet} (STRICTLY adhere; NO non-veg items unless diet is non_vegetarian/eggetarian/pescatarian)
 - Allergies & intolerances (STRICT EXCLUDE): ${vars.ALLERGIES_AND_INTOLERANCES}
 - Disliked foods: ${vars.FOOD_EXCLUSIONS}
 - Food source: ${vars.FOOD_SOURCE} | Budget: ${vars.FOOD_BUDGET}
@@ -98,12 +102,13 @@ User profile:
 - Language for meal text: ${vars.COACH_LANGUAGE}
 - Daily targets: ${serverTargets.daily_calories} kcal total daily, ${serverTargets.protein_g}g daily protein, ${serverTargets.fiber_g}g fiber
 
-BODY NUTRITIONAL STATE & INTAKE ANALYSIS (CRITICAL):
+BODY NUTRITIONAL & TRAINING RECOVERY ANALYSIS (CRITICAL):
 - What the body ALREADY has today & recently: ${nutritionState.bodyAlreadyHasSummary}
+- Recent training load & muscles trained: ${nutritionState.recentTraining?.recoveryNeedSummary || 'General daily movement'}
 - Remaining needed today: ${nutritionState.remainingToday.calories} kcal | ${nutritionState.remainingToday.proteinG}g protein | ${nutritionState.remainingToday.carbsG}g carbs | ${nutritionState.remainingToday.fatG}g fat | ${nutritionState.remainingToday.fiberG}g fiber | ${nutritionState.remainingToday.waterMl} ml water
 - What user has been eating too much / repeatedly: ${nutritionState.eatingTooMuchSummary}
 - What body NEEDS RIGHT NOW + WHY: ${nutritionState.bodyNeedsSummary}
-- DO NOT REPEAT THESE FOODS: ${nutritionState.foodsToAvoidRepeating.join(', ') || 'dal chawal, khichdi'}
+- DO NOT REPEAT THESE FOODS: ${[...nutritionState.foodsToAvoidRepeating, ...(params.excludeDishes || [])].join(', ') || 'dal chawal, khichdi'}
 
 MANDATORY VARIETY & REASONING RULES:
 1. ${explicitWantsDal ? 'User explicitly asked for this dish style.' : 'NEVER suggest Dal Chawal, Dal Tadka with Rice, or plain Khichdi. Rotate varied regional options matching their diet & budget (e.g. Paneer Bhurji, Sprouted Moong Chilla/Salad, Besan Chilla, Chole/Rajma Bowl, Idli-Sambhar, Vegetable Upma + Curd, Masala Oats + Peanut Butter, or Eggs/Chicken/Fish if non-veg/egg).'}
@@ -197,13 +202,15 @@ Return strict JSON:
         const guarded = masterPlanService_js_1.MasterPlanService.applyIfctUsdaMealGuard({
             rawMealPlan: rawAi ? { plan_title: rawAi.title, meals: rawAi.meals } : null,
             healthProfile,
-            dietType: vars.DIETARY_PREFERENCE,
+            dietType: effectiveDiet,
             primaryGoal: vars.PRIMARY_GOAL,
             country: vars.COUNTRY,
             mealTimings: vars.MEAL_TIMINGS,
             serverTargets,
             safetyNotes,
-            avoidRepeatingFoods: explicitWantsDal ? [] : nutritionState.foodsToAvoidRepeating,
+            avoidRepeatingFoods: explicitWantsDal
+                ? params.excludeDishes || []
+                : [...nutritionState.foodsToAvoidRepeating, ...(params.excludeDishes || [])],
             bodyNeedReason: nutritionState.headlineReason,
         });
         const guardedMeals = guarded?.meals || [];
@@ -211,9 +218,9 @@ Return strict JSON:
             ? guardedMeals.filter((m) => String(m.meal_type || '').toLowerCase().includes(slotScope))
             : guardedMeals;
         const selectedMeals = slotMatches.length > 0
-            ? slotMatches.slice(0, slotScope === 'full_day' ? 4 : 2)
-            : guardedMeals.slice(0, slotScope === 'full_day' ? 4 : 1);
-        const finalMeals = selectedMeals.map((m, idx) => ({
+            ? slotMatches.slice(0, slotScope === 'full_day' ? targetDishCount : 2)
+            : guardedMeals.slice(0, slotScope === 'full_day' ? targetDishCount : 1);
+        const finalMealsRaw = selectedMeals.map((m, idx) => ({
             id: m.meal_id || `rec_meal_${idx + 1}`,
             mealType: slotScope !== 'full_day' ? slotScope : m.meal_type || 'meal',
             suggestedTime: m.suggested_time || slotTimeHint,
@@ -233,6 +240,62 @@ Return strict JSON:
             substitutions: m.substitutions || [],
             tags: m.tags || [],
         }));
+        const wantsFruitsExplicitly = /\b(fruit|fruits|papaya|apple|banana|berry|berries|pomegranate|guava|orange|kiwi|melon)\b/i.test(`${params.userMessage} ${historySnippet}`);
+        const hasFruitDishAlready = finalMealsRaw.some((m) => /\b(fruit|papaya|apple|banana|berry|berries|pomegranate|guava|orange|kiwi|melon)\b/i.test(`${m.name} ${(m.ingredients || []).map((i) => i.name).join(' ')}`));
+        let finalMeals = finalMealsRaw;
+        if (wantsFruitsExplicitly && !hasFruitDishAlready) {
+            const fallbackFruitDishes = [
+                {
+                    id: `fruit_bowl_${(0, crypto_1.randomUUID)().slice(0, 6)}`,
+                    mealType: 'snack',
+                    suggestedTime: '11:00 AM',
+                    name: 'Papaya, Pomegranate & Chia Bowl',
+                    description: 'Fresh digestive-enzyme papaya chunks with antioxidant pomegranate arils and soaked chia.',
+                    cuisine: 'Fresh Fruit Bowl',
+                    servings: 1,
+                    prepTimeMinutes: 5,
+                    calories: 165,
+                    proteinGrams: 4,
+                    carbsGrams: 34,
+                    fatGrams: 3,
+                    fiberGrams: 7,
+                    ingredients: [
+                        { name: 'Ripe Papaya', quantity: 150, unit: 'g', verified_source: 'IFCT_2017_OR_USDA' },
+                        { name: 'Pomegranate Arils', quantity: 60, unit: 'g', verified_source: 'IFCT_2017_OR_USDA' },
+                        { name: 'Chia Seeds', quantity: 10, unit: 'g', verified_source: 'IFCT_2017_OR_USDA' },
+                    ],
+                    instructions: ['Dice fresh papaya, scatter pomegranate arils and soaked chia seeds with a squeeze of lime.'],
+                    whyChosen: 'Adds natural enzymes, soluble fiber, vitamin C, and clean micronutrients to today’s routine.',
+                    substitutions: ['Guava + Kiwi Bowl'],
+                    tags: ['Fresh Fruit', 'Fiber Rich'],
+                },
+                {
+                    id: `fruit_apple_oats_${(0, crypto_1.randomUUID)().slice(0, 6)}`,
+                    mealType: 'breakfast',
+                    suggestedTime: '08:30 AM',
+                    name: 'Apple Cinnamon & Curd Bowl',
+                    description: 'Crisp sliced apple & seasonal berries layered with thick probiotic curd and pumpkin seeds.',
+                    cuisine: 'Balanced Breakfast',
+                    servings: 1,
+                    prepTimeMinutes: 5,
+                    calories: 235,
+                    proteinGrams: 11,
+                    carbsGrams: 32,
+                    fatGrams: 7,
+                    fiberGrams: 6,
+                    ingredients: [
+                        { name: 'Red Apple', quantity: 140, unit: 'g', verified_source: 'IFCT_2017_OR_USDA' },
+                        { name: 'Curd / Greek Yogurt', quantity: 130, unit: 'g', verified_source: 'IFCT_2017_OR_USDA' },
+                        { name: 'Pumpkin Seeds', quantity: 12, unit: 'g', verified_source: 'IFCT_2017_OR_USDA' },
+                    ],
+                    instructions: ['Slice apple thin, fold over whipped curd with cinnamon and pumpkin seeds.'],
+                    whyChosen: 'Pairs pectin fiber from apple with probiotics and steady protein without glycemic spikes.',
+                    substitutions: ['Pear + Curd Bowl'],
+                    tags: ['Fruit Forward', 'Gut Friendly'],
+                },
+            ];
+            finalMeals = [...fallbackFruitDishes, ...finalMealsRaw].slice(0, targetDishCount);
+        }
         const totalCal = finalMeals.reduce((s, m) => s + m.calories, 0);
         const totalP = parseFloat(finalMeals.reduce((s, m) => s + m.proteinGrams, 0).toFixed(1));
         const totalC = parseFloat(finalMeals.reduce((s, m) => s + m.carbsGrams, 0).toFixed(1));
@@ -248,7 +311,7 @@ Return strict JSON:
                 nutritionState.headlineReason ||
                 `${finalMeals.length} ${finalMeals.length === 1 ? 'meal' : 'meals'} verified for your goals & ${vars.DIETARY_PREFERENCE} diet`),
             goal: vars.PRIMARY_GOAL,
-            dietType: vars.DIETARY_PREFERENCE,
+            dietType: effectiveDiet,
             locationContext: `${vars.CITY !== 'Unknown' ? vars.CITY + ', ' : ''}${vars.COUNTRY}`,
             totalCalories: totalCal,
             totalProteinGrams: totalP,

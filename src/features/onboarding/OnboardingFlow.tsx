@@ -482,18 +482,7 @@ export const OnboardingFlow: React.FC = () => {
 
                     {/* Full-width 16:9 Illustration (Full Natural Height) */}
                     <View style={styles.goalImageContainer}>
-                      <ActivityIndicator
-                        size="small"
-                        color={Colors.forestGreenLight}
-                        style={styles.imageLoaderPlaceholder}
-                      />
-                      <ExpoImage
-                        source={g.image}
-                        style={styles.goalImage}
-                        contentFit="cover"
-                        cachePolicy="memory-disk"
-                        transition={200}
-                      />
+                      <GoalMediaImage source={g.image} style={styles.goalImage} />
                     </View>
                   </Pressable>
                 );
@@ -1181,18 +1170,7 @@ export const OnboardingFlow: React.FC = () => {
                       </Text>
 
                       <View style={styles.goalImageContainer}>
-                        <ActivityIndicator
-                          size="small"
-                          color={Colors.forestGreenLight}
-                          style={styles.imageLoaderPlaceholder}
-                        />
-                        <ExpoImage
-                          source={item.image}
-                          style={styles.goalImage}
-                          contentFit="cover"
-                          cachePolicy="memory-disk"
-                          transition={200}
-                        />
+                        <GoalMediaImage source={item.image} style={styles.goalImage} />
                       </View>
                     </Pressable>
                   );
@@ -1581,12 +1559,14 @@ const styles = StyleSheet.create({
     left: '50%',
     marginTop: -10,
     marginLeft: -10,
-    zIndex: 1,
+    zIndex: 2,
+    pointerEvents: 'none',
   },
   goalImage: {
     width: '100%',
     height: '100%',
     borderRadius: 14,
+    zIndex: 1,
   },
   noneOfTheAboveCard: {
     backgroundColor: '#1E2320',
@@ -2140,5 +2120,49 @@ const styles = StyleSheet.create({
   },
 });
 
+function GoalMediaImage({
+  source,
+  style,
+}: {
+  source: any;
+  style: any;
+}) {
+  const sourceKey =
+    typeof source === 'number'
+      ? `asset:${source}`
+      : typeof source === 'object' && source?.uri
+      ? String(source.uri)
+      : 'none';
+  const isLocalAsset = typeof source === 'number' || sourceKey === 'none';
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const loaded = isLocalAsset || loadedKey === sourceKey;
 
-// test commnet
+  useEffect(() => {
+    if (isLocalAsset || loadedKey === sourceKey) return;
+    // Safety release so transient ExpoImage cache hits never leave a spinner overlaid.
+    const timeoutId = setTimeout(() => setLoadedKey(sourceKey), 6000);
+    return () => clearTimeout(timeoutId);
+  }, [sourceKey, isLocalAsset, loadedKey]);
+
+  return (
+    <>
+      <ExpoImage
+        source={source}
+        style={style}
+        contentFit="cover"
+        cachePolicy="memory-disk"
+        transition={200}
+        onLoad={() => setLoadedKey(sourceKey)}
+        onLoadEnd={() => setLoadedKey(sourceKey)}
+        onError={() => setLoadedKey(sourceKey)}
+      />
+      {!loaded && (
+        <ActivityIndicator
+          size="small"
+          color={Colors.forestGreenLight}
+          style={styles.imageLoaderPlaceholder}
+        />
+      )}
+    </>
+  );
+}

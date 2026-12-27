@@ -71,6 +71,8 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     applyExternallyLoggedSleep,
     applyExternallyLoggedWater,
     applyExternallyLoggedWorkout,
+    applyExternallyRemovedMeal,
+    refreshRoutineSyncState,
   } = useApp();
   const [sessionState, setSessionState] = useState<VoiceSessionState>(voiceClient.getState());
   const [lkState, setLkState] = useState<LiveKitCallState>(livekitVoiceClient.getState());
@@ -99,6 +101,8 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const applySleepRef = useRef(applyExternallyLoggedSleep);
   const applyWaterRef = useRef(applyExternallyLoggedWater);
   const applyWorkoutRef = useRef(applyExternallyLoggedWorkout);
+  const applyRemovedMealRef = useRef(applyExternallyRemovedMeal);
+  const refreshRoutineRef = useRef(refreshRoutineSyncState);
   useEffect(() => {
     onCallEndedRef.current = onCallEnded;
     openWorkoutActivityRef.current = openWorkoutActivity;
@@ -107,6 +111,8 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     applySleepRef.current = applyExternallyLoggedSleep;
     applyWaterRef.current = applyExternallyLoggedWater;
     applyWorkoutRef.current = applyExternallyLoggedWorkout;
+    applyRemovedMealRef.current = applyExternallyRemovedMeal;
+    refreshRoutineRef.current = refreshRoutineSyncState;
   }, [
     onCallEnded,
     openWorkoutActivity,
@@ -115,6 +121,8 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     applyExternallyLoggedSleep,
     applyExternallyLoggedWater,
     applyExternallyLoggedWorkout,
+    applyExternallyRemovedMeal,
+    refreshRoutineSyncState,
   ]);
 
   // Primary: Connect genuine LiveKit WebRTC when token + native WebRTC exist;
@@ -192,10 +200,16 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
           applyWorkoutRef.current(ev.workout);
         }
         fetchActivePlanRef.current().catch(() => {});
+      } else if (ev.type === 'removed_meal' && ev.removedMeal?.id) {
+        applyRemovedMealRef.current(ev.removedMeal.id);
+        refreshRoutineRef.current().catch(() => {});
+      } else if (ev.type === 'routine_sync_updated') {
+        refreshRoutineRef.current().catch(() => {});
+        fetchActivePlanRef.current().catch(() => {});
       } else if (ev.type === 'onboarding_progress') {
         setOnboardingProgress({
           answeredCount: Number(ev.answeredCount ?? 0),
-          totalQuestions: Number(ev.totalQuestions ?? 19),
+          totalQuestions: Number(ev.totalQuestions ?? 4),
           remainingCount: Number(ev.remainingCount ?? 0),
           completed: Boolean(ev.completed),
         });

@@ -335,10 +335,6 @@ export async function processCallExtraction(
              ON CONFLICT (id) DO UPDATE SET diet_type = EXCLUDED.diet_type, updated_at = NOW();`,
             [userId, dietFact.value]
           );
-          await pool.query(
-            `UPDATE health_profiles SET diet_type = $2, updated_at = NOW() WHERE user_id = $1;`,
-            [userId, dietFact.value]
-          ).catch(() => {});
           CoachContextService.invalidateUserCache(userId);
         }
       } catch (err: any) {
