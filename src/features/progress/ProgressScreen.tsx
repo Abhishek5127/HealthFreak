@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,14 +9,6 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, {
-  Easing,
-  runOnJS,
-  useAnimatedScrollHandler,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
-import { FileText, Flame } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
 import { Typography } from '../../theme/typography';
 import { StepSummary } from '../activity/types/pedometer.types';
@@ -29,29 +20,29 @@ import {
   type WeightLogsMap,
 } from '../../services/weightRoutineStorage';
 import {
-  PROGRESS_CARD_ORDER,
-  PROGRESS_CARD_TILT_DEGREES,
-  PROGRESS_HORIZONS,
   buildProgressAnalytics,
-  type ProgressCardKind,
   type ProgressHorizon,
 } from './progressAnalytics';
 import {
-  ActivityStepsProgressCard,
-  AnimatedProgressDeckCard,
-  ConsistencyProgressCard,
-  HydrationProgressCard,
-  LabVaultProgressCard,
-  NutritionProgressCard,
-  SleepProgressCard,
-  WeightTrajectoryProgressCard,
+  ActivityTrendCard,
+  BiomarkerPairRow,
+  HeroConsistencyCard,
+  LabReportsVaultBanner,
+  NutritionInsightsCard,
+  ProgressSectionHeading,
+  SleepRecoveryCard,
+  WeightTrendCard,
 } from './components/ProgressVisualCards';
 
-const AnimatedScrollView = Animated.ScrollView;
+const RANGE_PILLS: { id: ProgressHorizon; label: string }[] = [
+  { id: '7d', label: '7D' },
+  { id: '14d', label: '14D' },
+  { id: '30d', label: '30D' },
+];
 
 export const ProgressScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
-  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const { width: winWidth } = useWindowDimensions();
 
   const {
     userProfile,
@@ -81,17 +72,8 @@ export const ProgressScreen: React.FC = () => {
   } = useApp();
 
   const [horizonId, setHorizonId] = useState<ProgressHorizon>('7d');
-  const [expandedCardKind, setExpandedCardKind] = useState<ProgressCardKind | null>(null);
-  const [expandedIdx, setExpandedIdx] = useState<number>(0);
   const [stepHistoryByDate, setStepHistoryByDate] = useState<Record<string, StepSummary>>({});
   const [weightLogsMap, setWeightLogsMap] = useState<WeightLogsMap>({});
-
-  const scrollRef = useRef<any>(null);
-  const horizonStripRef = useRef<React.ElementRef<typeof ScrollView> | null>(null);
-  const horizonLayoutsRef = useRef<Record<string, { x: number; width: number }>>({});
-  const isCollapsingRef = useRef<boolean>(false);
-  const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const expandLockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const actualTodayIso = useMemo(
     () => currentLocalDate || new Date().toISOString().slice(0, 10),
@@ -118,26 +100,10 @@ export const ProgressScreen: React.FC = () => {
     void refreshRoutineSyncState(actualTodayIso);
   }, [actualTodayIso, fetchHabitHistoryForYear, refreshRoutineSyncState]);
 
-  const frameWidth = Math.min(404, winWidth);
-  const frameHeight = Platform.OS === 'web' ? Math.min(856, winHeight) : winHeight;
-  const cardWidth = Math.min(290, Math.max(252, Math.round(frameWidth * 0.74)));
-  const cardHeight = Math.min(260, Math.max(204, Math.round(frameHeight * 0.3)));
-  const cardGap = 24;
-  const cardStep = cardHeight + cardGap;
-  const expandedHeight = Math.max(304, Math.round(cardHeight * 1.38));
-  const expandedExtra = expandedHeight - cardHeight;
-  const expandedLiftY = Math.round(expandedExtra * 0.2) - 10;
-  const pushDownPx = Math.round(expandedExtra * 0.92) + 28;
-  const topPad = 14;
-  const tabBarClearance = Math.max(insets.bottom, 12) + 86;
-  const bottomPad = Math.max(240, Math.round(frameHeight - cardHeight - topPad - 20)) + tabBarClearance;
-
-  const scrollY = useSharedValue<number>(0);
-  const expandProgress = useSharedValue<number>(0);
-  const expandedAnchorSv = useSharedValue<number>(0);
-  const expandedAnchorYSv = useSharedValue<number>(0);
-  const isExpandedSv = useSharedValue<number>(0);
-  const collapseTriggeredSv = useSharedValue<number>(0);
+  const containerWidth = Math.min(480, winWidth);
+  const horizontalPad = 18;
+  const contentWidth = Math.max(280, containerWidth - horizontalPad * 2);
+  const halfCardWidth = Math.floor((contentWidth - 12) / 2);
 
   const analytics = useMemo(
     () =>
@@ -181,119 +147,6 @@ export const ProgressScreen: React.FC = () => {
     ]
   );
 
-  const collapseExpandedCard = useCallback(() => {
-    if (isCollapsingRef.current || expandedCardKind === null) return;
-    isCollapsingRef.current = true;
-    if (expandLockTimerRef.current) {
-      clearTimeout(expandLockTimerRef.current);
-      expandLockTimerRef.current = null;
-    }
-    isExpandedSv.set(0);
-
-    expandProgress.set(
-      withTiming(0, {
-        duration: 420,
-        easing: Easing.bezier(0.22, 1, 0.36, 1),
-      })
-    );
-
-    if (collapseTimerRef.current) clearTimeout(collapseTimerRef.current);
-    collapseTimerRef.current = setTimeout(() => {
-      setExpandedCardKind(null);
-      isCollapsingRef.current = false;
-    }, 430);
-  }, [expandProgress, expandedCardKind, isExpandedSv]);
-
-  useEffect(() => {
-    return () => {
-      if (collapseTimerRef.current) clearTimeout(collapseTimerRef.current);
-      if (expandLockTimerRef.current) clearTimeout(expandLockTimerRef.current);
-    };
-  }, []);
-
-  const handleCardPress = useCallback(
-    (kind: ProgressCardKind, idx: number) => {
-      if (isCollapsingRef.current) return;
-      if (expandedCardKind === kind && expandedIdx === idx) {
-        collapseExpandedCard();
-        return;
-      }
-
-      if (collapseTimerRef.current) clearTimeout(collapseTimerRef.current);
-      if (expandLockTimerRef.current) clearTimeout(expandLockTimerRef.current);
-      const anchorY = idx * cardStep;
-      expandedAnchorSv.set(idx);
-      expandedAnchorYSv.set(anchorY);
-      collapseTriggeredSv.set(0);
-      isExpandedSv.set(0);
-
-      setExpandedIdx(idx);
-      setExpandedCardKind(kind);
-      scrollRef.current?.scrollTo?.({ y: anchorY, animated: true });
-
-      expandProgress.set(
-        withTiming(1, {
-          duration: 500,
-          easing: Easing.bezier(0.22, 1, 0.36, 1),
-        })
-      );
-
-      expandLockTimerRef.current = setTimeout(() => {
-        isExpandedSv.set(1);
-      }, 320);
-    },
-    [
-      cardStep,
-      collapseExpandedCard,
-      collapseTriggeredSv,
-      expandProgress,
-      expandedAnchorSv,
-      expandedAnchorYSv,
-      expandedCardKind,
-      expandedIdx,
-      isExpandedSv,
-    ]
-  );
-
-  const scrollHandler = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      const y = event.contentOffset.y;
-      scrollY.value = y;
-      if (isExpandedSv.value === 1 && collapseTriggeredSv.value === 0) {
-        if (Math.abs(y - expandedAnchorYSv.value) > 16) {
-          collapseTriggeredSv.set(1);
-          runOnJS(collapseExpandedCard)();
-        }
-      }
-    },
-  });
-
-  const handleWebWheel = useCallback(
-    (event: { nativeEvent?: { deltaY?: number }; deltaY?: number }) => {
-      if (expandedCardKind === null || isCollapsingRef.current) return;
-      const dy = event?.nativeEvent?.deltaY ?? event?.deltaY ?? 0;
-      if (Math.abs(dy) > 10) {
-        collapseExpandedCard();
-      }
-    },
-    [collapseExpandedCard, expandedCardKind]
-  );
-
-  const handleSelectHorizon = useCallback(
-    (nextHorizon: ProgressHorizon) => {
-      if (expandedCardKind !== null) {
-        collapseExpandedCard();
-      }
-      setHorizonId(nextHorizon);
-      const layout = horizonLayoutsRef.current[nextHorizon];
-      if (layout && horizonStripRef.current) {
-        const targetX = Math.max(0, layout.x - Math.round((frameWidth - layout.width) / 2));
-        horizonStripRef.current.scrollTo({ x: targetX, animated: true });
-      }
-    },
-    [collapseExpandedCard, expandedCardKind, frameWidth]
-  );
-
   const handleSaveWeight = useCallback(
     (weightKg: number) => {
       const nextMap: WeightLogsMap = { ...weightLogsMap, [actualTodayIso]: weightKg };
@@ -308,14 +161,14 @@ export const ProgressScreen: React.FC = () => {
   const handleCoachReview = useCallback(() => {
     setActiveTab('coach');
     sendChatMessage(
-      `Analyze my last ${analytics.horizon.days} days of progress (${analytics.dateRangeLabel}) across workouts, sleep, nutrition, steps, and tell me what I missed and what to tighten.`
+      `Analyze my last ${analytics.horizon.days} days of progress (${analytics.dateRangeLabel}) across workouts, sleep, nutrition, steps, and tell me what I missed and what to improve.`
     );
   }, [analytics.dateRangeLabel, analytics.horizon.days, sendChatMessage, setActiveTab]);
 
   const handleOpenFoodDiary = useCallback(() => {
-    const firstLoggedWithDetails = analytics.nutrition.topFoods.find((f) => Boolean(f.mealRef))?.mealRef;
-    if (firstLoggedWithDetails) {
-      openMealResult(firstLoggedWithDetails);
+    const firstWithDetails = analytics.nutrition.topFoods.find((f) => Boolean(f.mealRef))?.mealRef;
+    if (firstWithDetails) {
+      openMealResult(firstWithDetails);
     } else if (recentMeals.length > 0 && recentMeals[0]) {
       openMealResult(recentMeals[0]);
     } else {
@@ -323,322 +176,175 @@ export const ProgressScreen: React.FC = () => {
     }
   }, [analytics.nutrition.topFoods, openMealResult, openMealScanner, recentMeals]);
 
-  const renderCardBody = (kind: ProgressCardKind, idx: number) => {
-    const isExpanded = expandedCardKind === kind && expandedIdx === idx;
-    switch (kind) {
-      case 'consistency':
-        return (
-          <ConsistencyProgressCard
-            data={analytics}
-            isExpanded={isExpanded}
-            onAskCoach={handleCoachReview}
-          />
-        );
-      case 'activity':
-        return (
-          <ActivityStepsProgressCard
-            width={cardWidth}
-            data={analytics}
-            isExpanded={isExpanded}
-            onOpenDetailedLog={() => setActiveModal('activity_detail')}
-          />
-        );
-      case 'sleep':
-        return (
-          <SleepProgressCard
-            data={analytics}
-            isExpanded={isExpanded}
-            onStartSleep={() => void startSleep()}
-            onWakeUp={() => void wakeUp()}
-            onOpenSleepStats={() => setActiveModal('sleep_stats')}
-          />
-        );
-      case 'nutrition':
-        return (
-          <NutritionProgressCard
-            data={analytics}
-            isExpanded={isExpanded}
-            onOpenDiary={handleOpenFoodDiary}
-            onScanMeal={openMealScanner}
-          />
-        );
-      case 'weight':
-        return (
-          <WeightTrajectoryProgressCard
-            width={cardWidth}
-            data={analytics}
-            isExpanded={isExpanded}
-            onSaveWeightKg={handleSaveWeight}
-          />
-        );
-      case 'hydration':
-        return (
-          <HydrationProgressCard
-            width={cardWidth}
-            height={isExpanded ? expandedHeight : cardHeight}
-            data={analytics}
-            isExpanded={isExpanded}
-            onLogWater={(ml) => logWater(ml)}
-          />
-        );
-      case 'labs':
-        return (
-          <LabVaultProgressCard
-            data={analytics}
-            isExpanded={isExpanded}
-            onOpenLabReports={() => setActiveModal('lab_report')}
-          />
-        );
-    }
-  };
-
   return (
-    <View style={[styles.rootStage, { paddingTop: Math.max(insets.top, 10) }]}>
+    <View style={[styles.screenRoot, { paddingTop: Math.max(insets.top, 8) }]}>
       <StatusBar style="dark" />
 
-      {/* Editorial Header Matching Routine Stage */}
-      <View style={styles.headerContainer}>
-        <View style={styles.topRow}>
-          <View style={styles.headerSideLeft}>
-            <View
-              style={[
-                styles.streakPill,
-                analytics.consistency.streakDays > 0 && styles.streakPillActive,
-              ]}
-            >
-              <Flame
-                size={13}
-                color={analytics.consistency.streakDays > 0 ? '#FF5E1A' : '#71717A'}
-                fill={analytics.consistency.streakDays > 0 ? '#FF5E1A' : 'transparent'}
-              />
-              <Text
-                style={[
-                  styles.streakPillText,
-                  analytics.consistency.streakDays > 0 && styles.streakPillTextActive,
-                ]}
-              >
-                {analytics.consistency.streakDays}d
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.headerCenterCol}>
-            <Text style={styles.screenTitle}>Progress &amp; Insights</Text>
-            <Text style={styles.dateRangeSubtitle}>
-              {analytics.dateRangeLabel} · {analytics.horizon.subtitleTag}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            width: containerWidth,
+            alignSelf: 'center',
+            paddingHorizontal: horizontalPad,
+            paddingBottom: Math.max(insets.bottom, 16) + 106,
+          },
+        ]}
+      >
+        {/* Structured Header with Compact Range Toggle (Like Previous Progress Layout) */}
+        <View style={styles.headerRow}>
+          <View style={styles.headerTitleCol}>
+            <Text style={styles.pageTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+              Progress &amp; Insights
+            </Text>
+            <Text style={styles.pageSubtitle} numberOfLines={1}>
+              {analytics.dateRangeLabel} · Long-term trajectory
             </Text>
           </View>
 
-          <View style={styles.headerSideRight}>
-            <Pressable
-              onPress={() => setActiveModal('lab_report')}
-              hitSlop={8}
-              style={({ pressed }) => [styles.labsTopBtn, pressed && { opacity: 0.72 }]}
-            >
-              <FileText size={13} color="#111111" strokeWidth={2.2} />
-              <Text style={styles.labsTopBtnText}>Labs</Text>
-            </Pressable>
+          <View style={styles.rangeToggle}>
+            {RANGE_PILLS.map((pill) => {
+              const active = pill.id === horizonId;
+              return (
+                <Pressable
+                  key={pill.id}
+                  onPress={() => setHorizonId(pill.id)}
+                  style={[styles.rangeBtn, active && styles.rangeBtnActive]}
+                >
+                  <Text style={[styles.rangeBtnText, active && styles.rangeBtnTextActive]}>
+                    {pill.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
 
-        {/* Large Instrument Serif Horizon Selector Strip */}
-        <ScrollView
-          ref={horizonStripRef}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          decelerationRate="fast"
-          contentContainerStyle={[
-            styles.horizonStripContent,
-            {
-              paddingHorizontal: Math.max(24, Math.round((frameWidth - 150) / 2)),
-            },
-          ]}
-        >
-          {PROGRESS_HORIZONS.map((item) => {
-            const isSelected = item.id === horizonId;
-            return (
-              <Pressable
-                key={item.id}
-                onLayout={(e) => {
-                  const { x, width } = e.nativeEvent.layout;
-                  horizonLayoutsRef.current[item.id] = { x, width };
-                }}
-                onPress={() => handleSelectHorizon(item.id)}
-                hitSlop={8}
-                style={({ pressed }) => [styles.horizonTabItem, pressed && { opacity: 0.72 }]}
-              >
-                <Text
-                  style={[
-                    styles.horizonHeadlineText,
-                    isSelected ? styles.horizonHeadlineActive : styles.horizonHeadlineMuted,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {item.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
+        {/* 1. Consistency & Streak Hero Card */}
+        <HeroConsistencyCard data={analytics} onAskCoach={handleCoachReview} />
 
-      {/* Staggered Tilted Analytics Deck */}
-      <View
-        style={styles.deckViewport}
-        {...(Platform.OS === 'web' ? ({ onWheel: handleWebWheel } as object) : {})}
-      >
-        <AnimatedScrollView
-          ref={scrollRef}
-          showsVerticalScrollIndicator={false}
-          snapToInterval={expandedCardKind !== null ? undefined : cardStep}
-          decelerationRate="fast"
-          scrollEventThrottle={16}
-          onScroll={scrollHandler}
-          contentContainerStyle={{
-            paddingTop: topPad,
-            paddingBottom: bottomPad,
-          }}
-        >
-          {PROGRESS_CARD_ORDER.map((kind, idx) => (
-            <View
-              key={kind}
-              style={{
-                width: '100%',
-                alignItems: 'center',
-              }}
-            >
-              <View style={{ width: cardWidth }}>
-                <AnimatedProgressDeckCard
-                  index={idx}
-                  tiltDeg={PROGRESS_CARD_TILT_DEGREES[kind]}
-                  cardHeight={cardHeight}
-                  expandedHeight={expandedHeight}
-                  expandedLiftY={expandedLiftY}
-                  cardStep={cardStep}
-                  pushDownPx={pushDownPx}
-                  scrollY={scrollY}
-                  expandProgress={expandProgress}
-                  expandedAnchorSv={expandedAnchorSv}
-                  isThisExpanded={expandedCardKind === kind && expandedIdx === idx}
-                  onPress={() => handleCardPress(kind, idx)}
-                >
-                  {renderCardBody(kind, idx)}
-                </AnimatedProgressDeckCard>
-              </View>
-            </View>
-          ))}
-        </AnimatedScrollView>
-      </View>
+        {/* 2. Weekly / Monthly Activity Trend Line Card */}
+        <ProgressSectionHeading
+          title={horizonId === '7d' ? 'Weekly Activity Volume' : `${analytics.horizon.days}-Day Activity Volume`}
+          actionLabel="Detailed log"
+          onActionPress={() => setActiveModal('activity_detail')}
+        />
+        <ActivityTrendCard
+          cardWidth={contentWidth}
+          data={analytics}
+          onOpenDetailedLog={() => setActiveModal('activity_detail')}
+        />
+
+        {/* 3. 7-Day / 30-Day Nutrition & Macro Intelligence Card */}
+        <ProgressSectionHeading
+          title={horizonId === '7d' ? '7-Day Nutrition Insights' : `${analytics.horizon.days}-Day Food Diary & Trends`}
+          actionLabel="Food diary"
+          onActionPress={handleOpenFoodDiary}
+        />
+        <NutritionInsightsCard
+          data={analytics}
+          onOpenDiary={handleOpenFoodDiary}
+          onScanMeal={openMealScanner}
+        />
+
+        {/* 4. Sleep & Circadian Recovery Trajectory */}
+        <ProgressSectionHeading
+          title="Sleep & Recovery"
+          actionLabel="Sleep stats"
+          onActionPress={() => setActiveModal('sleep_stats')}
+        />
+        <SleepRecoveryCard
+          data={analytics}
+          onStartSleep={() => void startSleep()}
+          onWakeUp={() => void wakeUp()}
+          onOpenSleepStats={() => setActiveModal('sleep_stats')}
+        />
+
+        {/* 5. Weight Trajectory Spline Card */}
+        <ProgressSectionHeading title="Weight Trajectory" />
+        <WeightTrendCard
+          cardWidth={contentWidth}
+          data={analytics}
+          onSaveWeightKg={handleSaveWeight}
+        />
+
+        {/* 6. Two-Column Hydration & Caffeine / Sessions Grid */}
+        <ProgressSectionHeading title="Circadian & Metabolic Biomarkers" />
+        <BiomarkerPairRow
+          halfCardWidth={halfCardWidth}
+          data={analytics}
+          onLogWater={(ml) => logWater(ml)}
+          onOpenActivityDetail={() => setActiveModal('activity_detail')}
+        />
+
+        {/* 7. Medical & Lab Reports Ivory Banner */}
+        <View style={{ marginTop: 18 }}>
+          <LabReportsVaultBanner
+            data={analytics}
+            onOpenLabReports={() => setActiveModal('lab_report')}
+          />
+        </View>
+      </ScrollView>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  rootStage: {
+  screenRoot: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F6F4',
   },
-  headerContainer: {
-    paddingHorizontal: 18,
-    paddingBottom: 6,
-    backgroundColor: '#FFFFFF',
-    zIndex: 40,
+  scrollContent: {
+    paddingTop: 10,
   },
-  topRow: {
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 4,
+    marginBottom: 18,
+    gap: 10,
   },
-  headerSideLeft: {
-    minWidth: 68,
-    alignItems: 'flex-start',
-  },
-  headerCenterCol: {
+  headerTitleCol: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    minWidth: 0,
   },
-  headerSideRight: {
-    minWidth: 68,
-    alignItems: 'flex-end',
+  pageTitle: {
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    fontSize: 30,
+    lineHeight: 33,
+    letterSpacing: -0.3,
+    color: '#111111',
   },
-  streakPill: {
+  pageSubtitle: {
+    fontFamily: Typography.fontFamilies.instrumentSerifItalic,
+    fontSize: 13.5,
+    lineHeight: 17,
+    color: '#71717A',
+    marginTop: 1,
+  },
+  rangeToggle: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#F4F4F5',
+    flexShrink: 0,
+    backgroundColor: '#E8E8E4',
     borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderWidth: 1,
-    borderColor: '#E4E4E7',
+    padding: 3,
   },
-  streakPillActive: {
-    backgroundColor: '#FFF5F0',
-    borderColor: 'rgba(255, 94, 26, 0.35)',
+  rangeBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
   },
-  streakPillText: {
-    fontFamily: Typography.fontFamilies.sansBold,
+  rangeBtnActive: {
+    backgroundColor: '#111111',
+  },
+  rangeBtnText: {
+    fontFamily: Typography.fontFamilies.sansSemiBold,
     fontSize: 11.5,
     color: '#52525B',
   },
-  streakPillTextActive: {
-    color: '#EA580C',
-  },
-  screenTitle: {
-    fontFamily: Typography.fontFamilies.instrumentSerif,
-    fontSize: 22,
-    lineHeight: 24,
-    color: '#111111',
-    letterSpacing: -0.2,
-    textAlign: 'center',
-  },
-  dateRangeSubtitle: {
-    fontFamily: Typography.fontFamilies.instrumentSerifItalic,
-    fontSize: 13.5,
-    lineHeight: 16,
-    color: '#767980',
-    textAlign: 'center',
-    marginTop: 1,
-  },
-  labsTopBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#F3F4F6',
-    borderRadius: 999,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-  },
-  labsTopBtnText: {
-    fontFamily: Typography.fontFamilies.sansSemiBold,
-    fontSize: 11.5,
-    color: '#111111',
-  },
-  horizonStripContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 24,
-  },
-  horizonTabItem: {
-    paddingVertical: 1,
-  },
-  horizonHeadlineText: {
-    fontFamily: Typography.fontFamilies.instrumentSerif,
-    fontSize: 31,
-    lineHeight: 35,
-    letterSpacing: -0.4,
-  },
-  horizonHeadlineActive: {
-    color: '#111111',
-  },
-  horizonHeadlineMuted: {
-    fontFamily: Typography.fontFamilies.instrumentSerif,
-    color: '#9EA1A8',
-  },
-  deckViewport: {
-    flex: 1,
-    position: 'relative',
+  rangeBtnTextActive: {
+    color: '#FFFFFF',
+    fontFamily: Typography.fontFamilies.sansBold,
   },
 });

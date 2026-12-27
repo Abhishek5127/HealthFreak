@@ -116,6 +116,8 @@ export interface ProgressAnalyticsBundle {
     totalBurnKcal: number;
     bestDaySteps: number;
     bestDayLabel: string;
+    workoutsCompletedCount: number;
+    activeMinutesTotal: number;
     series: ActivityDayPoint[];
   };
   sleep: {
@@ -332,6 +334,19 @@ export function buildProgressAnalytics(params: {
     if (pt.steps >= bestActivity.steps) bestActivity = pt;
   }
 
+  let workoutsCompletedCount = 0;
+  let activeMinutesTotal = 0;
+  const completedWorkoutsByDate = routineSyncBundle?.completedWorkoutsByDate || {};
+  for (const dIso of dates) {
+    const dayWks = completedWorkoutsByDate[dIso];
+    if (Array.isArray(dayWks) && dayWks.length > 0) {
+      workoutsCompletedCount += dayWks.length;
+    }
+    const syncAct = routineSyncBundle?.stepsByDate?.[dIso]?.activeMinutes || 0;
+    const localAct = stepHistoryByDate[dIso]?.activeMinutes || 0;
+    activeMinutesTotal += Math.max(syncAct, localAct);
+  }
+
   // 3. Sleep & Recovery
   const safeSleepHist = Array.isArray(sleepHistory) ? sleepHistory : [];
   const todayIdx = Math.max(0, safeSleepHist.length - 1);
@@ -539,6 +554,8 @@ export function buildProgressAnalytics(params: {
       totalBurnKcal,
       bestDaySteps: bestActivity.steps,
       bestDayLabel: bestActivity.dateLabel,
+      workoutsCompletedCount,
+      activeMinutesTotal,
       series: activitySeries,
     },
     sleep: {
