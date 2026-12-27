@@ -918,7 +918,7 @@ const SquareWaterWatchFace: React.FC<SquareWaterWatchFaceProps> = ({
     minDistance: 0,
     maxPointers: 1,
     shouldCancelWhenOutside: false,
-    ...(outerScrollGesture ? { block: outerScrollGesture } : {}),
+    block: outerScrollGesture,
     onTouchesDown: () => {
       'worklet';
       if (isInteractiveDragSv) isInteractiveDragSv.set(1);
