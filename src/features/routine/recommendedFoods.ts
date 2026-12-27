@@ -189,12 +189,12 @@ function mapMasterMealToRoutineFood(meal: MasterPlanMeal, idx: number, diet: Die
     (ingNames.length > 0 ? `Made with ${ingNames.slice(0, 3).join(', ')}.` : 'Balanced whole-food meal.');
 
   const rawName = String(meal.name || 'Coach Meal').trim();
-  const primaryTitle = rawName.length <= 24 ? rawName : rawName.split(/\s+with\s+/i)[0]?.trim() || rawName;
+  const primaryTitle = rawName.length <= 28 ? rawName : rawName.split(/\s+with\s+/i)[0]?.trim() || rawName;
   const nameSlug = primaryTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24);
 
   return {
     id: `plan_${meal.meal_id || idx}_${nameSlug || idx}`,
-    name: clampShortText(primaryTitle, 24),
+    name: clampShortText(primaryTitle, 28),
     shortDescription: clampShortText(rawDesc, 68),
     calories: Math.max(40, Math.round(meal.nutrition?.calories || 300)),
     proteinGrams: Math.round(meal.nutrition?.protein_g || 18),

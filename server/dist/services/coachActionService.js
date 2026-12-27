@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CoachActionService = void 0;
+const genai_1 = require("@google/genai");
+const index_js_1 = require("../config/index.js");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const bulkSyncService_js_1 = require("./bulkSyncService.js");
 const coachContextService_js_1 = require("./coachContextService.js");
@@ -46,15 +48,71 @@ const MICROBIOME_ALTERNATIVES = [
 ];
 function extractDateHintFromText(message) {
     const m = String(message || '').trim();
-    const explicit = m.match(/\b(\d{4}-\d{2}-\d{2}|\d{1,2}\s*(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:\s+\d{4})?)\b/i);
+    const explicit = m.match(/\b(\d{4}-\d{2}-\d{2}|\d{1,2}\s*(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:\s+\d{4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*,?\s*\d{4})?)\b/i);
     if (explicit) {
         return { hint: explicit[1], preferPast: false };
     }
+    // Handle "tomorrow's not today's" / "for tomorrow instead of today" corrections accurately
+    const notTodayToTomorrow = /\bnot\s+today(?:'?s|’s)?\b/i.test(m) && /\b(tomorrow|tmrw|tommorow|tomorow)(?:'?s|’s)?\b/i.test(m);
+    if (notTodayToTomorrow) {
+        return { hint: 'tomorrow', preferPast: false };
+    }
     const preferPast = /\b(yesterday|last\s+night|ago|ate|had|logged|walked|ran|slept|forgot)\b/i.test(m);
-    const kw = m.match(/\b(tomorrow|tmrw|tommorow|yesterday|today|aaj|kal|parso|(?:last|next)?\s*(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))(?:'s|’s)?\b/i);
+    const kw = m.match(/\b(tomorrow|tmrw|tommorow|tomorow|yesterday|today|aaj|kal|parso|(?:last|next)?\s*(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))(?:'?s|’s)?\b/i);
     return {
         hint: kw ? kw[1] : '',
         preferPast,
+    };
+}
+function parseJsonCommandSafe(raw) {
+    if (!raw || !raw.trim())
+        return null;
+    try {
+        const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+        const cleaned = (fenced ? fenced[1] : raw).trim();
+        const s = cleaned.indexOf('{');
+        const e = cleaned.lastIndexOf('}');
+        if (s === -1 || e <= s)
+            return null;
+        return JSON.parse(cleaned.slice(s, e + 1));
+    }
+    catch {
+        return null;
+    }
+}
+function extractProfileChangesFromText(lowerMsg) {
+    let dietType;
+    if (/\b(?:non[- ]?veg(?:etarian|iterian|eterian)?)\b/i.test(lowerMsg) &&
+        /\b(profile|change|switch|update|convert|make\s+(?:me|my|it)|i\s+am|i'm|am)\b/i.test(lowerMsg)) {
+        dietType = 'non_vegetarian';
+    }
+    else if (/\beggetarian\b/i.test(lowerMsg) && /\b(profile|change|switch|update|make\s+(?:me|my|it)|i\s+am|am)\b/i.test(lowerMsg)) {
+        dietType = 'eggetarian';
+    }
+    else if (/\bvegan\b/i.test(lowerMsg) && /\b(profile|change|switch|update|make\s+(?:me|my|it)|i\s+am|am)\b/i.test(lowerMsg)) {
+        dietType = 'vegan';
+    }
+    else if (/\bvegetarian\b/i.test(lowerMsg) && !/non[- ]?veg/i.test(lowerMsg) &&
+        /\b(profile|change|switch|update|make\s+(?:me|my|it)|i\s+am|am)\b/i.test(lowerMsg)) {
+        dietType = 'vegetarian';
+    }
+    const removeList = [];
+    if (/\b(?:not|no\s+longer|don'?t\s+have|remove|clear|cured\s+of|over)\b.{0,28}\b(lactose|dairy|milk|gluten|peanut|peanuts|nut|nuts|soy|egg|eggs|shellfish|seafood|wheat)\b/i.test(lowerMsg) ||
+        /\b(lactose|dairy|milk|gluten|peanut|nut)\b.{0,20}\b(intoleran\w*|allerg\w*)\s+(?:anymore|removed|gone|no\s+more)\b/i.test(lowerMsg)) {
+        const tokens = lowerMsg.match(/\b(lactose|dairy|milk|gluten|peanut|peanuts|nut|nuts|soy|egg|eggs|shellfish|seafood|wheat)\b/gi) || [];
+        for (const t of tokens) {
+            if (!removeList.includes(t.toLowerCase()))
+                removeList.push(t.toLowerCase());
+        }
+    }
+    const clearAllergies = /\b(?:remove|clear|no|not)\b.{0,18}\b(?:all\s+)?allerg(?:y|ies)\b.{0,12}\b(?:anymore|now)?\b/i.test(lowerMsg) && removeList.length === 0;
+    const clearIntolerances = /\b(?:remove|clear|no|not)\b.{0,18}\b(?:all\s+)?intoleran(?:ce|ces)\b.{0,12}\b(?:anymore|now)?\b/i.test(lowerMsg) && removeList.length === 0;
+    return {
+        dietType,
+        removeAllergiesOrIntolerances: removeList,
+        addAllergiesOrIntolerances: [],
+        clearAllergies,
+        clearIntolerances,
     };
 }
 class CoachActionService {
@@ -448,25 +506,42 @@ class CoachActionService {
                 }
                 case 'update_meals': {
                     routinePlanStoreService_js_1.RoutinePlanStoreService.assertEditablePlanDate(targetDateIso, todayIso);
+                    let profilePatchForClient;
+                    // If caller also requested profile updates in the same turn (e.g. "switch to non veg & remove lactose intolerance and add pizza"), apply them first!
+                    if (params.dietTypeUpdate ||
+                        params.removeAllergiesOrIntolerances?.length ||
+                        params.addAllergiesOrIntolerances?.length ||
+                        params.clearAllergies ||
+                        params.clearIntolerances) {
+                        profilePatchForClient = await routinePlanStoreService_js_1.RoutinePlanStoreService.updateUserProfileAttributes(params.userId, {
+                            diet_type: params.dietTypeUpdate,
+                            remove_allergies_or_intolerances: params.removeAllergiesOrIntolerances,
+                            add_allergies_or_intolerances: params.addAllergiesOrIntolerances,
+                            clear_allergies: params.clearAllergies,
+                            clear_intolerances: params.clearIntolerances,
+                        });
+                    }
                     const pool = supabaseClient_js_1.SupabaseDb.getPool();
-                    let currentDiet = 'vegetarian';
-                    if (pool) {
+                    let currentDiet = profilePatchForClient?.diet_type || 'vegetarian';
+                    if (pool && !profilePatchForClient?.diet_type) {
                         const pRes = await pool.query(`SELECT diet_type FROM public.profiles WHERE id = $1 LIMIT 1;`, [params.userId]).catch(() => ({ rows: [] }));
                         if (pRes.rows[0]?.diet_type)
                             currentDiet = String(pRes.rows[0].diet_type);
                     }
                     const wantsNonVeg = Boolean(params.dietOverride && /non.?veg/i.test(params.dietOverride)) ||
-                        /\b(non[- ]?veg(?:etarian|iterian|eterian)?|chicken|fish|mutton|prawn)\b/i.test(params.details || '');
+                        /\b(non[- ]?veg(?:etarian|iterian|eterian)?|chicken|fish|mutton|prawn|sushi|salmon|tuna)\b/i.test(params.details || '');
                     const isCurrentlyVeg = /^(vegetarian|vegan|eggetarian)$/i.test(currentDiet.trim());
                     const slotScope = params.slot && params.slot !== 'full_day'
                         ? params.slot
                         : (0, mealRecommendationService_js_1.detectRequestedMealSlot)(params.details || '');
+                    const overrideRestrictions = params.overrideRestrictions !== false;
                     const mealRec = await mealRecommendationService_js_1.MealRecommendationService.generateMealRecommendation({
                         userId: params.userId,
                         userMessage: params.details || 'personalized daily meals',
-                        dietOverride: wantsNonVeg ? 'non_vegetarian' : params.dietOverride,
+                        dietOverride: params.dietTypeUpdate || (wantsNonVeg ? 'non_vegetarian' : params.dietOverride),
                         slotOverride: slotScope,
                         requestedCount: slotScope === 'full_day' ? 6 : 2,
+                        overrideRestrictions,
                     });
                     const mappedForRoutine = mealRec.meals.map((m) => ({
                         meal_id: m.id,
@@ -501,7 +576,7 @@ class CoachActionService {
                         reason: mealRec.subtitle,
                     });
                     let profileUpdatePrompt;
-                    if (wantsNonVeg && isCurrentlyVeg) {
+                    if (!params.dietTypeUpdate && wantsNonVeg && isCurrentlyVeg) {
                         pendingDietSwitches.set(params.userId, {
                             proposedDiet: 'non_vegetarian',
                             createdAt: Date.now(),
@@ -517,14 +592,21 @@ class CoachActionService {
                             status: 'pending',
                         };
                     }
-                    const effectiveAppliedDiet = wantsNonVeg ? 'non_vegetarian' : currentDiet;
-                    const generatedDishNames = mealRec.meals.map((m) => m.name).slice(0, 4).join(', ');
+                    const effectiveAppliedDiet = params.dietTypeUpdate || (wantsNonVeg ? 'non_vegetarian' : currentDiet);
+                    const generatedDishNames = mealRec.meals.map((m) => m.name).slice(0, 6).join(', ');
+                    const profileNote = profilePatchForClient
+                        ? ` Also updated saved profile (${[
+                            profilePatchForClient.diet_type ? `diet=${profilePatchForClient.diet_type}` : '',
+                            params.removeAllergiesOrIntolerances?.length ? `removed ${params.removeAllergiesOrIntolerances.join(', ')}` : '',
+                        ].filter(Boolean).join(', ')}).`
+                        : '';
                     return {
                         handled: true,
                         routineSyncNeeded: true,
                         routinePatch: {
                             todayIso,
                             dailyPlans: { [targetDateIso]: savedMealRow },
+                            ...(profilePatchForClient ? { profile: profilePatchForClient } : {}),
                         },
                         profileUpdatePrompt,
                         actionLink: {
@@ -533,10 +615,8 @@ class CoachActionService {
                             targetDateIso,
                             cardKind: 'food',
                         },
-                        promptDirective: `\n[FOOD ROUTINE CARD UPDATED FOR ${targetDateIso} ONLY (${mealMode}/${slotScope}) | DIET=${effectiveAppliedDiet}]: Added/updated dishes directly inside the Routine Food card: ${generatedDishNames}. Reason: ${mealRec.subtitle}${profileUpdatePrompt ? ' ALSO ask the user if they want you to permanently update their profile diet preference to Non-Vegetarian (buttons attached).' : ''} Do NOT output a meal chart, table, or multi-day schedule in chat.`,
-                        customStyleRule: profileUpdatePrompt
-                            ? `2. In 2 short sentences: confirm the Non-Vegetarian meals (${generatedDishNames}) are updated in ${targetDateIso === todayIso ? "today's" : targetDateIso} Routine Food card AND ask if you should update their saved profile diet preference to Non-Vegetarian permanently. Never write a meal chart in chat.`
-                            : `2. Reply in 1-2 short sentences confirming you updated ${targetDateIso === todayIso ? "today's" : targetDateIso} Routine Food card with (${generatedDishNames}) & why it matches their body needs/goal. Strictly follow ${effectiveAppliedDiet}, point to "Check out routine", and NEVER dump a meal plan/chart in chat or mention Workouts.`,
+                        promptDirective: `\n[FOOD ROUTINE CARD UPDATED FOR ${targetDateIso} ONLY (${mealMode}/${slotScope}) | DIET=${effectiveAppliedDiet}]: Added/updated dishes directly inside the Routine Food card: ${generatedDishNames}.${profileNote}${profileUpdatePrompt ? ' Mention gently they can switch their saved profile to Non-Vegetarian using the button below if desired.' : ''} Do NOT output a meal chart, table, or multi-day schedule in chat.`,
+                        customStyleRule: `2. Confirm clearly in 1-2 friendly sentences that you updated ${targetDateIso === todayIso ? "today's" : targetDateIso} Routine Food card directly with (${generatedDishNames})${profilePatchForClient ? ' and updated their saved profile as requested' : ''}, and point to the "Check out routine" button. NEVER refuse or claim you cannot edit Routine or profile.`,
                     };
                 }
                 case 'generate_weekly_plan': {
@@ -859,7 +939,7 @@ class CoachActionService {
                 case 'switch_diet_profile': {
                     const targetDiet = params.details || 'non_vegetarian';
                     pendingDietSwitches.delete(params.userId);
-                    await routinePlanStoreService_js_1.RoutinePlanStoreService.updateUserProfileAttributes(params.userId, {
+                    const updatedProf = await routinePlanStoreService_js_1.RoutinePlanStoreService.updateUserProfileAttributes(params.userId, {
                         diet_type: targetDiet,
                     });
                     return {
@@ -867,10 +947,42 @@ class CoachActionService {
                         routineSyncNeeded: true,
                         routinePatch: {
                             todayIso,
-                            profile: { diet_type: targetDiet },
+                            profile: updatedProf,
                         },
                         promptDirective: `\n[PROFILE DIET UPDATED]: Saved diet preference as ${targetDiet}.`,
                         customStyleRule: `2. Confirm warmly in 1 short sentence that their saved diet preference is now updated to ${targetDiet.replace(/_/g, ' ')}.`,
+                    };
+                }
+                case 'update_profile': {
+                    pendingDietSwitches.delete(params.userId);
+                    const updatedProf = await routinePlanStoreService_js_1.RoutinePlanStoreService.updateUserProfileAttributes(params.userId, {
+                        diet_type: params.dietTypeUpdate,
+                        skin_type: params.skinType,
+                        remove_allergies_or_intolerances: params.removeAllergiesOrIntolerances,
+                        add_allergies_or_intolerances: params.addAllergiesOrIntolerances,
+                        clear_allergies: params.clearAllergies,
+                        clear_intolerances: params.clearIntolerances,
+                    });
+                    const changedSummary = [
+                        updatedProf.diet_type ? `diet preference set to ${updatedProf.diet_type.replace(/_/g, ' ')}` : '',
+                        params.removeAllergiesOrIntolerances?.length
+                            ? `removed ${params.removeAllergiesOrIntolerances.join(', ')} restriction`
+                            : '',
+                        params.clearIntolerances ? 'cleared intolerances' : '',
+                        params.clearAllergies ? 'cleared allergies' : '',
+                        params.skinType ? `skin type updated to ${params.skinType}` : '',
+                    ]
+                        .filter(Boolean)
+                        .join(' & ');
+                    return {
+                        handled: true,
+                        routineSyncNeeded: true,
+                        routinePatch: {
+                            todayIso,
+                            profile: updatedProf,
+                        },
+                        promptDirective: `\n[PROFILE UPDATED IN DATABASE]: ${changedSummary || 'Profile updated cleanly.'}`,
+                        customStyleRule: `2. Confirm clearly in 1-2 warm sentences that you updated their saved profile (${changedSummary || 'preferences saved'}) and future suggestions will use it immediately.`,
                     };
                 }
             }
@@ -977,23 +1089,31 @@ class CoachActionService {
         const tz = await routinePlanStoreService_js_1.RoutinePlanStoreService.resolveUserTimezone(params.userId);
         const todayIso = bulkSyncService_js_1.BulkSyncService.getTodayInTimezone(tz);
         const { hint: dateHint, preferPast } = extractDateHintFromText(msg);
-        // 1. Check pending Non-Veg profile switch confirmation (#5)
+        // 1. Check pending Non-Veg profile switch confirmation (#5) - ONLY match short direct yes/no answers
         const pendingDiet = pendingDietSwitches.get(params.userId);
         if (pendingDiet && Date.now() - pendingDiet.createdAt < 10 * 60_000) {
-            if (/^(?:yes|haan|han|yeah|yep|ok|okay|sure|kar\s*do|update|switch|please\s*do)\b/i.test(lower)) {
-                return this.executeRoutineMutation({
-                    userId: params.userId,
-                    actionType: 'switch_diet_profile',
-                    details: pendingDiet.proposedDiet,
-                });
+            const wordCount = msg.split(/\s+/).filter(Boolean).length;
+            const containsNewDirective = /\b(add|eat|without|ghee|dal|daal|bati|pizza|burger|chowm|golgapp|sushi|workout|exercise|leg|abs|back|routine|dinner|lunch|breakfast|snack|there|paneer|diet|lactose|intoleran|tommorow|tomorrow)\b/i.test(lower);
+            if (wordCount <= 5 && !containsNewDirective) {
+                if (/^(?:yes|haan|han|yeah|yep|ok|okay|sure|kar\s*do|update|switch|please\s*do)\b/i.test(lower)) {
+                    return this.executeRoutineMutation({
+                        userId: params.userId,
+                        actionType: 'switch_diet_profile',
+                        details: pendingDiet.proposedDiet,
+                    });
+                }
+                if (/^(?:no|nahi|nope|don'?t|keep)\b/i.test(lower)) {
+                    pendingDietSwitches.delete(params.userId);
+                    return {
+                        handled: true,
+                        promptDirective: `\n[KEPT EXISTING PROFILE DIET]: User declined permanent diet switch.`,
+                        customStyleRule: `2. Confirm warmly in 1 short sentence that you kept their profile diet unchanged.`,
+                    };
+                }
             }
-            if (/^(?:no|nahi|nope|don'?t|keep)\b/i.test(lower)) {
+            else {
+                // User moved on to a different request; don't let stale prompt hijack future messages
                 pendingDietSwitches.delete(params.userId);
-                return {
-                    handled: true,
-                    promptDirective: `\n[KEPT EXISTING PROFILE DIET]: User declined permanent diet switch.`,
-                    customStyleRule: `2. Confirm warmly in 1 short sentence that you kept their profile diet unchanged.`,
-                };
             }
         }
         // 2. Undo / remove erroneously logged meal (#8)
@@ -1164,7 +1284,50 @@ class CoachActionService {
                 customStyleRule: `2. You HAVE direct access to the fetched ${summary.periodLabel} database query above — NEVER claim you only see 7 days or cannot build a monthly summary. Use the real fetched ${isSleepAnalyticsAsk ? 'sleep nights, hours, and bedtimes' : 'sleep, weight, caffeine, steps, nutrition & workout records'} above to explain what went well, where they fell short, and 1 concrete next step in 3-4 crisp sentences.`,
             };
         }
-        // 10. Full 7-day weekly plan overhaul OR weekly diet updates ("add some heigh protien non veg diets into the weekly plan")
+        // 9.5 Explicit Profile Update (diet preference / allergies / intolerances) OR Compound "Change profile ... and add these ..."
+        const profChanges = extractProfileChangesFromText(lower);
+        const hasProfileMutation = Boolean(profChanges.dietType ||
+            profChanges.removeAllergiesOrIntolerances.length > 0 ||
+            profChanges.clearAllergies ||
+            profChanges.clearIntolerances);
+        if (hasProfileMutation) {
+            const recentUserMsgs = (params.cleanHistory || [])
+                .filter((h) => h.role === 'user')
+                .slice(-4)
+                .map((h) => h.content || '');
+            const priorFoodReq = [...recentUserMsgs]
+                .reverse()
+                .find((t) => /\b(pizza|burger|chowm|golgapp|sushi|da+l\s*ba+t|japanese|junk\s*food|diet|meal|dinner|lunch|breakfast|snack|add|routine)\b/i.test(t) &&
+                !/\b(profile|lactose\s+intoleran|not\s+lactose|change\s+my\s+profile)\b/i.test(t));
+            const wantsAlsoAddFoods = /\b(?:add\s+(?:these|those|them|it|that)|then\s+add)\b/i.test(lower) ||
+                /\b(pizza|burger|chowm|golgapp|sushi|da+l\s*ba+t|japanese|junk\s*food)\b/i.test(lower);
+            if (wantsAlsoAddFoods && (priorFoodReq || /\b(pizza|burger|chowm|golgapp|sushi|da+l\s*ba+t)\b/i.test(lower))) {
+                const dishDetails = priorFoodReq ? `${priorFoodReq} (${msg})` : msg;
+                const histHint = priorFoodReq ? extractDateHintFromText(priorFoodReq).hint : '';
+                return this.executeRoutineMutation({
+                    userId: params.userId,
+                    actionType: 'update_meals',
+                    targetDateHint: dateHint || histHint,
+                    mergeItems: true,
+                    overrideRestrictions: true,
+                    details: dishDetails,
+                    dietTypeUpdate: profChanges.dietType,
+                    removeAllergiesOrIntolerances: profChanges.removeAllergiesOrIntolerances,
+                    clearAllergies: profChanges.clearAllergies,
+                    clearIntolerances: profChanges.clearIntolerances,
+                });
+            }
+            return this.executeRoutineMutation({
+                userId: params.userId,
+                actionType: 'update_profile',
+                dietTypeUpdate: profChanges.dietType,
+                removeAllergiesOrIntolerances: profChanges.removeAllergiesOrIntolerances,
+                clearAllergies: profChanges.clearAllergies,
+                clearIntolerances: profChanges.clearIntolerances,
+                details: msg,
+            });
+        }
+        // 10. Full 7-day weekly plan overhaul OR weekly diet updates
         const isWeeklyMealsOnlyAsk = /\b(?:week|7[- ]?day|weekly)\b/i.test(lower) &&
             /\b(?:diets?|meals?|foods?|dishes?|nutrition)\b/i.test(lower) &&
             !/\b(?:workouts?|exercises?|training|complete|entire|whole|full)\b/i.test(lower);
@@ -1178,32 +1341,47 @@ class CoachActionService {
                 details: msg,
             });
         }
-        // 10b. Anaphoric "update it in routine" / "add the diets to my routine plan" / "add it to my routine"
-        if (/^\s*(?:please\s+|can\s+you\s+)?(?:update|add|put|save|sync|apply|set|keep|make)\s+(?:it|this|that|those|them|(?:the\s+|these\s+|those\s+)?(?:diets?|meals?|foods?|dishes?|fruits?|workouts?|exercises?))\s+(?:in|to|into|on)\s+(?:my\s+)?(?:today['’]?s?\s+|tomorrow['’]?s?\s+|tommorow['’]?s?\s+)?(?:routine|plan)(?:\s+plan)?\b/i.test(lower) ||
-            /^\s*(?:update|apply|sync|save)\s+(?:in|to)\s+(?:my\s+)?routine\b/i.test(lower)) {
-            const recentTurns = (params.cleanHistory || [])
-                .slice(-4)
-                .map((h) => h.content || '')
-                .join(' \n ');
-            const { hint: histDateHint } = extractDateHintFromText(recentTurns);
-            const resolvedHint = dateHint || histDateHint;
-            if (/\b(workouts?|exercises?|training|abs|back|chest|legs?|biceps?|triceps?|shoulders?|yoga|stretch|strength)\b/i.test(`${lower} ${recentTurns}`) && !/\b(diets?|meals?|foods?|fruits?|dishes?|non[- ]?veg|prot[ei]+n)\b/i.test(lower)) {
-                return this.executeRoutineMutation({
-                    userId: params.userId,
-                    actionType: 'update_workout',
-                    targetDateHint: resolvedHint,
-                    details: `${msg} | context: ${recentTurns.slice(-300)}`,
-                });
-            }
-            if (/\b(diets?|meals?|foods?|dishes?|fruits?|papaya|apple|banana|berry|breakfasts?|lunches?|dinners?|snacks?|oats|paneer|chicken|eggs?|fish|non[- ]?veg|prot[ei]+n)\b/i.test(`${lower} ${recentTurns}`)) {
-                const additiveOnlyFruit = !/\b(diets?|meals?|non[- ]?veg|prot[ei]+n)\b/i.test(lower) &&
-                    /\b(fruit|fruits|papaya|apple|banana|berry|extra)\b/i.test(`${lower} ${recentTurns}`);
+        // 10b. Context-aware date corrections & insistent follow-ups ("I said tommorow's not today's", "Just do it", "Okay i will eat it without ghee but add it there", "No there is paneer tikka and no daal bat", "create the routine")
+        const recentUserHistory = (params.cleanHistory || [])
+            .filter((h) => h.role === 'user')
+            .slice(-5)
+            .map((h) => h.content || '');
+        const isDateCorrectionTurn = /\b(?:i\s+said|meant|for|not\s+today|not\s+tomorrow|instead\s+of\s+today)\b/i.test(lower) &&
+            Boolean(dateHint);
+        const isInsistOrMissingTurn = /^\s*(?:just\s+do\s+it|do\s+it(?:\s+anyway)?|please\s+do\s+it|add\s+(?:it|that|this|those|them)(?:\s+(?:anyway|please|now|there))?|ok(?:ay)?\s+add\s+it)\s*[!.]*$/i.test(lower) ||
+            (/\b(?:add\s+(?:it|that|this|those|them)\s+(?:there|to|in|into|on)|without\s+ghee.{0,30}add|create\s+the\s+routine|no\s+da+l\s*ba+t|no\s+.*there)\b/i.test(lower) &&
+                !/\b(steps|water|sleep|weight)\b/i.test(lower)) ||
+            /^\s*(?:please\s+|can\s+you\s+)?(?:update|add|put|save|sync|apply|set|keep|make)\s+(?:it|this|that|those|them|(?:the\s+|these\s+|those\s+)?(?:diets?|meals?|foods?|dishes?|fruits?|workouts?|exercises?))\s+(?:in|to|into|on|there)(?:\s+(?:my\s+)?(?:today['’]?s?\s+|tomorrow['’]?s?\s+|tommorow['’]?s?\s+)?(?:routine|plan)(?:\s+plan)?)?\b/i.test(lower) ||
+            /^\s*(?:update|apply|sync|save)\s+(?:in|to)\s+(?:my\s+)?routine\b/i.test(lower);
+        if (isDateCorrectionTurn || isInsistOrMissingTurn) {
+            const reversedUserMsgs = [...recentUserHistory].reverse();
+            const priorActionTurn = reversedUserMsgs.find((t) => t.trim().toLowerCase() !== lower &&
+                !/^\s*(?:just\s+do\s+it|do\s+it|add\s+(?:it|that|this|those|them)|i\s+said)\s*[!.]*$/i.test(t) &&
+                /\b(workout|exercise|leg|abs|back|chest|arm|bicep|tricep|shoulder|yoga|meal|diet|food|dish|breakfast|lunch|dinner|snack|pizza|burger|chowm|golgapp|sushi|da+l\s*ba+t|japanese|junk|fruit|routine|plan)\b/i.test(t));
+            if (priorActionTurn || /\b(da+l\s*ba+t|pizza|burger|chowm|golgapp|sushi)\b/i.test(lower)) {
+                const combinedContext = [priorActionTurn || '', msg].filter(Boolean).join(' ');
+                const resolvedHint = dateHint || (priorActionTurn ? extractDateHintFromText(priorActionTurn).hint : '');
+                const isWorkoutContext = /\b(workouts?|exercises?|training|abs|back|chest|legs?|arms?|biceps?|triceps?|shoulders?|yoga|stretch|strength)\b/i.test(combinedContext) &&
+                    !/\b(diets?|meals?|foods?|dishes?|fruits?|pizza|burger|chowm|golgapp|sushi|da+l\s*ba+t|ghee|dinner|lunch|breakfast|snack|paneer)\b/i.test(combinedContext);
+                if (isWorkoutContext) {
+                    return this.executeRoutineMutation({
+                        userId: params.userId,
+                        actionType: 'update_workout',
+                        targetDateHint: resolvedHint,
+                        details: combinedContext,
+                    });
+                }
+                const explicitSlotInPrior = (0, mealRecommendationService_js_1.detectRequestedMealSlot)(priorActionTurn || msg);
+                const additiveFood = !/\b(entire|complete|whole|full\s+day)\b/i.test(combinedContext) &&
+                    explicitSlotInPrior === 'full_day';
                 return this.executeRoutineMutation({
                     userId: params.userId,
                     actionType: 'update_meals',
                     targetDateHint: resolvedHint,
-                    mergeItems: additiveOnlyFruit,
-                    details: `${msg} | context: ${recentTurns.slice(-300)}`,
+                    slot: explicitSlotInPrior,
+                    mergeItems: additiveFood,
+                    overrideRestrictions: true,
+                    details: combinedContext,
                 });
             }
         }
@@ -1219,9 +1397,9 @@ class CoachActionService {
         const isPurePainOrFormQuestion = (/\b(pain|hurt|hurts|hurting|ache|aching|injur\w*|sore|stiff|dard|takleef)\b/i.test(lower) &&
             !/\b(change|update|modify|turn|plan|focus|set|customize|tailor|build|create|generate|give|suggest|recommend|workout\s+plan)\b/i.test(lower)) ||
             /^\s*(?:how\s+(?:to|do\s+i)|what\s+is\s+(?:the\s+)?proper|is\s+\w+\s+safe|why\s+does)\b/i.test(lower);
-        // 12. Workout / Exercise routine plan updates (#1, #6, #9, plus noun-phrase requests like "abs workout", "back focused workout")
+        // 12. Workout / Exercise routine plan updates (#1, #6, #9, including typo "tommorows")
         if (!isPurePainOrFormQuestion &&
-            (/\b(?:change|update|modify|switch|make|turn|plan|focus|set|customize|tailor|build|create|generate|give|suggest|recommend|add)\b.{0,55}\b(?:workouts?|exercises?|training|yoga|stretching|abs|core|back|chest|legs?|arms?|biceps?|triceps?|shoulders?)\b|\b(?:tomorrow|tmrw|tommorow|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:'s|’s)?\s+(?:workouts?|exercises?|training)\b|\b(?:workouts?|exercises?)\s+(?:plan|routine|for)\b|\b(?:back|abs|core|chest|leg|legs|arm|arms|biceps?|triceps?|shoulder|shoulders|full\s*body|upper\s*body|lower\s*body|muscle\s+gain|fat\s+loss)\s+(?:focused\s+)?(?:workouts?|exercises?|routine)\b/i.test(lower)) &&
+            (/\b(?:change|update|modify|switch|make|turn|plan|focus|set|customize|tailor|build|create|generate|give|suggest|recommend|add)\b.{0,60}\b(?:workouts?|exercises?|training|yoga|stretching|abs|core|back|chest|legs?|arms?|biceps?|triceps?|shoulders?)\b|\b(?:tomorrow|tmrw|tommorow|tomorow|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:'?s|’s)?\s+(?:workouts?|exercises?|training)\b|\b(?:workouts?|exercises?)\s+(?:plan|routine|for)\b|\b(?:back|abs|core|chest|leg|legs|arm|arms|biceps?|triceps?|shoulder|shoulders|full\s*body|upper\s*body|lower\s*body|muscle\s+gain|fat\s+loss)\s+(?:focused\s+)?(?:workouts?|exercises?|routine)\b/i.test(lower)) &&
             !/\b(meals?|breakfasts?|lunches?|dinners?|snacks?|diets?|foods?|dishes?|fruits?)\b/i.test(lower)) {
             return this.executeRoutineMutation({
                 userId: params.userId,
@@ -1233,20 +1411,170 @@ class CoachActionService {
         const isPastFoodIntakeOrQA = /\b(?:i\s+(?:just\s+)?(?:ate|eaten|had|finished|consumed|drank|took|grabbed)|already\s+(?:ate|had)|forgot\s+to\s+log|forget\s+to\s+log|maine\s+.*?(?:khaya|khayi|khaye|piya|liya)|slept\s+(?:from|at)|woke\s+up|soya\s+tha|log\s+(?:this|my|a|the)\s+(?:meal|food|breakfast|lunch|dinner|snack|apple|banana|fruit))\b/i.test(lower) ||
             /^\s*(?:how\s+many|how\s+much|kitn[aei]|is\s+\w+\s+good|are\s+\w+\s+good|can\s+i\s+eat|why\s+(?:do|should)|what\s+(?:is|are)\s+the\s+(?:calories|protein|carbs|benefits)|what\s+should\s+i\s+avoid)\b/i.test(lower) ||
             /\b(whey|creatine|protein\s+powder|supplement|medicine|tablet|dosage|prescription|lab\s+report)\b/i.test(lower);
-        // 13. Food / Meal / Diet / Fruit updates directly into Routine Food card (supports plural "diets", typos like "heigh protien", etc.)
-        const isAdditiveFoodRequest = (/\b(?:suggest|add|include|put|recommend)\b.{0,45}\b(?:fruits?|berries|papaya|apple|banana|salad|smoothies?)\b.{0,40}\b(?:meals?|diets?|routine|plan|today|tomorrow|tmrw|tommorow|breakfast|lunch|dinner|snack)?\b/i.test(lower) ||
+        // 13. Food / Meal / Diet / Cuisine / Custom Dish updates directly into Routine Food card
+        const isAdditiveFoodRequest = (/\b(?:suggest|add|include|put|recommend)\b.{0,45}\b(?:fruits?|berries|papaya|apple|banana|salad|smoothies?|sushi|pizza|burger|chowm\w*|gol\s*gapp\w*|pani\s*puri|da+l\s*ba+t\w*|momos?|fries|samosa|ramen|bento|japanese|italian|chinese|mexican)\b/i.test(lower) ||
             /^\s*(?:suggest|add|include)\s+(?:me\s+)?(?:some\s+)?(?:more\s+)?(?:fruits?|berries|salads?)\b/i.test(lower)) &&
-            !/\b(diets?|meals?|non[- ]?veg|prot[ei]+n)\b/i.test(lower);
-        if (!isPastFoodIntakeOrQA &&
-            (isAdditiveFoodRequest ||
-                /\b(?:change|update|replace|swap|refresh|give|switch|set|suggest|add|include|modify|build|create|make|plan|prepare|generate)\b.{0,65}\b(?:meals?|breakfasts?|lunches?|dinners?|snacks?|diets?(?:\s+plans?)?|meal\s*plans?|foods?(?:\s+recomm?[ae]nd\w*)?|dishes?|recomm?[ae]nd\w*\s+(?:foods?|dishes?|meals?)|fruits?)\b|\b(?:meals?|diets?|foods?|breakfasts?|lunches?|dinners?|snacks?|dishes?)\s+(?:plans?|ideas?|options?|recomm?[ae]nd\w*)\b|\b(?:h[ie]+gh[- ]?prot[ei]+n|muscle\s*gain|weight\s*loss|fat\s*loss|healthy)\b.{0,25}\b(?:meals?|diets?|breakfasts?|lunches?|dinners?|snacks?|foods?|dishes?)\b|\b(?:non[- ]?veg\w*\s+diets?(?:\s+plans?)?|give\s+me\s+(?:a\s+)?non[- ]?veg\w*)\b/i.test(lower))) {
+            !/\b(?:entire|complete|whole|full\s+day)\b/i.test(lower);
+        const isExplicitRoutineFoodMatch = isAdditiveFoodRequest ||
+            /\b(?:change|update|replace|swap|refresh|give|switch|set|suggest|add|include|modify|build|create|make|plan|prepare|generate)\b.{0,80}\b(?:meals?|breakfasts?|lunches?|dinners?|snacks?|diets?(?:\s+plans?)?|meal\s*plans?|foods?(?:\s+recomm?[ae]nd\w*)?|dishes?|recomm?[ae]nd\w*\s+(?:foods?|dishes?|meals?)|fruits?|routine|plan)\b/i.test(lower) ||
+            /\b(?:meals?|diets?|foods?|breakfasts?|lunches?|dinners?|snacks?|dishes?|junk\s+food\w*|japanese\s+food\w*)\s+(?:plans?|ideas?|options?|recomm?[ae]nd\w*)\b|\b(?:h[ie]+gh[- ]?prot[ei]+n|muscle\s*gain|weight\s*loss|fat\s*loss|healthy|junk\s+food|japanese|fast\s+food)\b.{0,30}\b(?:meals?|diets?|breakfasts?|lunches?|dinners?|snacks?|foods?|dishes?|routine|plan)\b|\b(?:non[- ]?veg\w*\s+diets?(?:\s+plans?)?|give\s+me\s+(?:a\s+)?non[- ]?veg\w*)\b/i.test(lower);
+        const looksLikeFitnessOnly = /\b(workouts?|exercises?|training|legs?|abs|back|chest|arms?|yoga)\b/i.test(lower) &&
+            !/\b(meals?|diets?|foods?|dishes?|breakfast|lunch|dinner|snack|pizza|burger|sushi|da+l|japanese|junk|fruit)\b/i.test(lower);
+        if (!isPastFoodIntakeOrQA && !looksLikeFitnessOnly && isExplicitRoutineFoodMatch) {
+            const isWholePlanOverhaul = /\b(?:entire|complete|whole|full\s*day|junk\s+food\w*\s+recommand\w*|meal\s*plan|diet\s*plan)\b/i.test(lower) &&
+                !/\b(breakfast|lunch|dinner|snack)\b/i.test(lower);
+            const explicitSlot = (0, mealRecommendationService_js_1.detectRequestedMealSlot)(msg);
             return this.executeRoutineMutation({
                 userId: params.userId,
                 actionType: 'update_meals',
                 targetDateHint: dateHint,
-                mergeItems: isAdditiveFoodRequest,
+                slot: explicitSlot,
+                mergeItems: !isWholePlanOverhaul && explicitSlot === 'full_day',
+                overrideRestrictions: true,
                 details: msg,
             });
+        }
+        // 14. Structured LLM Intent Classifier Fallback: catches nuanced / misspelled / multi-turn routine or profile commands cleanly
+        const maybeCommandOrFollowup = /\b(add|change|update|modify|make|set|create|put|remove|delete|replace|swap|switch|want|need|do\s+it|routine|plan|diet|food|meal|dinner|lunch|breakfast|snack|workout|exercise|profile|veg|non|allerg|intoleran|lactose|tomorrow|tommorow|today|not\s+today|there\s+is|no\s+)\b/i.test(lower) || msg.length <= 60;
+        if (!isPurePainOrFormQuestion && !isPastFoodIntakeOrQA && maybeCommandOrFollowup) {
+            const llmDecision = await this.classifyCoachCommandWithLlm({
+                message: msg,
+                cleanHistory: params.cleanHistory,
+                todayIso,
+            });
+            if (llmDecision && llmDecision.intent !== 'none') {
+                if (llmDecision.intent === 'update_workout') {
+                    return this.executeRoutineMutation({
+                        userId: params.userId,
+                        actionType: 'update_workout',
+                        targetDateHint: llmDecision.targetDateHint || dateHint,
+                        details: llmDecision.details || msg,
+                    });
+                }
+                if (llmDecision.intent === 'boost_workout') {
+                    return this.executeRoutineMutation({
+                        userId: params.userId,
+                        actionType: 'boost_workout',
+                        targetDateHint: llmDecision.targetDateHint || dateHint,
+                        details: llmDecision.details || msg,
+                    });
+                }
+                if (llmDecision.intent === 'update_meals') {
+                    return this.executeRoutineMutation({
+                        userId: params.userId,
+                        actionType: 'update_meals',
+                        targetDateHint: llmDecision.targetDateHint || dateHint,
+                        slot: llmDecision.slot || 'full_day',
+                        mergeItems: llmDecision.mergeMode === 'merge_items',
+                        overrideRestrictions: true,
+                        details: llmDecision.details || msg,
+                        dietTypeUpdate: llmDecision.profileChanges?.diet_type || undefined,
+                        removeAllergiesOrIntolerances: llmDecision.profileChanges?.remove_allergies_or_intolerances || undefined,
+                    });
+                }
+                if (llmDecision.intent === 'generate_weekly_plan') {
+                    return this.executeRoutineMutation({
+                        userId: params.userId,
+                        actionType: 'generate_weekly_plan',
+                        targetDateHint: llmDecision.targetDateHint || dateHint,
+                        mealsOnly: Boolean(llmDecision.mealsOnly),
+                        details: llmDecision.details || msg,
+                    });
+                }
+                if (llmDecision.intent === 'update_profile') {
+                    return this.executeRoutineMutation({
+                        userId: params.userId,
+                        actionType: 'update_profile',
+                        dietTypeUpdate: llmDecision.profileChanges?.diet_type || undefined,
+                        removeAllergiesOrIntolerances: llmDecision.profileChanges?.remove_allergies_or_intolerances || undefined,
+                        addAllergiesOrIntolerances: llmDecision.profileChanges?.add_allergies_or_intolerances || undefined,
+                        skinType: llmDecision.profileChanges?.skin_type || undefined,
+                        details: msg,
+                    });
+                }
+            }
+        }
+        return null;
+    }
+    static async classifyCoachCommandWithLlm(params) {
+        const recentTurns = (params.cleanHistory || [])
+            .slice(-6)
+            .map((h) => `${h.role}: ${String(h.content || '').slice(0, 180)}`)
+            .join('\n');
+        const classifierPrompt = `Classify if the user's message is a command, follow-up insistence, date correction, or preference change for Coach Mack's app state.
+Today's date: ${params.todayIso}
+Recent conversation:
+${recentTurns || '(none)'}
+
+Current user message: "${params.message}"
+
+Return ONLY compact JSON:
+{
+  "intent": "none" | "update_workout" | "boost_workout" | "update_meals" | "generate_weekly_plan" | "update_profile",
+  "targetDateHint": "today" | "tomorrow" | "YYYY-MM-DD" | "",
+  "slot": "full_day" | "breakfast" | "lunch" | "snack" | "dinner",
+  "mergeMode": "merge_items" | "single_slot" | "all_day",
+  "mealsOnly": false,
+  "details": "concise exact dishes/focus requested (include context if current message says 'it/these/just do it/without ghee/not today')",
+  "profileChanges": {
+    "diet_type": null | "vegetarian" | "non_vegetarian" | "eggetarian" | "vegan",
+    "remove_allergies_or_intolerances": [],
+    "add_allergies_or_intolerances": [],
+    "skin_type": null | "dry" | "oily" | "combination" | "sensitive" | "normal"
+  }
+}
+
+Rules:
+- General health Q&A ("how many calories in roti", "my knee hurts", "I ate lunch already") -> intent "none".
+- Asking to add/change ANY food/dish/cuisine/junk food (even against restrictions) or insist/correct a routine meal -> "update_meals".
+- Asking to add/change ANY workout/muscle focus or fix today vs tomorrow date for workout -> "update_workout".
+- Asking to change saved diet type or remove/clear an allergy/intolerance -> "update_profile" (OR "update_meals" with profileChanges if also asking to add foods).`;
+        const sarvamKey = (process.env.SARVAM_API_KEY || index_js_1.config.sarvam?.apiKey || '').trim();
+        if (sarvamKey) {
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 5000);
+                const resp = await fetch('https://api.sarvam.ai/v1/chat/completions', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'api-subscription-key': sarvamKey,
+                    },
+                    signal: ctrl.signal,
+                    body: JSON.stringify({
+                        model: index_js_1.config.sarvam?.chatModel || 'sarvam-105b-conversations',
+                        messages: [
+                            { role: 'system', content: 'Return ONLY valid JSON.' },
+                            { role: 'user', content: classifierPrompt },
+                        ],
+                        temperature: 0.1,
+                        max_tokens: 450,
+                    }),
+                });
+                clearTimeout(timer);
+                if (resp.ok) {
+                    const data = await resp.json();
+                    const m = data?.choices?.[0]?.message || {};
+                    const parsed = parseJsonCommandSafe(String(m.content || '')) ?? parseJsonCommandSafe(String(m.reasoning_content || ''));
+                    if (parsed && typeof parsed.intent === 'string')
+                        return parsed;
+                }
+            }
+            catch { }
+        }
+        if (index_js_1.config.gemini?.apiKey) {
+            try {
+                const ai = new genai_1.GoogleGenAI({ apiKey: index_js_1.config.gemini.apiKey });
+                const resp = await ai.models.generateContent({
+                    model: index_js_1.config.gemini.model || 'gemini-2.5-flash',
+                    contents: classifierPrompt,
+                    config: { temperature: 0.1, maxOutputTokens: 450, responseMimeType: 'application/json' },
+                });
+                const parsed = parseJsonCommandSafe(resp.text || '');
+                if (parsed && typeof parsed.intent === 'string')
+                    return parsed;
+            }
+            catch { }
         }
         return null;
     }

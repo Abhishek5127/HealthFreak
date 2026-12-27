@@ -975,8 +975,28 @@ coachRouter.post('/routine-action', async (req: Request, res: Response): Promise
       actionType: body.action_type || body.actionType || 'update_workout',
       targetDateHint: body.target_date || body.targetDateHint,
       slot: body.slot,
+      mergeItems: Boolean(body.merge_items ?? body.mergeItems),
       details: body.details,
       dietOverride: body.diet_override || body.dietOverride,
+      overrideRestrictions:
+        body.override_restrictions !== undefined
+          ? Boolean(body.override_restrictions)
+          : body.overrideRestrictions !== undefined
+          ? Boolean(body.overrideRestrictions)
+          : true,
+      dietTypeUpdate: body.diet_type || body.dietTypeUpdate,
+      removeAllergiesOrIntolerances: Array.isArray(body.remove_allergies_or_intolerances)
+        ? body.remove_allergies_or_intolerances
+        : Array.isArray(body.removeAllergiesOrIntolerances)
+        ? body.removeAllergiesOrIntolerances
+        : undefined,
+      addAllergiesOrIntolerances: Array.isArray(body.add_allergies_or_intolerances)
+        ? body.add_allergies_or_intolerances
+        : Array.isArray(body.addAllergiesOrIntolerances)
+        ? body.addAllergiesOrIntolerances
+        : undefined,
+      clearAllergies: Boolean(body.clear_allergies ?? body.clearAllergies),
+      clearIntolerances: Boolean(body.clear_intolerances ?? body.clearIntolerances),
       distanceKm: body.distance_km !== undefined ? Number(body.distance_km) : body.distanceKm,
       isRunning: Boolean(body.is_running ?? body.isRunning),
       originalFood: body.original_food || body.originalFood,

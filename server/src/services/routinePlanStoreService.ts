@@ -87,13 +87,13 @@ export class RoutinePlanStoreService {
     }
 
     const lower = raw.toLowerCase();
-    if (/\b(today|aaj|tonight|right now|now)\b/.test(lower)) {
+    if (/\b(today|aaj|tonight|right now|now)(?:'?s|’s)?\b/.test(lower)) {
       return todayIso;
     }
-    if (/\b(tomorrow|tmrw|tommorow|next day)\b/.test(lower)) {
+    if (/\b(tomorrow|tmrw|tommorow|tomorow|next day)(?:'?s|’s)?\b/.test(lower)) {
       return this.addDaysToIso(todayIso, 1);
     }
-    if (/\b(yesterday|yday|last night)\b/.test(lower)) {
+    if (/\b(yesterday|yday|last night)(?:'?s|’s)?\b/.test(lower)) {
       return this.addDaysToIso(todayIso, -1);
     }
     if (/\bday\s+before\s+yesterday|parso\b/.test(lower) && /\b(was|ate|had|slept|logged|walked|ran)\b/.test(lower)) {
@@ -102,7 +102,7 @@ export class RoutinePlanStoreService {
     if (/\bday\s+after\s+tomorrow|parso\b/.test(lower)) {
       return this.addDaysToIso(todayIso, 2);
     }
-    if (/\bkal\b/.test(lower)) {
+    if (/\bkal(?:'?s|’s)?\b/.test(lower)) {
       return this.addDaysToIso(todayIso, preferPastForKal ? -1 : 1);
     }
 
@@ -117,7 +117,7 @@ export class RoutinePlanStoreService {
     };
 
     for (const [name, targetWd] of Object.entries(weekdayMap)) {
-      if (new RegExp(`\\b${name}\\b`, 'i').test(lower)) {
+      if (new RegExp(`\\b${name}(?:'?s|’s)?\\b`, 'i').test(lower)) {
         const todayDate = new Date(`${todayIso}T12:00:00Z`);
         const currentWd = todayDate.getUTCDay();
         let diff = (targetWd - currentWd + 7) % 7;
@@ -141,6 +141,13 @@ export class RoutinePlanStoreService {
       const day = Math.min(31, Math.max(1, parseInt(mMatch[1], 10)));
       const month = months[mMatch[2]];
       const year = mMatch[3] ? parseInt(mMatch[3], 10) : parseInt(todayIso.slice(0, 4), 10);
+      return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+    const revMatch = lower.match(/\b([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(\d{4}))?\b/);
+    if (revMatch && months[revMatch[1]] !== undefined) {
+      const day = Math.min(31, Math.max(1, parseInt(revMatch[2], 10)));
+      const month = months[revMatch[1]];
+      const year = revMatch[3] ? parseInt(revMatch[3], 10) : parseInt(todayIso.slice(0, 4), 10);
       return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     }
 
@@ -245,7 +252,7 @@ export class RoutinePlanStoreService {
     let nextRecommended: any[] = baseRecommended;
 
     if (mode === 'merge_items' && meals.length > 0) {
-      const additions = meals.slice(0, 3);
+      const additions = meals.slice(0, 6);
       const seenNames = new Set(
         additions.map((m) => String(m?.name || '').trim().toLowerCase()).filter(Boolean)
       );
@@ -256,30 +263,22 @@ export class RoutinePlanStoreService {
       nextRecommended = [...additions, ...preserved].slice(0, 6);
       for (const m of additions) {
         const mt = String(m?.meal_type || 'snack').toLowerCase();
-        if (!nextSlots[mt]) {
-          nextSlots[mt] = m;
-        }
+        nextSlots[mt] = m;
       }
     } else if (mode === 'single_slot' && slot && meals.length > 0) {
-      const replacementMeal = { ...meals[0], meal_type: slot };
-      nextSlots[slot] = replacementMeal;
-      const existingIdx = nextRecommended.findIndex(
-        (m) => String(m?.meal_type || '').toLowerCase() === slot
+      const replacementMeals = meals.map((m) => ({ ...m, meal_type: m.meal_type || slot }));
+      nextSlots[slot] = replacementMeals[0];
+      const replacementNames = new Set(
+        replacementMeals.map((m) => String(m?.name || '').trim().toLowerCase()).filter(Boolean)
       );
-      if (existingIdx >= 0) {
-        nextRecommended[existingIdx] = replacementMeal;
-      } else {
-        nextRecommended.unshift(replacementMeal);
-      }
-      // If user also had extra suggestions generated alongside the slot edit, top up to 6
-      for (const extra of meals.slice(1)) {
-        if (nextRecommended.length >= 6) break;
-        const already = nextRecommended.some(
-          (x) => String(x?.name || '').toLowerCase() === String(extra?.name || '').toLowerCase()
-        );
-        if (!already) nextRecommended.push(extra);
-      }
-      nextRecommended = nextRecommended.slice(0, 6);
+      // Place newly requested slot dish(es) first so they are immediately visible in the 6-card tray,
+      // while keeping other non-conflicting daily slots behind them.
+      const remaining = baseRecommended.filter((m) => {
+        const mt = String(m?.meal_type || '').toLowerCase();
+        const nm = String(m?.name || '').trim().toLowerCase();
+        return mt !== slot && nm && !replacementNames.has(nm);
+      });
+      nextRecommended = [...replacementMeals, ...remaining].slice(0, 6);
     } else {
       nextSlots = {};
       nextRecommended = (meals || []).slice(0, 6);
@@ -800,8 +799,23 @@ export class RoutinePlanStoreService {
 
   public static async updateUserProfileAttributes(
     userId: string,
-    patch: { diet_type?: string; skin_type?: string; primary_goal?: string }
-  ): Promise<void> {
+    patch: {
+      diet_type?: string;
+      skin_type?: string;
+      primary_goal?: string;
+      remove_allergies_or_intolerances?: string[];
+      add_allergies_or_intolerances?: string[];
+      clear_allergies?: boolean;
+      clear_intolerances?: boolean;
+    }
+  ): Promise<{
+    diet_type?: string | null;
+    skin_type?: string | null;
+    goal?: string | null;
+    allergies?: string[];
+    intolerances?: string[];
+  }> {
+    const { OnboardingSessionService } = await import('../onboarding/sessionService.js');
     const pool = SupabaseDb.getPool();
     if (pool) {
       await SupabaseDb.ensureMasterPlanColumns();
@@ -827,7 +841,31 @@ export class RoutinePlanStoreService {
         );
       }
     }
+
+    let allergyRes: { allergies: string[]; intolerances: string[] } | undefined;
+    if (
+      patch.remove_allergies_or_intolerances?.length ||
+      patch.add_allergies_or_intolerances?.length ||
+      patch.clear_allergies ||
+      patch.clear_intolerances
+    ) {
+      allergyRes = await OnboardingSessionService.updateHealthProfilePreferences(userId, {
+        removeAllergies: patch.remove_allergies_or_intolerances,
+        removeIntolerances: patch.remove_allergies_or_intolerances,
+        addAllergies: patch.add_allergies_or_intolerances,
+        addIntolerances: patch.add_allergies_or_intolerances,
+        clearAllAllergies: patch.clear_allergies,
+        clearAllIntolerances: patch.clear_intolerances,
+      });
+    }
+
     CoachContextService.invalidateUserCache(userId);
+    return {
+      ...(patch.diet_type ? { diet_type: patch.diet_type } : {}),
+      ...(patch.skin_type ? { skin_type: patch.skin_type } : {}),
+      ...(patch.primary_goal ? { goal: patch.primary_goal } : {}),
+      ...(allergyRes ? { allergies: allergyRes.allergies, intolerances: allergyRes.intolerances } : {}),
+    };
   }
 
   /**
@@ -846,8 +884,16 @@ export class RoutinePlanStoreService {
     caffeineByDate: Record<string, any[]>;
     stepsByDate: Record<string, { steps: number; caloriesBurned: number; activeMinutes: number }>;
     mealsByDate: Record<string, any[]>;
-    profile?: { diet_type?: string | null; skin_type?: string | null; goal?: string | null; weight_kg?: number | null };
+    profile?: {
+      diet_type?: string | null;
+      skin_type?: string | null;
+      goal?: string | null;
+      weight_kg?: number | null;
+      allergies?: string[];
+      intolerances?: string[];
+    };
   }> {
+    const { OnboardingSessionService } = await import('../onboarding/sessionService.js');
     const startDate = this.addDaysToIso(todayIso, -lookbackDays);
     const endDate = this.addDaysToIso(todayIso, forwardDays);
     const dailyPlans: Record<string, RoutineDailyPlanRow> = {};
@@ -855,9 +901,19 @@ export class RoutinePlanStoreService {
     const caffeineByDate: Record<string, any[]> = {};
     const stepsByDate: Record<string, { steps: number; caloriesBurned: number; activeMinutes: number }> = {};
     const mealsByDate: Record<string, any[]> = {};
-    let profileAttr: { diet_type?: string | null; skin_type?: string | null; goal?: string | null; weight_kg?: number | null } | undefined;
+    let profileAttr:
+      | {
+          diet_type?: string | null;
+          skin_type?: string | null;
+          goal?: string | null;
+          weight_kg?: number | null;
+          allergies?: string[];
+          intolerances?: string[];
+        }
+      | undefined;
 
     const cardState = await this.getCardState(userId);
+    const hp = await OnboardingSessionService.getHealthProfile(userId).catch(() => null);
     const pool = SupabaseDb.getPool();
 
     if (pool) {
@@ -904,12 +960,16 @@ export class RoutinePlanStoreService {
           .catch(() => ({ rows: [] })),
       ]);
 
-      if (profRes.rows[0]) {
+      if (profRes.rows[0] || hp) {
         profileAttr = {
-          diet_type: profRes.rows[0].diet_type || null,
-          skin_type: profRes.rows[0].skin_type || null,
-          goal: profRes.rows[0].goal || null,
-          weight_kg: profRes.rows[0].weight_kg !== null && profRes.rows[0].weight_kg !== undefined ? Number(profRes.rows[0].weight_kg) : null,
+          diet_type: profRes.rows[0]?.diet_type || null,
+          skin_type: profRes.rows[0]?.skin_type || null,
+          goal: profRes.rows[0]?.goal || null,
+          weight_kg:
+            profRes.rows[0]?.weight_kg !== null && profRes.rows[0]?.weight_kg !== undefined
+              ? Number(profRes.rows[0].weight_kg)
+              : null,
+          ...(hp ? { allergies: hp.allergies || [], intolerances: hp.intolerances || [] } : {}),
         };
       }
 
@@ -974,6 +1034,12 @@ export class RoutinePlanStoreService {
       for (const c of this.memCaffeineLogs.get(userId) || []) {
         if (!caffeineByDate[c.local_date]) caffeineByDate[c.local_date] = [];
         caffeineByDate[c.local_date].push(c);
+      }
+      if (hp) {
+        profileAttr = {
+          allergies: hp.allergies || [],
+          intolerances: hp.intolerances || [],
+        };
       }
     }
 

@@ -36,6 +36,8 @@ export interface RoutineSyncStateBundle {
     skin_type?: string | null;
     goal?: string | null;
     weight_kg?: number | null;
+    allergies?: string[];
+    intolerances?: string[];
   };
 }
 
@@ -49,6 +51,8 @@ export interface RoutineOptimisticPatch {
     skin_type?: string | null;
     goal?: string | null;
     weight_kg?: number | null;
+    allergies?: string[];
+    intolerances?: string[];
   };
   cardStatePatch?: {
     microbiomeSwaps?: Record<string, any>;

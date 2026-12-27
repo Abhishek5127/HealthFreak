@@ -2462,12 +2462,28 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     const tid = setTimeout(() => {
       const targetIso = routineDeepLink.targetDateIso;
       if (targetIso && /^\d{4}-\d{2}-\d{2}$/.test(targetIso)) {
-        const idxInWeek = weekDays.findIndex((d) => d.dateIso === targetIso);
-        if (idxInWeek >= 0) {
-          setSelectedDayOffset(idxInWeek);
+        const baseParts = actualTodayIso.split('-').map((n) => parseInt(n, 10));
+        const targetParts = targetIso.split('-').map((n) => parseInt(n, 10));
+        const diffDays =
+          baseParts.length === 3 && targetParts.length === 3
+            ? Math.round(
+                (Date.UTC(targetParts[0], targetParts[1] - 1, targetParts[2]) -
+                  Date.UTC(baseParts[0], baseParts[1] - 1, baseParts[2])) /
+                  (24 * 60 * 60 * 1000)
+              )
+            : -1;
+
+        if (diffDays >= 0 && diffDays <= 6) {
+          setAnchorDateIso(null);
+          setSelectedDayOffset(diffDays);
         } else {
-          setAnchorDateIso(targetIso === actualTodayIso ? null : targetIso);
-          setSelectedDayOffset(0);
+          const idxInWeek = weekDays.findIndex((d) => d.dateIso === targetIso);
+          if (idxInWeek >= 0) {
+            setSelectedDayOffset(idxInWeek);
+          } else {
+            setAnchorDateIso(targetIso === actualTodayIso ? null : targetIso);
+            setSelectedDayOffset(0);
+          }
         }
       }
       if (routineDeepLink.cardKind) {

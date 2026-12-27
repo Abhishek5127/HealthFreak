@@ -1405,4 +1405,109 @@ export class OnboardingSessionService {
       row_version: Number(r.row_version),
     };
   }
+
+  /**
+   * Mutates allergies / intolerances directly on health_profiles + profile_facts + cache
+   * whenever user requests profile updates in chat or voice calls.
+   */
+  public static async updateHealthProfilePreferences(
+    userId: string,
+    patch: {
+      addAllergies?: string[];
+      removeAllergies?: string[];
+      addIntolerances?: string[];
+      removeIntolerances?: string[];
+      clearAllAllergies?: boolean;
+      clearAllIntolerances?: boolean;
+    }
+  ): Promise<{ allergies: string[]; intolerances: string[] }> {
+    const existing = await this.getHealthProfile(userId);
+    const currentAllergies = Array.isArray(existing?.allergies) ? [...existing!.allergies] : [];
+    const currentIntolerances = Array.isArray(existing?.intolerances) ? [...existing!.intolerances] : [];
+
+    const matchesRemoval = (item: string, needles: string[]): boolean => {
+      const lowItem = String(item || '').toLowerCase().trim();
+      if (!lowItem) return false;
+      return needles.some((rawNeedle) => {
+        const n = String(rawNeedle || '').toLowerCase().trim();
+        if (!n) return false;
+        if (lowItem.includes(n) || n.includes(lowItem)) return true;
+        // Group synonyms (e.g. removing "lactose" also clears "lactose intolerance" / "dairy" if requested as lactose)
+        if ((n === 'lactose' || n === 'dairy') && /\b(lactose|dairy|milk)\b/i.test(lowItem)) return true;
+        return false;
+      });
+    };
+
+    let nextAllergies = patch.clearAllAllergies
+      ? []
+      : currentAllergies.filter((a) => !matchesRemoval(a, patch.removeAllergies || []));
+    for (const addItem of patch.addAllergies || []) {
+      const clean = String(addItem || '').trim();
+      if (clean && !nextAllergies.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+        nextAllergies.push(clean);
+      }
+    }
+
+    let nextIntolerances = patch.clearAllIntolerances
+      ? []
+      : currentIntolerances.filter((i) => !matchesRemoval(i, patch.removeIntolerances || []));
+    for (const addItem of patch.addIntolerances || []) {
+      const clean = String(addItem || '').trim();
+      if (clean && !nextIntolerances.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+        nextIntolerances.push(clean);
+      }
+    }
+
+    if (existing) {
+      const memPrev = memHealthProfiles.get(userId);
+      if (memPrev) {
+        memHealthProfiles.set(userId, {
+          ...memPrev,
+          allergies: nextAllergies,
+          intolerances: nextIntolerances,
+        });
+      }
+    }
+
+    const pool = SupabaseDb.getPool();
+    if (pool) {
+      try {
+        await pool.query(
+          `UPDATE public.health_profiles
+           SET allergies = $1::jsonb,
+               intolerances = $2::jsonb,
+               updated_at = NOW()
+           WHERE user_id = $3;`,
+          [JSON.stringify(nextAllergies), JSON.stringify(nextIntolerances), userId]
+        );
+      } catch (err: any) {
+        console.warn('[OnboardingSessionService] updateHealthProfilePreferences warning:', err?.message);
+      }
+
+      const allToRemove = [...(patch.removeAllergies || []), ...(patch.removeIntolerances || [])];
+      if (patch.clearAllAllergies || patch.clearAllIntolerances) {
+        await pool
+          .query(`UPDATE public.profile_facts SET value = '[]'::jsonb, updated_at = NOW() WHERE user_id = $1 AND category = 'allergies';`, [userId])
+          .catch(() => {});
+      } else if (allToRemove.length > 0) {
+        try {
+          const pfRes = await pool.query(
+            `SELECT id, value FROM public.profile_facts WHERE user_id = $1 AND category = 'allergies';`,
+            [userId]
+          );
+          for (const row of pfRes.rows) {
+            const vals = Array.isArray(row.value) ? row.value : typeof row.value === 'string' ? [row.value] : [];
+            const filtered = vals.filter((v: any) => !matchesRemoval(String(v), allToRemove));
+            await pool.query(
+              `UPDATE public.profile_facts SET value = $1::jsonb, updated_at = NOW() WHERE id = $2;`,
+              [JSON.stringify(filtered), row.id]
+            );
+          }
+        } catch {}
+      }
+    }
+
+    notifyProfileMutated(userId);
+    return { allergies: nextAllergies, intolerances: nextIntolerances };
+  }
 }

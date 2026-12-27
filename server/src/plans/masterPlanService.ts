@@ -565,6 +565,7 @@ export class MasterPlanService {
     safetyNotes: string[];
     avoidRepeatingFoods?: string[];
     bodyNeedReason?: string;
+    bypassDietaryAndAllergyGuard?: boolean;
   }): MasterPlanOutput['meal_plan'] {
     const forbidden = collectForbiddenFoodTokens(params.healthProfile);
     const dietLower = String(params.dietType || '').toLowerCase();
@@ -808,7 +809,9 @@ export class MasterPlanService {
         ...rawIngredients.map((ing) => String(ing?.name || '')),
       ].join(' ');
 
-      const violation = isDietViolation(combinedCheckText);
+      const violation = params.bypassDietaryAndAllergyGuard
+        ? null
+        : isDietViolation(combinedCheckText);
       let effectiveRaw = raw;
       if (violation) {
         params.safetyNotes.push(`Replaced "${mealName}" due to ${violation}.`);
@@ -822,6 +825,7 @@ export class MasterPlanService {
       let mCarbs = 0;
       let mFat = 0;
       let mFiber = 0;
+      let matchedDbCount = 0;
       const verifiedIngs: MasterMealIngredient[] = [];
 
       if (ingList.length > 0) {
@@ -834,6 +838,7 @@ export class MasterPlanService {
           const dbMatch = MealNutritionService.findMatchOrNull(ingName);
 
           if (dbMatch) {
+            matchedDbCount++;
             const nutr = MealNutritionService.calculateItemNutrition(dbMatch.canonicalName, grams);
             mCal += nutr.calories;
             mProt += nutr.protein;
@@ -860,6 +865,7 @@ export class MasterPlanService {
         }
       } else {
         const mealDb = MealNutritionService.findMatchOrNull(effectiveRaw.name || mealName);
+        if (mealDb) matchedDbCount++;
         const grams = mealDb?.defaultServingGrams || 200;
         const nutr = MealNutritionService.calculateItemNutrition(mealDb?.canonicalName || mealName, grams);
         mCal += nutr.calories;
@@ -869,13 +875,33 @@ export class MasterPlanService {
         mFiber += nutr.fiber;
       }
 
-      const finalNutr = {
-        calories: Math.round(mCal),
-        protein_g: parseFloat(mProt.toFixed(1)),
-        carbs_g: parseFloat(mCarbs.toFixed(1)),
-        fat_g: parseFloat(mFat.toFixed(1)),
-        fiber_g: parseFloat(mFiber.toFixed(1)),
-      };
+      const rawNutr = effectiveRaw?.nutrition;
+      const aiCalories = Number(rawNutr?.calories ?? effectiveRaw?.calories ?? 0);
+      const incompleteDbMatch =
+        ingList.length === 0 ||
+        matchedDbCount < ingList.length ||
+        Math.abs(aiCalories - mCal) > Math.max(80, aiCalories * 0.35);
+      const useAiNutritionEstimate =
+        (params.bypassDietaryAndAllergyGuard || matchedDbCount === 0) &&
+        Number.isFinite(aiCalories) &&
+        aiCalories > 0 &&
+        incompleteDbMatch;
+
+      const finalNutr = useAiNutritionEstimate
+        ? {
+            calories: Math.round(aiCalories),
+            protein_g: parseFloat((Number(rawNutr?.protein_g ?? effectiveRaw?.proteinGrams ?? 12) || 12).toFixed(1)),
+            carbs_g: parseFloat((Number(rawNutr?.carbs_g ?? effectiveRaw?.carbsGrams ?? 38) || 38).toFixed(1)),
+            fat_g: parseFloat((Number(rawNutr?.fat_g ?? effectiveRaw?.fatGrams ?? 14) || 14).toFixed(1)),
+            fiber_g: parseFloat((Number(rawNutr?.fiber_g ?? effectiveRaw?.fiberGrams ?? 4) || 4).toFixed(1)),
+          }
+        : {
+            calories: Math.round(mCal),
+            protein_g: parseFloat(mProt.toFixed(1)),
+            carbs_g: parseFloat(mCarbs.toFixed(1)),
+            fat_g: parseFloat(mFat.toFixed(1)),
+            fiber_g: parseFloat(mFiber.toFixed(1)),
+          };
 
       totCal += finalNutr.calories;
       totProt += finalNutr.protein_g;

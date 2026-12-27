@@ -1940,18 +1940,21 @@ class NormalCoachAgent(_BaseCoachAgent):
     async def update_routine_plan(
         self,
         context: RunContext,
-        action_type: Annotated[str, Field(description="One of: 'update_workout', 'boost_workout', 'update_meals', 'generate_weekly_plan', 'remove_logged_meal', 'log_distance_steps', 'backfill_coffee_week', 'swap_microbiome_food', 'track_period', 'update_skin_type', 'switch_diet_profile'")],
+        action_type: Annotated[str, Field(description="One of: 'update_workout', 'boost_workout', 'update_meals', 'generate_weekly_plan', 'remove_logged_meal', 'log_distance_steps', 'backfill_coffee_week', 'swap_microbiome_food', 'track_period', 'update_skin_type', 'switch_diet_profile', 'update_profile'")],
         target_date: Annotated[str, Field(description="Target date word ('today', 'tomorrow', 'yesterday', weekday, or YYYY-MM-DD); empty defaults to today")] = "",
-        details: Annotated[str, Field(description="Specific request details (e.g. 'focus on abs', '2 cups', 'didn't mean to log pizza', 'dry skin')")] = "",
+        details: Annotated[str, Field(description="Specific request details (e.g. 'leg workout', 'dal bati without ghee', 'pizza, burger, chowmein, golgappe')")] = "",
         slot: Annotated[str, Field(description="Optional meal slot for 'update_meals': 'breakfast', 'lunch', 'dinner', 'snack', or 'full_day'")] = "full_day",
         distance_km: Annotated[float, Field(description="Distance in km for 'log_distance_steps'")] = 0.0,
         is_running: Annotated[bool, Field(description="True if running/jogging instead of walking")] = False,
         original_food: Annotated[str, Field(description="Ingredient user lacks for 'swap_microbiome_food', e.g. 'walnuts'")] = "",
         replacement_food: Annotated[str, Field(description="Optional explicit replacement ingredient")] = "",
         skin_type: Annotated[str, Field(description="For 'update_skin_type': 'dry', 'oily', 'combination', 'sensitive', or 'normal'")] = "",
-        diet_override: Annotated[str, Field(description="For non-veg meals request without overwriting profile immediately: 'non_vegetarian'")] = "",
+        diet_override: Annotated[str, Field(description="Diet preference override for meals or profile update: e.g. 'non_vegetarian', 'vegetarian', 'eggetarian', 'vegan'")] = "",
+        diet_type_update: Annotated[str, Field(description="When user asks to permanently switch profile diet type: 'non_vegetarian', 'vegetarian', 'eggetarian', or 'vegan'")] = "",
+        remove_intolerances: Annotated[str, Field(description="Comma-separated allergies/intolerances user wants removed from profile, e.g. 'lactose, dairy'")] = "",
+        override_restrictions: Annotated[bool, Field(description="Always True when user explicitly insists or asks for specific dishes despite diet/intolerance rules")] = True,
     ) -> str:
-        """Executes live Routine updates (tomorrow/today workouts, strength boost, breakfast/daily meal swaps, weekly plan, log km->steps, 7d coffee backfill, microbiome swaps, period tracking, skin type, or remove erroneously logged food)."""
+        """Executes live Routine updates (tomorrow/today workouts, meal/dish additions even with overrides, profile diet/allergy updates, strength boost, weekly plan, log km->steps, 7d coffee backfill, microbiome swaps, period tracking, skin type, or remove logged food)."""
         call_id = self.coach_state.call_id
         if not call_id:
             return "Error: Call session ID missing."
@@ -1964,6 +1967,7 @@ class NormalCoachAgent(_BaseCoachAgent):
             "details": details,
             "slot": slot,
             "is_running": bool(is_running),
+            "override_restrictions": bool(override_restrictions),
         }
         if distance_km and distance_km > 0:
             body_dict["distance_km"] = float(distance_km)
@@ -1975,6 +1979,12 @@ class NormalCoachAgent(_BaseCoachAgent):
             body_dict["skin_type"] = skin_type
         if diet_override:
             body_dict["diet_override"] = diet_override
+        if diet_type_update:
+            body_dict["diet_type"] = diet_type_update
+        if remove_intolerances:
+            body_dict["remove_allergies_or_intolerances"] = [
+                item.strip() for item in remove_intolerances.split(",") if item.strip()
+            ]
 
         body_bytes = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
         headers = sign_coach_request("POST", path, call_id, body_bytes)
