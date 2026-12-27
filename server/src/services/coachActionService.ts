@@ -655,7 +655,7 @@ export class CoachActionService {
             await WorkoutPlanService.generateRoutineWorkoutPayload({
               userId: params.userId,
               focusPrompt: params.details || 'balanced workout',
-              persistAsTodayWorkout: false,
+              persistAsTodayWorkout: targetDateIso === todayIso,
               source: 'ai_coach',
             });
           const savedWorkoutRow = await RoutinePlanStoreService.saveDailyWorkoutOverride({
@@ -694,7 +694,7 @@ export class CoachActionService {
             await WorkoutPlanService.boostWorkoutIntensity({
               userId: params.userId,
               existingOverride: existingDaily?.workout_override,
-              persistGlobal: false,
+              persistGlobal: targetDateIso === todayIso,
             });
           const savedBoostRow = await RoutinePlanStoreService.saveDailyWorkoutOverride({
             userId: params.userId,
@@ -1666,7 +1666,7 @@ export class CoachActionService {
         Boolean(dateHint);
       const isInsistOrMissingTurn =
         /^\s*(?:just\s+do\s+it|do\s+it(?:\s+anyway)?|please\s+do\s+it|add\s+(?:it|that|this|those|them)(?:\s+(?:anyway|please|now|there))?|ok(?:ay)?\s+add\s+it)\s*[!.]*$/i.test(lower) ||
-        (/\b(?:add\s+(?:it|that|this|those|them)\s+(?:there|to|in|into|on)|without\s+ghee.{0,30}add|create\s+the\s+routine|no\s+da+l\s*ba+t|no\s+.*there)\b/i.test(lower) &&
+        (/\b(?:add\s+(?:it|that|this|those|them)\s+(?:there|to|in|into|on)|without\s+ghee.{0,30}add|create\s+the\s+routine|no\s+da+l\s*ba+t|no\s+.*there|still\s+(?:shows?|showing|has|is)|didn'?t\s+(?:change|update))\b/i.test(lower) &&
           !/\b(steps|water|sleep|weight)\b/i.test(lower)) ||
         /^\s*(?:please\s+|can\s+you\s+)?(?:update|add|put|save|sync|apply|set|keep|make)\s+(?:it|this|that|those|them|(?:the\s+|these\s+|those\s+)?(?:diets?|meals?|foods?|dishes?|fruits?|workouts?|exercises?))\s+(?:in|to|into|on|there)(?:\s+(?:my\s+)?(?:today['’]?s?\s+|tomorrow['’]?s?\s+|tommorow['’]?s?\s+)?(?:routine|plan)(?:\s+plan)?)?\b/i.test(lower) ||
         /^\s*(?:update|apply|sync|save)\s+(?:in|to)\s+(?:my\s+)?routine\b/i.test(lower);
@@ -1724,10 +1724,10 @@ export class CoachActionService {
           !/\b(change|update|modify|turn|plan|focus|set|customize|tailor|build|create|generate|give|suggest|recommend|workout\s+plan)\b/i.test(lower)) ||
         /^\s*(?:how\s+(?:to|do\s+i)|what\s+is\s+(?:the\s+)?proper|is\s+\w+\s+safe|why\s+does)\b/i.test(lower);
 
-      // 12. Workout / Exercise routine plan updates (#1, #6, #9, including typo "tommorows")
+      // 12. Workout / Exercise routine plan updates (#1, #6, #9, including typo "tommorows" & replace/switch/convert)
       if (
         !isPurePainOrFormQuestion &&
-        (/\b(?:change|update|modify|switch|make|turn|plan|focus|set|customize|tailor|build|create|generate|give|suggest|recommend|add)\b.{0,60}\b(?:workouts?|exercises?|training|yoga|stretching|abs|core|back|chest|legs?|arms?|biceps?|triceps?|shoulders?)\b|\b(?:tomorrow|tmrw|tommorow|tomorow|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:'?s|’s)?\s+(?:workouts?|exercises?|training)\b|\b(?:workouts?|exercises?)\s+(?:plan|routine|for)\b|\b(?:back|abs|core|chest|leg|legs|arm|arms|biceps?|triceps?|shoulder|shoulders|full\s*body|upper\s*body|lower\s*body|muscle\s+gain|fat\s+loss)\s+(?:focused\s+)?(?:workouts?|exercises?|routine)\b/i.test(lower)) &&
+        (/\b(?:change|update|modify|switch|replace|convert|swap|shift|make|turn|plan|focus|set|customize|tailor|build|create|generate|give|suggest|recommend|add|do|want|prefer)\b.{0,65}\b(?:workouts?|exercises?|training|yoga|stretching|abs|core|back|chest|legs?|arms?|biceps?|triceps?|shoulders?)\b|\b(?:tomorrow|tmrw|tommorow|tomorow|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:'?s|’s)?\s+(?:workouts?|exercises?|training)\b|\b(?:workouts?|exercises?)\s+(?:plan|routine|for)\b|\b(?:back|abs|core|chest|leg|legs|arm|arms|biceps?|triceps?|shoulder|shoulders|full\s*body|upper\s*body|lower\s*body|muscle\s+gain|fat\s+loss)\s+(?:focused\s+)?(?:workouts?|exercises?|routine)\b/i.test(lower)) &&
         !/\b(meals?|breakfasts?|lunches?|dinners?|snacks?|diets?|foods?|dishes?|fruits?)\b/i.test(lower)
       ) {
         return this.executeRoutineMutation({

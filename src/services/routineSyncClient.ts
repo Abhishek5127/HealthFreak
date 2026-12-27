@@ -197,6 +197,19 @@ export const routineSyncClient = {
     waterReminderConfig: Record<string, any>;
     spfTimerConfig: Record<string, any>;
   }>): Promise<void> {
+    if (cachedBundle?.cardState) {
+      const nextCardState = {
+        ...cachedBundle.cardState,
+        ...(patch.layoutConfig !== undefined ? { layout_config: patch.layoutConfig } : {}),
+        ...(patch.pcosCycleMeta !== undefined ? { pcos_cycle_meta: patch.pcosCycleMeta } : {}),
+        ...(patch.microbiomeSwaps !== undefined ? { microbiome_swaps: patch.microbiomeSwaps } : {}),
+        ...(patch.dailyCardsByDate !== undefined ? { daily_cards_by_date: patch.dailyCardsByDate } : {}),
+        ...(patch.calorieBankAdj !== undefined ? { calorie_bank_adj: patch.calorieBankAdj } : {}),
+        ...(patch.waterReminderConfig !== undefined ? { water_reminder_config: patch.waterReminderConfig } : {}),
+        ...(patch.spfTimerConfig !== undefined ? { spf_timer_config: patch.spfTimerConfig } : {}),
+      };
+      notifyListeners({ ...cachedBundle, cardState: nextCardState });
+    }
     try {
       const res = await fetchWithAuth(`${getBackendBaseUrl()}/api/routine/card-state`, {
         method: 'PUT',

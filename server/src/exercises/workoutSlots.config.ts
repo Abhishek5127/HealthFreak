@@ -1317,7 +1317,25 @@ const KEYWORD_MATCHERS: Array<{ key: string; regex: RegExp; kind: 'body_part' | 
  */
 function stripPainAndAvoidanceClauses(rawText: string): string {
   return rawText
-    .replace(/\b(avoid|avoiding|without|no pressure on|bad|hurt|hurting|injured|injury|pain in|painful|sore|strain(?:ed)?|issue with|problem in|not|no|except|skip|instead of|don'?t want)\s+(?:a\s+|an\s+|the\s+|my\s+)?[a-z\s_]{2,28}/gi, ' ')
+    // Strip source/old workout focus in replacement phrasings ("change my chest workout to triceps", "replace chest with triceps", "switch from chest to triceps")
+    .replace(
+      /\b(?:change|switch|replace|convert|turn|update|modify|swap)\s+(?:my\s+|this\s+|the\s+|today['’]?s?\s+|tomorrow['’]?s?\s+|tommorow['’]?s?\s+|tomorow['’]?s?\s+)?(?:current\s+|old\s+|previous\s+)?(?:(?:upper|lower|full)\s+)?(?:[a-z]+\s+){0,2}?(?:chest|back|legs?|arms?|biceps?|triceps?|shoulders?|abs?|core|cardio|glutes?|quads?|hamstrings?|calves?|full\s*body|upper\s*body|lower\s*body|push|pull|ppl)\s*(?:workout|plan|routine|session|day|focus|exercises?)?\s+(?:to|into|with|for)\b/gi,
+      ' '
+    )
+    .replace(
+      /\bfrom\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:(?:upper|lower|full)\s+)?(?:[a-z]+\s+)?(?:chest|back|legs?|arms?|biceps?|triceps?|shoulders?|abs?|core|cardio|glutes?|quads?|hamstrings?|calves?|full\s*body|upper\s*body|lower\s*body|push|pull|ppl)\s*(?:workout|plan|routine|session|day|focus|exercises?)?\s+(?:to|into)\b/gi,
+      ' '
+    )
+    // Strip complaint phrasing ("it still shows chest", "still chest workout") so the unwanted muscle isn't selected
+    .replace(
+      /\b(?:still\s+(?:shows?|showing|has|having|stuck\s+on|is)|currently\s+(?:shows?|showing|is))\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:(?:upper|lower|full)\s+)?(?:[a-z]+\s+)?(?:workout|plan|routine|session|day|chest|back|legs?|arms?|biceps?|triceps?|shoulders?|abs?|core|cardio|glutes?|quads?|hamstrings?|calves?|push|pull)(?:\s+(?:workout|plan|routine|session|day))?\b/gi,
+      ' '
+    )
+    // Strip short avoidance/exclusion clauses without bleeding past commas or into the next positive target
+    .replace(
+      /\b(?:avoid|avoiding|without|no pressure on|bad|hurt|hurting|injured|injury|pain in|painful|sore|strain(?:ed)?|issue with|problem in|not|no|except|skip|instead of|rather than|don'?t want|remove|drop)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:(?:upper|lower|full)\s+)?[a-z]+(?:\s+[a-z]+)?(?:\s+(?:workout|plan|routine|session|day|pain|injury|hurt|ache|sore|strain|issue|problem))?/gi,
+      ' '
+    )
     .replace(/\b(?:my\s+)?(knee|leg|ankle|hip|shoulder|neck|elbow|wrist|back|lower back|upper back)\s+(pain|injury|hurt|hurts|ache|sore|soreness|strain|issue|problem)\b/gi, ' ');
 }
 
@@ -1327,7 +1345,17 @@ export function parseWorkoutRequest(message: string): ParsedWorkoutIntent {
 
   // Swap vs variation detection
   const replaceAll = /\b(something different|completely different|another workout|new workout|fresh workout|make another|another one|regenerate|try again|change (?:everything|all|the workout)|different routine|variety|mix it up)\b/i.test(raw);
-  const swapSingle = !replaceAll && /\b(swap(?:\s+this|\s+out|\s+exercise|\s+it)?|replace(?:\s+this|\s+one|\s+it)?|change\s+(?:this|one|exercise)|alternative\s+(?:for|to))\b/i.test(raw);
+  const explicitSingleSlotWords = /\b(exercises?|movements?|moves?|slots?|items?|number|#\s*\d+|first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\b/i.test(raw);
+  const wholeWorkoutWords = /\b(workout|plan|routine|session|day)\b/i.test(raw);
+  const looksLikeReplaceWithTarget =
+    /\b(?:replace|change|switch|turn|convert)\b/i.test(raw) &&
+    !explicitSingleSlotWords &&
+    /\b(?:to|into|with|for)\b/i.test(raw);
+  const swapSingle =
+    !replaceAll &&
+    !wholeWorkoutWords &&
+    !looksLikeReplaceWithTarget &&
+    /\b(swap(?:\s+this|\s+out|\s+exercise|\s+it)?|replace(?:\s+this|\s+one|\s+it)?|change\s+(?:this|one|exercise)|alternative\s+(?:for|to))\b/i.test(raw);
 
   let swapTargetHint: string | null = null;
   if (swapSingle) {

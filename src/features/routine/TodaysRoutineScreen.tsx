@@ -1930,11 +1930,17 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
   const dragStartScrollYSv = useSharedValue<number>(0);
   const dragTranslateXSv = useSharedValue<number>(0);
   const dragTranslateYSv = useSharedValue<number>(0);
+  const activeCardKindsRef = useRef<RoutineCardKind[]>(activeCardKinds);
+  useEffect(() => {
+    activeCardKindsRef.current = activeCardKinds;
+  }, [activeCardKinds]);
+  const layoutMutatedRef = useRef<boolean>(false);
 
   useEffect(() => {
     let cancelled = false;
     loadPersistedRoutineLayout(userProfile.id, userProfile.selectedGoal).then((layout) => {
-      if (cancelled) return;
+      if (cancelled || layoutMutatedRef.current) return;
+      activeCardKindsRef.current = layout.activeKinds;
       setActiveCardKinds(layout.activeKinds);
     });
     return () => {
@@ -1974,6 +1980,8 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
 
   const persistRoutineCards = useCallback(
     (nextKinds: RoutineCardKind[], customizedFlag: boolean) => {
+      layoutMutatedRef.current = true;
+      activeCardKindsRef.current = nextKinds;
       setActiveCardKinds(nextKinds);
       const layoutPayload = {
         customized: customizedFlag,
@@ -2103,30 +2111,23 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     (fromIdx: number, toIdx: number) => {
       stopAutoScrollLoop();
       playWatchTickSound();
-      setActiveCardKinds((prev) => {
-        if (
-          fromIdx < 0 ||
-          toIdx < 0 ||
-          fromIdx >= prev.length ||
-          toIdx >= prev.length ||
-          fromIdx === toIdx
-        ) {
-          return prev;
-        }
+      const prev = activeCardKindsRef.current;
+      if (
+        fromIdx >= 0 &&
+        toIdx >= 0 &&
+        fromIdx < prev.length &&
+        toIdx < prev.length &&
+        fromIdx !== toIdx
+      ) {
         const next = [...prev];
         const [moved] = next.splice(fromIdx, 1);
         next.splice(toIdx, 0, moved);
-        void savePersistedRoutineLayout(userProfile.id, {
-          customized: true,
-          goalAtInit: userProfile.selectedGoal,
-          activeKinds: next,
-        });
-        return next;
-      });
+        persistRoutineCards(next, true);
+      }
       setIsDraggingCard(false);
       setLayoutCommitTick((v) => v + 1);
     },
-    [stopAutoScrollLoop, userProfile.id, userProfile.selectedGoal]
+    [persistRoutineCards, stopAutoScrollLoop]
   );
 
   const handleReorderTick = useCallback(() => {
@@ -2449,12 +2450,35 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
         cs.layout_config.activeKinds.length > 0 &&
         cs.layout_config.customized
       ) {
-        setActiveCardKinds(cs.layout_config.activeKinds as RoutineCardKind[]);
+        const allowed = new Set<string>(ALL_ROUTINE_CARD_KINDS);
+        const seen = new Set<RoutineCardKind>();
+        const normalizedKinds: RoutineCardKind[] = [];
+        for (const k of cs.layout_config.activeKinds) {
+          if (typeof k === 'string' && allowed.has(k) && !seen.has(k as RoutineCardKind)) {
+            seen.add(k as RoutineCardKind);
+            normalizedKinds.push(k as RoutineCardKind);
+          }
+        }
+        if (normalizedKinds.length > 0) {
+          layoutMutatedRef.current = true;
+          if (activeCardKindsRef.current.join('|') !== normalizedKinds.join('|')) {
+            activeCardKindsRef.current = normalizedKinds;
+            setActiveCardKinds(normalizedKinds);
+            void savePersistedRoutineLayout(userProfile.id, {
+              customized: true,
+              goalAtInit:
+                typeof cs.layout_config.goalAtInit === 'string' && cs.layout_config.goalAtInit.trim()
+                  ? (cs.layout_config.goalAtInit as Parameters<typeof savePersistedRoutineLayout>[1]['goalAtInit'])
+                  : userProfile.selectedGoal,
+              activeKinds: normalizedKinds,
+            });
+          }
+        }
       }
     });
     void refreshRoutineSyncState(actualTodayIso);
     return unsub;
-  }, [actualTodayIso, refreshRoutineSyncState]);
+  }, [actualTodayIso, refreshRoutineSyncState, userProfile.id, userProfile.selectedGoal]);
 
   // Handle "Check out routine" deep-links from Coach Mack chat/calls -> navigate directly to described day & card
   useEffect(() => {
@@ -2575,10 +2599,6 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
       setExpandedCardKind(null);
     }
 
-    setActiveCardIdx(0);
-    scrollY.set(0);
-    scrollRef.current?.scrollTo?.({ y: 0, animated: true });
-
     const chipLayout = dayLayoutsRef.current[offset];
     if (chipLayout) {
       const targetX = Math.max(0, chipLayout.x + chipLayout.width / 2 - frameWidth / 2);
@@ -2600,9 +2620,6 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     if (expandedCardKind !== null) {
       setExpandedCardKind(null);
     }
-    setActiveCardIdx(0);
-    scrollY.set(0);
-    scrollRef.current?.scrollTo?.({ y: 0, animated: true });
     dayStripRef.current?.scrollTo?.({ x: 0, animated: false });
   };
 
