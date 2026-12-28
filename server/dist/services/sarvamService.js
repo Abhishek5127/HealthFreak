@@ -308,7 +308,7 @@ class SarvamService {
         const apiKey = this.getApiKey();
         if (!apiKey)
             return null;
-        const { message, userName = 'friend', conditions = [], memorySnippet = '', activitySnippet = '', synthesizeVoice = true, sessionId, history, hasWorkoutCard = false, contextPack, pastSessionNotes, openLoops, labReportsSummary, exerciseCatalog, wrapUpRequired, uiCardMode, customStyleRule, extraDirective, channel = 'chat', } = params;
+        const { message, userName = 'friend', conditions = [], memorySnippet = '', activitySnippet = '', synthesizeVoice = true, sessionId, history, hasWorkoutCard = false, contextPack, pastSessionNotes, openLoops, exerciseCatalog, wrapUpRequired, uiCardMode, customStyleRule, extraDirective, channel = 'chat', } = params;
         const sessionKey = sessionId || 'default';
         const state = openerBudget_js_1.OpenerBudget.getState(sessionKey);
         const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
@@ -327,7 +327,6 @@ class SarvamService {
             ? promptFragments_js_1.PromptFragmentsBuilder.fromCoachContextPack(contextPack, {
                 pastSessionNotes,
                 openLoops,
-                labReportsSummary,
                 exerciseCatalog,
                 wrapUpRequired,
                 lastUserTurn,
@@ -342,7 +341,6 @@ class SarvamService {
                 },
                 past_session_notes: pastSessionNotes,
                 open_loops: openLoops,
-                lab_reports_summary: labReportsSummary,
                 exercise_catalog: exerciseCatalog,
                 wrap_up_required: wrapUpRequired,
                 last_user_turn: lastUserTurn,

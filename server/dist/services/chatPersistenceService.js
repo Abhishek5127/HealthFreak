@@ -4,6 +4,7 @@ exports.ChatPersistenceService = void 0;
 const crypto_1 = require("crypto");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const workoutPlanService_js_1 = require("../exercises/workoutPlanService.js");
+const subscriptionService_js_1 = require("./subscriptionService.js");
 function isWorkoutCompatibleWithCoachText(text, workout) {
     const m = String(text || '').toLowerCase();
     const title = String(workout?.title || '').toLowerCase();
@@ -67,6 +68,9 @@ class ChatPersistenceService {
                 try {
                     const { data } = await supabaseClient_js_1.SupabaseDb.getClient().auth.getUser(token);
                     if (data?.user?.id) {
+                        if (data.user.email) {
+                            subscriptionService_js_1.SubscriptionService.cacheVerifiedUserEmail(data.user.id, data.user.email);
+                        }
                         return data.user.id;
                     }
                 }

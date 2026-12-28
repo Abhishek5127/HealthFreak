@@ -37,6 +37,7 @@ import { runVoiceReachabilityTests } from './voice-screen-reachability.test.js';
 import { runModalBackHandlerTests } from './modal-back-handler.test.js';
 import { runPedometerBackgroundCatchUpTests } from './pedometer-background-catchup.test.js';
 import { runOnboardingAcceptanceTests } from '../src/onboarding/__tests__/onboarding.test.js';
+import { runSubscriptionBillingTests } from './subscription-billing.test.js';
 
 interface TestResult {
   name: string;
@@ -949,6 +950,23 @@ async function runTestSuite() {
       'Coach Mack Resumable Onboarding Call Acceptance Suite (22 Scenarios)',
       false,
       err?.message || 'Onboarding acceptance suite failed'
+    );
+  }
+
+  // TEST 38: Subscriptions, Google Play Billing, Quotas, RTDN & Call Cut-Off Suite
+  try {
+    const passed = await runSubscriptionBillingTests();
+    recordTest(
+      'Subscriptions, Google Play Billing & Quotas Suite',
+      passed,
+      'All plan tiers, IST midnight reset, yearly monthly rollover, top-up carryover, parallel atomicity, repeat Starter block, RTDN refund/cancel/grace/hold/expiry, onboarding 5-min text fallback & 2,000-min alert',
+      'Billing & Quotas Suite: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Subscriptions, Google Play Billing & Quotas Suite',
+      false,
+      err?.message || 'Subscription billing test suite failed'
     );
   }
 

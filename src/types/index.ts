@@ -8,7 +8,6 @@ export type ModalType =
   | 'onboarding'
   | 'checkin'
   | 'activity_session'
-  | 'lab_report'
   | 'meal_scanner'
   | 'meal_result'
   | 'schedule_call'
@@ -16,7 +15,8 @@ export type ModalType =
   | 'livekit_call'
   | 'activity_detail'
   | 'fitness_journey'
-  | 'sleep_stats';
+  | 'sleep_stats'
+  | 'paywall';
 
 export type WellnessGoal =
   | 'weight_gain'
@@ -345,7 +345,7 @@ export interface RemovedMealPayload {
 }
 
 export interface ChatActionLink {
-  type: 'open_plan' | 'open_checkin' | 'open_labs' | 'open_workout' | 'check_routine';
+  type: 'open_plan' | 'open_checkin' | 'open_workout' | 'check_routine';
   label: string;
   workoutId?: string;
   targetDateIso?: string;
@@ -384,27 +384,6 @@ export interface ProgressMetric {
   trend: 'up' | 'down' | 'steady';
   trendLabel: string;
   color: string;
-}
-
-export interface BiomarkerResult {
-  id: string;
-  name: string;
-  value: number;
-  unit: string;
-  referenceRange: string;
-  status: 'optimal' | 'normal' | 'borderline' | 'attention';
-  category: string;
-  insight: string;
-}
-
-export interface LabReport {
-  id: string;
-  title: string;
-  date: string;
-  labName: string;
-  summary: string;
-  biomarkers: BiomarkerResult[];
-  coachRecommendation: string;
 }
 
 export type MasterPlanGenerationMode =

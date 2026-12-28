@@ -44,7 +44,6 @@ import { CheckInFlow } from './src/features/checkin/CheckInFlow';
 import { ActivityDetailScreen } from './src/features/activity/ActivityDetailScreen';
 import { ActivityScreen } from './src/features/activity/ActivityScreen';
 import { FitnessJourneyScreen } from './src/features/activity/FitnessJourneyScreen';
-import { LabReportsScreen } from './src/features/labreports/LabReportsScreen';
 import { OnboardingFlow } from './src/features/onboarding/OnboardingFlow';
 import { CameraScannerScreen } from './src/features/scanner/CameraScannerScreen';
 import { NutritionResultScreen } from './src/features/scanner/NutritionResultScreen';
@@ -56,6 +55,7 @@ import { LoadingOverlay } from './src/components/common/LoadingScreen';
 import { AutoSleepPromptModal } from './src/features/dashboard/components/AutoSleepPromptModal';
 import { SleepStatsScreen } from './src/features/dashboard/components/SleepStatsScreen';
 import { TodaysRoutineScreen } from './src/features/routine/TodaysRoutineScreen';
+import { PaywallModal } from './src/features/subscription/PaywallModal';
 
 const MainAppContent: React.FC = () => {
   const {
@@ -80,6 +80,10 @@ const MainAppContent: React.FC = () => {
     autoSleepPrompt,
     confirmAutoSleep,
     dismissAutoSleep,
+    usageSnapshot,
+    setUsageSnapshot,
+    paywallLimitBanner,
+    clearPaywallLimitBanner,
   } = useApp();
   const { user, session } = useAuth();
   const currentUserId = user?.id || session?.user?.id;
@@ -199,12 +203,6 @@ const MainAppContent: React.FC = () => {
         </View>
       )}
 
-      {activeModal === 'lab_report' && (
-        <View style={styles.modalOverlay}>
-          <LabReportsScreen />
-        </View>
-      )}
-
       {activeModal === 'onboarding' && (
         <View style={styles.modalOverlay}>
           <OnboardingFlow />
@@ -294,6 +292,27 @@ const MainAppContent: React.FC = () => {
             onNavigateToHistory={() => {
               setActiveModal(null);
               setActiveTab('progress');
+            }}
+          />
+        </View>
+      )}
+
+      {activeModal === 'paywall' && (
+        <View style={styles.modalOverlay}>
+          <PaywallModal
+            visible={true}
+            userId={currentUserId || userProfile.id}
+            initialSnapshot={usageSnapshot}
+            limitBanner={paywallLimitBanner}
+            onClose={() => {
+              clearPaywallLimitBanner();
+              setActiveModal(null);
+            }}
+            onSnapshotUpdated={(snap) => setUsageSnapshot(snap)}
+            onFinishOnboardingInChat={() => {
+              clearPaywallLimitBanner();
+              setActiveModal(null);
+              setActiveTab('coach');
             }}
           />
         </View>

@@ -31,8 +31,7 @@ export type ProgressCardKind =
   | 'sleep'
   | 'nutrition'
   | 'weight'
-  | 'hydration'
-  | 'labs';
+  | 'hydration';
 
 export const PROGRESS_CARD_ORDER: ProgressCardKind[] = [
   'consistency',
@@ -41,7 +40,6 @@ export const PROGRESS_CARD_ORDER: ProgressCardKind[] = [
   'nutrition',
   'weight',
   'hydration',
-  'labs',
 ];
 
 export const PROGRESS_CARD_TILT_DEGREES: Record<ProgressCardKind, number> = {
@@ -51,7 +49,6 @@ export const PROGRESS_CARD_TILT_DEGREES: Record<ProgressCardKind, number> = {
   nutrition: 2.4,
   weight: -2.1,
   hydration: 2.3,
-  labs: -2.0,
 };
 
 export interface ConsistencyDayPoint {
@@ -161,14 +158,6 @@ export interface ProgressAnalyticsBundle {
     totalCaffeineMg: number;
     avgCaffeineMg: number;
     caffeineLoggedDays: number;
-  };
-  labs: {
-    goalLabel: string;
-    dietLabel: string;
-    calorieTarget: number;
-    proteinTargetG: number;
-    conditionsList: string[];
-    skinTypeLabel: string;
   };
 }
 
@@ -524,16 +513,6 @@ export function buildProgressAnalytics(params: {
     }
   }
 
-  // 7. Labs & Profile Vault
-  const skinTypeRaw =
-    routineSyncBundle?.profile?.skin_type ||
-    userProfile.surveyAssessment?.skinType ||
-    'Balanced';
-  const dietRaw =
-    routineSyncBundle?.profile?.diet_type ||
-    userProfile.surveyAssessment?.dietaryPreference ||
-    'Personalized';
-
   return {
     horizon,
     dateRangeLabel: `${startShort} – ${endShort}`,
@@ -600,14 +579,6 @@ export function buildProgressAnalytics(params: {
       avgCaffeineMg:
         caffeineLoggedDays > 0 ? Math.round(totalCaffeineMg / caffeineLoggedDays) : 0,
       caffeineLoggedDays,
-    },
-    labs: {
-      goalLabel: userProfile.goalLabel || 'Wellness',
-      dietLabel: String(dietRaw).replace(/_/g, ' '),
-      calorieTarget: todaysNutrition.caloriesTarget || 2000,
-      proteinTargetG: todaysNutrition.proteinTarget || 90,
-      conditionsList: userProfile.healthConditions || [],
-      skinTypeLabel: String(skinTypeRaw).replace(/_/g, ' '),
     },
   };
 }

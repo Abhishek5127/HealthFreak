@@ -13,6 +13,7 @@ import { authenticateSupabaseToken, AuthenticatedRequest } from '../middleware/a
 import { isValidImageMagicBytes } from '../nutrition/imageValidator.js';
 import { mealAnalysisLimiter } from '../nutrition/mealRateLimiter.js';
 import { getCoachHmacSecret, safeCompareSecrets } from '../config/secrets.js';
+import { SubscriptionService } from '../services/subscriptionService.js';
 
 export const mealRouter = Router();
 
@@ -117,6 +118,7 @@ mealRouter.post(
 
     let imageBuffer: Buffer | null = null;
     let mimeType = 'image/jpeg';
+    let scanReservedDateIst: string | undefined;
 
     try {
       if (req.file) {
@@ -187,6 +189,20 @@ mealRouter.post(
 
       console.log(`[Meal API] Starting meal analysis for ${userName} (${imageBuffer.length} bytes)${userNote ? ` with note: "${userNote}"` : ''}...`);
 
+      const scanQuota = await SubscriptionService.reserveFoodScan(userId);
+      if (!scanQuota.allowed) {
+        res.status(402).json({
+          success: false,
+          code: 'LIMIT_REACHED',
+          limitType: scanQuota.limitType,
+          resetsAt: scanQuota.resetsAt,
+          error: scanQuota.message || 'Daily food scan limit reached.',
+          snapshot: scanQuota.snapshot,
+        });
+        return;
+      }
+      scanReservedDateIst = scanQuota.usageDateIst;
+
       const mealResult = await GeminiMealVisionProvider.analyzeMealImage(imageBuffer, mimeType, {
         userId,
         name: userName,
@@ -204,8 +220,12 @@ mealRouter.post(
       res.json({
         success: true,
         meal: mealResult,
+        usage: scanQuota.snapshot,
       });
     } catch (err: any) {
+      if (scanReservedDateIst) {
+        await SubscriptionService.refundFoodScan(userId, scanReservedDateIst).catch(() => {});
+      }
       console.error('[Meal API] Error analyzing meal:', err);
       res.status(500).json({
         success: false,

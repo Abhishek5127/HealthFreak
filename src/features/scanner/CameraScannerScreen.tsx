@@ -39,13 +39,14 @@ import { Spacing } from '../../theme/spacing';
 import { HealthFreakLogo } from '../../components/common/HealthFreakLogo';
 import { GlassButton } from '../../components/common/GlassButton';
 import { MealScannerService } from '../../services/mealScannerService';
+import { isLimitReachedError } from '../../services/billingService';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const VIEWFINDER_SIZE = Math.min(SCREEN_WIDTH - 64, 320);
 
 export const CameraScannerScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
-  const { setActiveModal, openMealResult, triggerHaptic, userProfile } = useApp();
+  const { setActiveModal, openMealResult, openPaywall, triggerHaptic, userProfile } = useApp();
 
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<any>(null);
@@ -173,6 +174,17 @@ export const CameraScannerScreen: React.FC = () => {
     } catch (err: any) {
       console.error('[Camera] Analysis failed:', err);
       setIsAnalyzing(false);
+      if (isLimitReachedError(err)) {
+        openPaywall({
+          code: 'LIMIT_REACHED',
+          limitType: err.limitType,
+          resetsAt: err.resetsAt,
+          canFinishInChat: err.canFinishInChat,
+          message: err.message,
+          snapshot: err.snapshot,
+        });
+        return;
+      }
       setErrorMessage(
         err?.message && !err.message.includes('abort')
           ? err.message

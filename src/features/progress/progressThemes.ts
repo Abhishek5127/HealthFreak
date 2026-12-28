@@ -133,19 +133,6 @@ export interface ProgressThemePalette {
   caffeineCtaBg: string;
   caffeineCtaBorder: string;
   caffeineCtaText: string;
-
-  // Labs Vault Card
-  labsCardBg: string;
-  labsBorderColor: string;
-  labsBorderWidth: number;
-  labsIconBg: string;
-  labsIconBorder: string;
-  labsIconColor: string;
-  labsTitleColor: string;
-  labsSubColor: string;
-  labsChipBg: string;
-  labsChipText: string;
-  labsChevronColor: string;
 }
 
 export const APP_GREEN_THEME: ProgressThemePalette = {
@@ -273,17 +260,5 @@ export const APP_GREEN_THEME: ProgressThemePalette = {
   caffeineCtaBg: 'rgba(201, 217, 202, 0.12)',
   caffeineCtaBorder: 'rgba(201, 217, 202, 0.24)',
   caffeineCtaText: '#F4F2EC',
-
-  labsCardBg: '#1D2520',
-  labsBorderColor: '#324137',
-  labsBorderWidth: 1,
-  labsIconBg: '#27332B',
-  labsIconBorder: '#3B4D41',
-  labsIconColor: '#FF715F',
-  labsTitleColor: '#F4F2EC',
-  labsSubColor: '#A3A69F',
-  labsChipBg: '#2A382F',
-  labsChipText: '#C9D9CA',
-  labsChevronColor: '#C9D9CA',
 };
 

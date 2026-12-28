@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { getBackendBaseUrl } from './aiChatService';
 import { fetchWithAuth } from './apiClient';
+import { LimitReachedPayload } from './billingService';
 
 export interface ScheduledAICall {
   id: string;
@@ -305,16 +306,35 @@ export class AICallService {
     userId?: string;
     callId?: string;
     roomName?: string;
-  }): Promise<{ success: boolean; data?: LiveKitTokenData; error?: string }> {
+  }): Promise<{
+    success: boolean;
+    data?: LiveKitTokenData;
+    limitReached?: LimitReachedPayload;
+    error?: string;
+  }> {
     try {
       const baseUrl = getBackendBaseUrl();
-      const res = await fetch(`${baseUrl}/api/ai-calls/token`, {
+      const res = await fetchWithAuth(`${baseUrl}/api/ai-calls/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params),
       });
 
       const data = await res.json();
+      if (res.status === 402 || data?.code === 'LIMIT_REACHED') {
+        return {
+          success: false,
+          limitReached: {
+            code: 'LIMIT_REACHED',
+            limitType: data.limitType || 'call_minutes',
+            resetsAt: data.resetsAt || null,
+            canFinishInChat: Boolean(data.canFinishInChat),
+            message: data.error || 'Call minutes limit reached.',
+            snapshot: data.snapshot,
+          },
+          error: data.error || 'Call minutes limit reached.',
+        };
+      }
       if (!res.ok) {
         return { success: false, error: data.error || 'Failed to generate token' };
       }
@@ -334,6 +354,7 @@ export class AICallService {
     livekit?: LiveKitTokenData;
     greeting?: string;
     onboardingProgress?: OnboardingProgress;
+    limitReached?: LimitReachedPayload;
     error?: string;
   }> {
     const localCalls = await AICallService.getLocalCalls();
@@ -360,6 +381,22 @@ export class AICallService {
           signal: controller.signal,
         });
         clearTimeout(timeout);
+
+        if (res.status === 402) {
+          const errData = await res.json().catch(() => ({}));
+          return {
+            success: false,
+            limitReached: {
+              code: 'LIMIT_REACHED',
+              limitType: errData.limitType || 'call_minutes',
+              resetsAt: errData.resetsAt || null,
+              canFinishInChat: Boolean(errData.canFinishInChat),
+              message: errData.error || 'Call minutes limit reached.',
+              snapshot: errData.snapshot,
+            },
+            error: errData.error || 'Call minutes limit reached.',
+          };
+        }
 
         if (res.ok) {
           const data = await res.json();

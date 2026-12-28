@@ -82,6 +82,29 @@ exports.config = {
         serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
         databaseUrl: process.env.DATABASE_URL || '',
     },
+    billing: {
+        packageName: process.env.GOOGLE_PLAY_PACKAGE_NAME || 'com.healthfreak.app',
+        serviceAccountJson: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '',
+        rtdnVerificationToken: process.env.GOOGLE_PLAY_RTDN_TOKEN || '',
+        rtdnAudience: process.env.GOOGLE_PLAY_RTDN_AUDIENCE || '',
+        adminAlertKey: process.env.BILLING_ADMIN_ALERT_KEY || '',
+        alertWebhookUrl: process.env.USAGE_ALERT_WEBHOOK_URL || '',
+        monthlyCallAlertMinutesThreshold: parseInt(process.env.MONTHLY_CALL_ALERT_MINUTES || '2000', 10),
+        compedProEmails: (process.env.COMPED_PRO_EMAILS ?? '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean),
+        products: {
+            plusSubscriptionId: process.env.PLAY_PLUS_SUBSCRIPTION_ID || 'hf_plus',
+            plusMonthlyBasePlanId: process.env.PLAY_PLUS_MONTHLY_BASE_PLAN_ID || 'plus-monthly',
+            plusYearlyBasePlanId: process.env.PLAY_PLUS_YEARLY_BASE_PLAN_ID || 'plus-yearly',
+            starterOfferId: process.env.PLAY_STARTER_OFFER_ID || 'starter-intro-3d',
+            proSubscriptionId: process.env.PLAY_PRO_SUBSCRIPTION_ID || 'hf_pro',
+            proMonthlyBasePlanId: process.env.PLAY_PRO_MONTHLY_BASE_PLAN_ID || 'pro-monthly',
+            proYearlyBasePlanId: process.env.PLAY_PRO_YEARLY_BASE_PLAN_ID || 'pro-yearly',
+            topupProductId: process.env.PLAY_TOPUP_PRODUCT_ID || 'hf_topup_30m',
+        },
+    },
 };
 var constants_js_1 = require("./constants.js");
 Object.defineProperty(exports, "COACH_NAME", { enumerable: true, get: function () { return constants_js_1.COACH_NAME; } });

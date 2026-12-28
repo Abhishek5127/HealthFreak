@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  Image,
   View,
   Text,
   StyleSheet,
@@ -12,9 +13,12 @@ import {
   Flame,
   Clock,
   Dumbbell,
+  Sparkles,
   Zap,
+  ChevronRight,
   Droplet,
   Heart,
+  Check,
   Activity,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
@@ -39,7 +43,7 @@ import { DailyProgressHeroCard } from './components/DailyProgressHeroCard';
 import { EnergyReadinessCard } from './components/EnergyReadinessCard';
 import { AppAvatar } from '../../components/common/AppAvatar';
 import { GlassButton } from '../../components/common/GlassButton';
-import { NutritionDebugCardDeck, DermalDebugCardDeck } from './components/HomeShowcaseVariants';
+import { GlassCard } from '../../components/common/GlassCard';
 
 export const DashboardScreen: React.FC = () => {
   const {
@@ -64,6 +68,8 @@ export const DashboardScreen: React.FC = () => {
     autoSleepPrompt,
     confirmAutoSleep,
     dismissAutoSleep,
+    usageSnapshot,
+    openPaywall,
   } = useApp();
 
   const [showWaterTargetModal, setShowWaterTargetModal] = useState<boolean>(false);
@@ -298,6 +304,21 @@ export const DashboardScreen: React.FC = () => {
 
         <View style={styles.headerActions}>
           <Pressable
+            style={styles.upgradeHeaderPill}
+            onPress={() => openPaywall(null)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Plans and Upgrade"
+          >
+            <Sparkles size={13} color="#FFD166" />
+            <Text style={styles.upgradeHeaderPillText}>
+              {usageSnapshot?.planTier && usageSnapshot.planTier !== 'free'
+                ? usageSnapshot.planTier.toUpperCase()
+                : 'Upgrade'}
+            </Text>
+          </Pressable>
+
+          <Pressable
             style={styles.iconCircleButton}
             onPress={() => setActiveTab('coach')}
             hitSlop={8}
@@ -338,24 +359,164 @@ export const DashboardScreen: React.FC = () => {
         onPress={() => setActiveModal('checkin')}
       />
 
-      {/* 6. DAILY NUTRITION & MACROS (3 ANIMATED VARIANTS FOR LIVE COMPARISON) */}
-      <NutritionDebugCardDeck
-        caloriesTotal={todaysNutrition.caloriesTotal}
-        caloriesTarget={todaysNutrition.caloriesTarget}
-        proteinTotal={todaysNutrition.proteinTotal}
-        proteinTarget={todaysNutrition.proteinTarget}
-        carbsTotal={todaysNutrition.carbsTotal}
-        carbsTarget={todaysNutrition.carbsTarget}
-        fatTotal={todaysNutrition.fatTotal}
-        fatTarget={todaysNutrition.fatTarget}
-        caloriePct={caloriePct}
-        proteinPct={proteinPct}
-        carbsPct={carbsPct}
-        fatsPct={fatsPct}
-        foodScanUri={foodScanUri}
-        onOpenBreakdown={() => setShowNutritionModal(true)}
-        onOpenScanner={openMealScanner}
-      />
+      {/* 3B. Plans & Usage Allowance Quick Card */}
+      <Pressable
+        onPress={() => openPaywall(null)}
+        style={styles.planBannerHomeCard}
+        accessibilityRole="button"
+        accessibilityLabel="Open Plans and Usage"
+      >
+        <View style={styles.planBannerLeft}>
+          <View style={styles.planBannerIconCircle}>
+            <Sparkles size={16} color="#FFD166" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.planBannerTitle}>
+              {usageSnapshot?.planTier && usageSnapshot.planTier !== 'free'
+                ? `${usageSnapshot.planTier.charAt(0).toUpperCase() + usageSnapshot.planTier.slice(1)} Plan`
+                : 'HealthFreak Membership'}
+            </Text>
+            <Text style={styles.planBannerSub} numberOfLines={1}>
+              {usageSnapshot
+                ? `${usageSnapshot.calls.remainingMinutes}m calls • ${usageSnapshot.scans.remainingToday}/${usageSnapshot.scans.limitPerDay} scans • ${usageSnapshot.chats.remainingToday}/${usageSnapshot.chats.limitPerDay} chats`
+                : 'View plans, Starter intro, top-up & remaining limits'}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.planBannerCtaPill}>
+          <Text style={styles.planBannerCtaText}>Plans</Text>
+          <ChevronRight size={13} color="#08140C" />
+        </View>
+      </Pressable>
+
+      {/* 6. DAILY NUTRITION & MACROS (COMPACT GLANCEABLE CARD) */}
+      <View style={styles.compactNutritionHeaderRow}>
+        <Text style={[styles.compactSectionTitle, { flex: 1, marginRight: 8 }]} numberOfLines={1}>Nutrition & Macros</Text>
+        <GlassButton
+          title="Breakdown"
+          titleColor={Colors.coralCTA}
+          rightIndicator={<ChevronRight size={13} color={Colors.coralCTA} />}
+          size="xs"
+          height={28}
+          borderRadius={10}
+          style={{ flexShrink: 0 }}
+          onPress={() => setShowNutritionModal(true)}
+        />
+      </View>
+
+      <Pressable
+        style={styles.compactNutritionCard}
+        onPress={() => setShowNutritionModal(true)}
+      >
+        <View style={styles.compactCardTopRow}>
+          <View style={styles.compactCalorieLeft}>
+            <View style={styles.compactFlameIconBox}>
+              <Flame size={16} color={Colors.coralCTA} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.compactKcalValue} numberOfLines={1}>
+                {todaysNutrition.caloriesTotal}{' '}
+                <Text style={styles.compactKcalTarget}>/ {todaysNutrition.caloriesTarget} kcal</Text>
+              </Text>
+              <Text style={styles.compactKcalSub} numberOfLines={1}>
+                {Math.max(0, todaysNutrition.caloriesTarget - todaysNutrition.caloriesTotal)} kcal left • {caloriePct}% consumed
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Content Row: Parallel Macros on the Left, Food Scan Image on the Right */}
+        <View style={styles.compactCardBodyRow}>
+          {/* Left: Protein, Carbs, Fats stacked parallel to each other */}
+          <View style={styles.compactMacrosCol}>
+            {/* Protein */}
+            <View style={styles.compactMacroItem}>
+              <View style={styles.compactMacroLabelRow}>
+                <View style={styles.compactMacroTitleRow}>
+                  <View style={[styles.compactMacroDot, { backgroundColor: '#FB7185' }]} />
+                  <Text style={styles.compactMacroName}>Protein</Text>
+                </View>
+                <Text style={styles.compactMacroNumbers}>
+                  {todaysNutrition.proteinTotal}
+                  <Text style={styles.compactMacroTarget}>/{todaysNutrition.proteinTarget}g</Text>
+                </Text>
+              </View>
+              <View style={styles.compactMacroTrack}>
+                <View
+                  style={[
+                    styles.compactMacroFill,
+                    { width: `${proteinPct}%`, backgroundColor: '#FB7185' },
+                  ]}
+                />
+              </View>
+            </View>
+
+            {/* Carbs */}
+            <View style={styles.compactMacroItem}>
+              <View style={styles.compactMacroLabelRow}>
+                <View style={styles.compactMacroTitleRow}>
+                  <View style={[styles.compactMacroDot, { backgroundColor: '#FBBF24' }]} />
+                  <Text style={styles.compactMacroName}>Carbs</Text>
+                </View>
+                <Text style={styles.compactMacroNumbers}>
+                  {todaysNutrition.carbsTotal}
+                  <Text style={styles.compactMacroTarget}>/{todaysNutrition.carbsTarget}g</Text>
+                </Text>
+              </View>
+              <View style={styles.compactMacroTrack}>
+                <View
+                  style={[
+                    styles.compactMacroFill,
+                    { width: `${carbsPct}%`, backgroundColor: '#FBBF24' },
+                  ]}
+                />
+              </View>
+            </View>
+
+            {/* Fats */}
+            <View style={styles.compactMacroItem}>
+              <View style={styles.compactMacroLabelRow}>
+                <View style={styles.compactMacroTitleRow}>
+                  <View style={[styles.compactMacroDot, { backgroundColor: '#A78BFA' }]} />
+                  <Text style={styles.compactMacroName}>Fats</Text>
+                </View>
+                <Text style={styles.compactMacroNumbers}>
+                  {todaysNutrition.fatTotal}
+                  <Text style={styles.compactMacroTarget}>/{todaysNutrition.fatTarget}g</Text>
+                </Text>
+              </View>
+              <View style={styles.compactMacroTrack}>
+                <View
+                  style={[
+                    styles.compactMacroFill,
+                    { width: `${fatsPct}%`, backgroundColor: '#A78BFA' },
+                  ]}
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Right: Food Scan Image (Tappable: opens meal scanner) */}
+          <Pressable
+            style={({ pressed }) => [
+              styles.compactFoodImageBox,
+              pressed && styles.compactFoodImageBoxPressed,
+            ]}
+            onPress={(e) => {
+              e.stopPropagation();
+              openMealScanner();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Scan Meal"
+          >
+            <Image
+              source={{ uri: foodScanUri }}
+              style={styles.compactFoodImage}
+              resizeMode="cover"
+            />
+          </Pressable>
+        </View>
+      </Pressable>
 
       {/* Full Detailed Nutrition Bottom Sheet Modal */}
       <NutritionDetailModal
@@ -413,14 +574,71 @@ export const DashboardScreen: React.FC = () => {
         </View>
       )}
 
-      {(currentGoal === 'acne_control' || currentGoal === 'skincare_glow') && (
-        <DermalDebugCardDeck
-          morningDone={skincareMorningDone}
-          eveningDone={skincareEveningDone}
-          onToggleMorning={() => setSkincareMorningDone(!skincareMorningDone)}
-          onToggleEvening={() => setSkincareEveningDone(!skincareEveningDone)}
-        />
-      )}
+      {(currentGoal === 'acne_control' || currentGoal === 'skincare_glow') && (() => {
+        const skinDoneCount = (skincareMorningDone ? 1 : 0) + (skincareEveningDone ? 1 : 0);
+        const skinPct = Math.round((skinDoneCount / 2) * 100);
+        return (
+          <GlassCard
+            accentColor="#7AE69E"
+            borderRadius={24}
+            style={styles.dermalGlassWrap}
+            contentStyle={styles.dermalGlassInner}
+          >
+            {/* Header matching Daily Water Bottle */}
+            <View style={styles.dermalHeader}>
+              <View style={styles.dermalIconBadge}>
+                <Sparkles size={16} color="#7AE69E" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dermalEyebrow}>DERMAL PROTOCOL</Text>
+                <Text style={styles.dermalTitle}>Anti-Acne Routine</Text>
+              </View>
+              <View style={styles.dermalCountPill}>
+                <Text style={styles.dermalCountText}>{skinDoneCount}/2 Done</Text>
+              </View>
+            </View>
+
+            {/* Hero Progress Row matching Daily Progress / Water Bottle */}
+            <View style={styles.dermalHeroRow}>
+              <Text style={styles.dermalPctText}>{skinPct}%</Text>
+              <Text style={styles.dermalPctLabel}>daily routine completed</Text>
+            </View>
+
+            <View style={styles.dermalTrack}>
+              <View style={[styles.dermalFill, { width: `${skinPct}%` }]} />
+            </View>
+
+            {/* Compact 2-step AM / PM checklist */}
+            <View style={styles.dermalStepsRow}>
+              <Pressable
+                style={[styles.dermalStepBtn, skincareMorningDone && styles.dermalStepBtnDone]}
+                onPress={() => setSkincareMorningDone(!skincareMorningDone)}
+              >
+                <View style={[styles.dermalCheck, skincareMorningDone && styles.dermalCheckDone]}>
+                  {skincareMorningDone && <Check size={12} color="#0F1812" strokeWidth={3} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.dermalStepTitle}>☀️ AM Cleanse</Text>
+                  <Text style={styles.dermalStepSub}>BHA + SPF 50+</Text>
+                </View>
+              </Pressable>
+
+              <Pressable
+                style={[styles.dermalStepBtn, skincareEveningDone && styles.dermalStepBtnDone]}
+                onPress={() => setSkincareEveningDone(!skincareEveningDone)}
+              >
+                <View style={[styles.dermalCheck, skincareEveningDone && styles.dermalCheckDone]}>
+                  {skincareEveningDone && <Check size={12} color="#0F1812" strokeWidth={3} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.dermalStepTitle}>🌙 PM Barrier</Text>
+                  <Text style={styles.dermalStepSub}>Cleanse + Ceramide</Text>
+                </View>
+              </Pressable>
+            </View>
+          </GlassCard>
+        );
+      })()}
 
       {/* 8. INTERACTIVE DAILY HYDRATION WIDGET & SMILING BOTTLE */}
       <WaterBottleWidget
@@ -770,6 +988,76 @@ const styles = StyleSheet.create({
   streakText: {
     color: Colors.textPrimary,
     fontSize: Typography.fontSizes.sm,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  upgradeHeaderPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(242, 100, 48, 0.16)',
+    borderRadius: Spacing.borderRadius.round,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: 'rgba(242, 100, 48, 0.55)',
+  },
+  upgradeHeaderPillText: {
+    color: '#FFD166',
+    fontSize: Typography.fontSizes.xs,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  planBannerHomeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#131A15',
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(122, 230, 158, 0.28)',
+    marginBottom: 14,
+    gap: 10,
+  },
+  planBannerLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  planBannerIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 209, 102, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 209, 102, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  planBannerTitle: {
+    color: '#F4F7F4',
+    fontSize: 13.5,
+    fontFamily: Typography.fontFamilies.sansBold,
+  },
+  planBannerSub: {
+    color: '#9CB3A1',
+    fontSize: 11.5,
+    fontFamily: Typography.fontFamilies.sansRegular,
+    marginTop: 1,
+  },
+  planBannerCtaPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: '#7AE69E',
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  planBannerCtaText: {
+    color: '#08140C',
+    fontSize: 11.5,
     fontFamily: Typography.fontFamilies.sansBold,
   },
   protocolBannerCard: {

@@ -102,13 +102,12 @@ export async function runModalBackHandlerTests(): Promise<void> {
     console.log('✅ PASS: 3. Non-home modal flow: closes modal -> switches to home -> exits app');
   }
 
-  // Scenario 4: All 12 supported modal types dismiss cleanly without exiting
+  // Scenario 4: All 11 supported modal types dismiss cleanly without exiting
   {
     const allModals: ModalType[] = [
       'onboarding',
       'checkin',
       'activity_session',
-      'lab_report',
       'meal_scanner',
       'meal_result',
       'schedule_call',
@@ -148,9 +147,9 @@ export async function runModalBackHandlerTests(): Promise<void> {
       return false;
     });
 
-    // User opens lab_report modal
-    currentModal = 'lab_report';
-    nav.pushModal('lab_report', currentTab);
+    // User opens checkin modal
+    currentModal = 'checkin';
+    nav.pushModal('checkin', currentTab);
 
     // Press back button -> consumed, modal closed
     const back1Consumed = FakeBackHandler.triggerHardwareBackPress();

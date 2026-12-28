@@ -13,6 +13,7 @@ const postCallPlanService_js_1 = require("../coach/postCallPlanService.js");
 const healthMemoryEngine_js_1 = require("../services/healthMemoryEngine.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const onboardingCoach_js_1 = require("../onboarding/onboardingCoach.js");
+const chatPersistenceService_js_1 = require("../services/chatPersistenceService.js");
 exports.aiCallRouter = (0, express_1.Router)();
 /**
  * 1. POST /api/ai-calls/schedule
@@ -124,7 +125,9 @@ exports.aiCallRouter.get('/active-incoming', async (req, res) => {
  */
 exports.aiCallRouter.post('/token', async (req, res) => {
     try {
-        const { userId = req.userId, callId, roomName } = req.body;
+        const authResolved = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, req.body?.userId);
+        const userId = authResolved || req.body?.userId || req.userId;
+        const { callId, roomName } = req.body;
         if (!userId) {
             res.status(400).json({ error: 'userId is required' });
             return;
@@ -138,10 +141,19 @@ exports.aiCallRouter.post('/token', async (req, res) => {
             dispatchAgent: true,
         });
         if (!result.success) {
-            const status = result.errorCode === 'SIGNUP_INCOMPLETE' ? 428 : 400;
+            const status = result.errorCode === 'LIMIT_REACHED'
+                ? 402
+                : result.errorCode === 'SIGNUP_INCOMPLETE'
+                    ? 428
+                    : 400;
             res.status(status).json({
                 error: result.errorMessage,
                 code: result.errorCode,
+                limitType: result.limitType,
+                resetsAt: result.resetsAt,
+                canFinishInChat: result.canFinishInChat,
+                currentPlan: result.snapshot?.planTier,
+                snapshot: result.snapshot,
                 mode: result.errorCode === 'SIGNUP_INCOMPLETE' ? 'signup_incomplete' : undefined,
             });
             return;
@@ -193,8 +205,37 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
             status: 'connected',
             startedAt,
         });
-        // Set up tokens + call mode resolution AND prefetch health context in parallel
+        // Authorize LiveKit token & billing minutes BEFORE recording/dispatching a call session
         const scheduledCallDbId = session.scheduledCallDbId || dbMeta?.dbId || null;
+        const tokenResult = await tokenService_js_1.LiveKitTokenService.createCallSessionAndToken({
+            userId: session.userId,
+            callType: 'in_app',
+            callIdOverride: session.id,
+            roomNameOverride: session.roomName,
+            purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
+            scheduledCallId: scheduledCallDbId || undefined,
+            dispatchAgent: true,
+        });
+        if (!tokenResult.success && tokenResult.errorCode === 'LIMIT_REACHED') {
+            res.status(402).json({
+                error: tokenResult.errorMessage,
+                code: 'LIMIT_REACHED',
+                limitType: tokenResult.limitType,
+                resetsAt: tokenResult.resetsAt,
+                canFinishInChat: tokenResult.canFinishInChat,
+                currentPlan: tokenResult.snapshot?.planTier,
+                snapshot: tokenResult.snapshot,
+            });
+            return;
+        }
+        if (!tokenResult.success && tokenResult.errorCode === 'SIGNUP_INCOMPLETE') {
+            res.status(428).json({
+                error: tokenResult.errorMessage,
+                code: 'SIGNUP_INCOMPLETE',
+                mode: 'signup_incomplete',
+            });
+            return;
+        }
         const callRecordPromise = callService_js_1.CallService.createOrGetCall({
             callId: session.id,
             userId: session.userId,
@@ -219,28 +260,11 @@ exports.aiCallRouter.post('/:id/accept', async (req, res) => {
         // Preload health context AND prewarm Bulbul v3 WebSocket + Sarvam chat TLS in parallel before Turn 1 starts
         sarvamService_js_1.SarvamService.prewarmTtsSocket('shubh');
         sarvamService_js_1.SarvamService.prewarmChatConnection();
-        const [, , tokenResult, resolvedCtx] = await Promise.all([
+        const [, , resolvedCtx] = await Promise.all([
             callRecordPromise,
             realtimeBridgePromise,
-            tokenService_js_1.LiveKitTokenService.createCallSessionAndToken({
-                userId: session.userId,
-                callType: 'in_app',
-                callIdOverride: session.id,
-                roomNameOverride: session.roomName,
-                purpose: scheduledCallDbId ? 'scheduled' : 'checkin',
-                scheduledCallId: scheduledCallDbId || undefined,
-                dispatchAgent: true,
-            }),
             healthMemoryEngine_js_1.HealthMemoryEngine.getRelevantContext(session.userId, '').catch(() => null),
         ]);
-        if (!tokenResult.success && tokenResult.errorCode === 'SIGNUP_INCOMPLETE') {
-            res.status(428).json({
-                error: tokenResult.errorMessage,
-                code: 'SIGNUP_INCOMPLETE',
-                mode: 'signup_incomplete',
-            });
-            return;
-        }
         const user = index_js_1.db.getUser(session.userId) || { name: 'there' };
         const contextFirstName = resolvedCtx?.contextPack?.profile?.first_name?.trim();
         const firstName = contextFirstName || (user.name ? user.name.split(' ')[0] : 'there');
@@ -401,10 +425,14 @@ exports.aiCallRouter.post('/:id/end', async (req, res) => {
         const session = index_js_1.db.getCallSession(callId);
         const bodyUserId = typeof req.body?.userId === 'string' ? req.body.userId : undefined;
         const resolvedUserId = session?.userId || bodyUserId || req.userId || '';
+        const clientDuration = typeof req.body?.durationSeconds === 'number' && req.body.durationSeconds >= 0
+            ? Math.min(480, Math.round(req.body.durationSeconds))
+            : undefined;
         await callService_js_1.CallService.endCall({
             callId,
             userId: resolvedUserId || undefined,
             reason: 'client_ended',
+            durationSecondsOverride: clientDuration,
         });
         const postCallPlanJob = await postCallPlanService_js_1.PostCallPlanService.preScanAndTrigger(callId, resolvedUserId || undefined).catch(() => null);
         if (!session) {

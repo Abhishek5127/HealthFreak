@@ -28,7 +28,6 @@ import {
   ActivityTrendCard,
   BiomarkerPairRow,
   HeroConsistencyCard,
-  LabReportsVaultBanner,
   NutritionInsightsCard,
   ProgressSectionHeading,
   SleepRecoveryCard,
@@ -327,15 +326,6 @@ export const ProgressScreen: React.FC = () => {
           onLogWater={(ml) => logWater(ml)}
           onOpenActivityDetail={() => setActiveModal('activity_detail')}
         />
-
-        {/* 7. Medical & Lab Reports Vault Banner */}
-        <View style={{ marginTop: 18 }}>
-          <LabReportsVaultBanner
-            data={analytics}
-            theme={theme}
-            onOpenLabReports={() => setActiveModal('lab_report')}
-          />
-        </View>
       </ScrollView>
     </View>
   );

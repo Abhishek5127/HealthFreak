@@ -2,21 +2,13 @@ import { ChatMessage } from '../types';
 
 export const initialCoachMessages: ChatMessage[] = [];
 
-export const coachResponses: Record<string, { text: string; suggestions: string[]; actionLink?: { type: 'open_plan' | 'open_checkin' | 'open_labs'; label: string } }> = {
+export const coachResponses: Record<string, { text: string; suggestions: string[]; actionLink?: { type: 'open_plan' | 'open_checkin'; label: string } }> = {
   'help me plan my day': {
     text: "Here is your optimal rhythm for today:\n\n1. Morning: Completed Surya Namaskar & Moong Bowl\n2. 1:30 PM: Balanced lunch (fiber first: cucumber salad, then dal & subzi)\n3. 4:00 PM: Pre-workout fuel (dates & walnuts)\n4. 5:00 PM: Strength & Sweat Yoga (45m)\n5. 7:30 PM: Light high-protein dinner (Methi Thepla with A2 curd)\n6. 10:00 PM: Digital sunset & warm turmeric milk",
     suggestions: ['Start workout now', 'Log my lunch', 'Adjust timings'],
     actionLink: {
       type: 'open_plan',
       label: 'Open Full Routine',
-    },
-  },
-  'explain my recent lab report': {
-    text: "I analyzed your latest metabolic panel:\n\n• HbA1c is at 5.4% (Optimal! Well within the non-diabetic range)\n• Fasting Insulin is 8.2 µIU/mL (Very good sensitivity)\n• Vitamin D3 is 26 ng/mL (Slightly borderline — recommended is 40+)\n• TSH is 2.1 mIU/L (Euthyroid healthy balance)\n\nTip: 15 minutes of mid-morning sun exposure or a physician-advised D3 weekly supplement will lift your afternoon vitality even further!",
-    suggestions: ['View full lab breakdown', 'Diet tips for Vitamin D', 'Ask about thyroid'],
-    actionLink: {
-      type: 'open_labs',
-      label: 'Review Biomarker Details',
     },
   },
   'suggest a balanced dinner': {

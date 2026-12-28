@@ -73,6 +73,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     applyExternallyLoggedWorkout,
     applyExternallyRemovedMeal,
     refreshRoutineSyncState,
+    openPaywall,
   } = useApp();
   const [sessionState, setSessionState] = useState<VoiceSessionState>(voiceClient.getState());
   const [lkState, setLkState] = useState<LiveKitCallState>(livekitVoiceClient.getState());
@@ -82,6 +83,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     livekitData?.onboardingProgress ?? null
   );
   const [activeClarification, setActiveClarification] = useState<MealClarificationData | null>(null);
+  const [oneMinWarningVisible, setOneMinWarningVisible] = useState<boolean>(false);
 
   const waveScale1 = useSharedValue(1);
   const waveScale2 = useSharedValue(1);
@@ -103,6 +105,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const applyWorkoutRef = useRef(applyExternallyLoggedWorkout);
   const applyRemovedMealRef = useRef(applyExternallyRemovedMeal);
   const refreshRoutineRef = useRef(refreshRoutineSyncState);
+  const openPaywallRef = useRef(openPaywall);
   useEffect(() => {
     onCallEndedRef.current = onCallEnded;
     openWorkoutActivityRef.current = openWorkoutActivity;
@@ -113,6 +116,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     applyWorkoutRef.current = applyExternallyLoggedWorkout;
     applyRemovedMealRef.current = applyExternallyRemovedMeal;
     refreshRoutineRef.current = refreshRoutineSyncState;
+    openPaywallRef.current = openPaywall;
   }, [
     onCallEnded,
     openWorkoutActivity,
@@ -123,6 +127,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     applyExternallyLoggedWorkout,
     applyExternallyRemovedMeal,
     refreshRoutineSyncState,
+    openPaywall,
   ]);
 
   // Primary: Connect genuine LiveKit WebRTC when token + native WebRTC exist;
@@ -152,7 +157,14 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     const unsubHttp = voiceClient.subscribe((state) => {
       if (isMountedRef.current) {
         setSessionState(state);
-        if (state.signupIncomplete && !handledEndRef.current) {
+        if (state.limitReached && !handledEndRef.current) {
+          handledEndRef.current = true;
+          const lr = state.limitReached;
+          onCallEndedRef.current();
+          setTimeout(() => {
+            openPaywallRef.current(lr);
+          }, 120);
+        } else if (state.signupIncomplete && !handledEndRef.current) {
           handledEndRef.current = true;
           Alert.alert(
             'Complete Profile Setup',
@@ -213,6 +225,8 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
           remainingCount: Number(ev.remainingCount ?? 0),
           completed: Boolean(ev.completed),
         });
+      } else if (ev.type === 'time_warning') {
+        setOneMinWarningVisible(true);
       } else if (ev.type === 'call_ended') {
         finishFromRemote();
       }
@@ -474,6 +488,25 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
               : formatDuration(effectiveDuration)
             : formatDuration(effectiveDuration)}
         </Text>
+
+        {oneMinWarningVisible && (
+          <View
+            style={{
+              alignSelf: 'center',
+              marginTop: 8,
+              backgroundColor: 'rgba(242, 100, 48, 0.2)',
+              borderColor: 'rgba(242, 100, 48, 0.65)',
+              borderWidth: 1,
+              borderRadius: 999,
+              paddingHorizontal: 14,
+              paddingVertical: 5,
+            }}
+          >
+            <Text style={{ color: '#FFB78A', fontSize: 12, fontWeight: '600' }}>
+              1 minute remaining on this call
+            </Text>
+          </View>
+        )}
 
         {showOnboardingRing && effectiveOnboardingProgress && (
           <View style={styles.onboardingRingPill}>

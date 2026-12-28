@@ -5,7 +5,6 @@ const express_1 = require("express");
 const coachAuthMiddleware_js_1 = require("../middleware/coachAuthMiddleware.js");
 const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
-const index_js_1 = require("../db/index.js");
 const healthMemoryEngine_js_1 = require("../services/healthMemoryEngine.js");
 const coachContextService_js_1 = require("../services/coachContextService.js");
 const postCallExtraction_js_1 = require("../coach/postCallExtraction.js");
@@ -20,6 +19,7 @@ const conversationalLoggingService_js_1 = require("../services/conversationalLog
 const bulkSyncService_js_1 = require("../services/bulkSyncService.js");
 const coachActionService_js_1 = require("../services/coachActionService.js");
 const routinePlanStoreService_js_1 = require("../services/routinePlanStoreService.js");
+const callService_js_1 = require("../services/callService.js");
 exports.coachRouter = (0, express_1.Router)();
 exports.coachRouter.use(coachAuthMiddleware_js_1.verifyCoachSignature);
 function parseWaterMlInput(amountMlRaw, amountTextRaw) {
@@ -675,20 +675,15 @@ exports.coachRouter.post('/call-ended', async (req, res) => {
         const callId = coachReq.coachCallId;
         const userId = coachReq.coachUserId;
         const { duration_s, reason } = req.body;
-        // Update in-memory call status
-        index_js_1.db.updateCallSession(callId, {
-            status: 'completed',
-            endedAt: new Date().toISOString(),
+        const parsedDuration = typeof duration_s === 'number' && !isNaN(duration_s) && duration_s >= 0
+            ? Math.min(480, Math.round(duration_s))
+            : undefined;
+        await callService_js_1.CallService.endCall({
+            callId,
+            userId,
+            reason: reason === 'time_limit' ? 'hard_limit' : 'client_ended',
+            durationSecondsOverride: parsedDuration,
         });
-        try {
-            const pool = supabaseClient_js_1.SupabaseDb.getPool();
-            if (pool) {
-                await pool.query(`UPDATE calls
-           SET status = 'completed', ended_at = NOW()
-           WHERE id = $1`, [callId]);
-            }
-        }
-        catch { }
         // Run post-call extraction
         const { job, result } = await (0, postCallExtraction_js_1.processCallExtraction)(callId, userId);
         res.json({

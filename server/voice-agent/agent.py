@@ -21,7 +21,6 @@ from livekit.agents import (
     TurnHandlingOptions,
     cli,
     get_job_context,
-    inference,
     metrics,
     room_io,
 )
@@ -190,19 +189,28 @@ def _build_instructions(context_pack: Optional[ContextPack] = None, is_anonymous
         return f"{base}\n\n[ANONYMOUS CALL MODE: No persistent health memory or database writes.]"
     return base
 
-def _build_stt():
-    stt_choice = os.getenv("STT_CHOICE", "sarvam_realtime").lower()
-    if stt_choice == "deepgram":
-        return inference.STT(
-            "deepgram/nova-3",
-            language=os.getenv("STT_LANGUAGE", "hi"),
-            extra_kwargs={"keyterm": FITNESS_KEYTERMS},
+def _require_sarvam_api_key() -> str:
+    key = (os.getenv("SARVAM_API_KEY") or "").strip()
+    if not key:
+        raise RuntimeError(
+            "SARVAM_API_KEY is required for HealthFreak Voice Agent. "
+            "Set SARVAM_API_KEY in the environment (GPT and LiveKit Inference fallbacks are disabled)."
         )
+    return key
+
+
+def _build_stt():
+    _require_sarvam_api_key()
+    stt_choice = os.getenv("STT_CHOICE", "sarvam_realtime").lower()
     if stt_choice == "sarvam_legacy":
         return sarvam.STT(
             model=os.getenv("SARVAM_STT_MODEL", "saaras:v4"),
             language=os.getenv("SARVAM_STT_LANGUAGE", "hi-IN"),
             mode=os.getenv("SARVAM_STT_MODE", "codemix"),
+        )
+    if stt_choice not in ("sarvam", "sarvam_realtime"):
+        raise RuntimeError(
+            f"Unsupported STT_CHOICE={stt_choice!r}: LiveKit Inference STT is disabled; use 'sarvam' or 'sarvam_legacy'."
         )
     # Primary: true streaming realtime STT via Saaras v4 (saaras:v4)
     return sarvam.STTRealtime(
@@ -218,6 +226,7 @@ def _build_stt():
     )
 
 def _build_tts(target_language_code: Optional[str] = None):
+    _require_sarvam_api_key()
     tts_choice = os.getenv("TTS_CHOICE", "sarvam").lower()
     tts_model = os.getenv("SARVAM_TTS_MODEL", "bulbul:v4-flash").lower()
     resolved_lang = normalize_sarvam_tts_lang(
@@ -226,11 +235,9 @@ def _build_tts(target_language_code: Optional[str] = None):
         or os.getenv("SARVAM_DEFAULT_COACH_LANG")
         or "en-IN"
     )
-    if tts_choice == "cartesia":
-        return inference.TTS(
-            "cartesia/sonic-3",
-            voice=os.getenv("CARTESIA_HINDI_VOICE_ID", "default"),
-            language="hi" if resolved_lang.startswith("hi") else "en",
+    if tts_choice != "sarvam":
+        raise RuntimeError(
+            f"Unsupported TTS_CHOICE={tts_choice!r}: LiveKit Inference TTS is disabled; use 'sarvam'."
         )
     if tts_model == "bulbul:v4-flash":
         # Custom adapter targeting official /text-to-speech/ws?model=bulbul:v4-flash (linear16, prewarmed)
@@ -260,39 +267,21 @@ def _build_tts(target_language_code: Optional[str] = None):
 def _build_llm():
     """
     Primary LLM: sarvam-105b-conversations (India region, low TTFT).
-    Keep legacy model behind `LLM_PROVIDER=legacy` (or `LLM_MODEL` override).
+    Requires SARVAM_API_KEY; GPT and LiveKit Inference fallbacks are disabled.
     """
+    _require_sarvam_api_key()
     provider = os.getenv("LLM_PROVIDER", "sarvam").lower()
-    replacement_model = os.getenv("LLM_REPLACEMENT_MODEL", "google/gemini-3.5-flash-lite")
-    sarvam_model = os.getenv("SARVAM_LLM_MODEL", "sarvam-105b-conversations")
-    legacy_model = os.getenv("LLM_MODEL", "openai/gpt-4.1-mini")
-
-    if provider == "legacy" or not os.getenv("SARVAM_API_KEY"):
-        candidates = [inference.LLM(legacy_model)]
-        if os.getenv("SARVAM_API_KEY"):
-            candidates.append(sarvam.LLM(model=sarvam_model))
-        if replacement_model and replacement_model != legacy_model:
-            candidates.append(inference.LLM(replacement_model))
-        return llm.FallbackAdapter(
-            candidates,
-            attempt_timeout=float(os.getenv("LLM_ATTEMPT_TIMEOUT", "4.5")),
-            first_token_timeout=float(os.getenv("LLM_FIRST_TOKEN_TIMEOUT", "2.5")),
-            max_retry_per_llm=1,
+    if provider != "sarvam":
+        raise RuntimeError(
+            f"Unsupported LLM_PROVIDER={provider!r}: GPT and LiveKit Inference fallbacks are disabled; use 'sarvam'."
         )
 
-    primary_sarvam = sarvam.LLM(
+    sarvam_model = os.getenv("SARVAM_LLM_MODEL", "sarvam-105b-conversations")
+    return sarvam.LLM(
         model=sarvam_model,
         temperature=float(os.getenv("SARVAM_LLM_TEMPERATURE", "0.35")),
         max_tokens=int(os.getenv("SARVAM_LLM_MAX_TOKENS", "200")),
     )
-    if os.getenv("LLM_ENABLE_FALLBACK", "false").lower() == "true" and replacement_model:
-        return llm.FallbackAdapter(
-            [primary_sarvam, inference.LLM(replacement_model)],
-            attempt_timeout=float(os.getenv("LLM_ATTEMPT_TIMEOUT", "4.5")),
-            first_token_timeout=float(os.getenv("LLM_FIRST_TOKEN_TIMEOUT", "2.5")),
-            max_retry_per_llm=1,
-        )
-    return primary_sarvam
 
 async def _publish_ui_event(coach_state: CoachState, event_type: str, payload: Dict[str, Any]) -> None:
     room = getattr(coach_state, "room", None)
@@ -307,6 +296,143 @@ async def _publish_ui_event(coach_state: CoachState, event_type: str, payload: D
         )
     except Exception as err:
         logger.warning(f"Non-fatal DataChannel publish failure ({event_type}): {err}")
+
+
+MAX_SINGLE_CALL_SECONDS = 480
+
+
+def compute_call_timer_plan(
+    remaining_seconds: Optional[Any],
+    max_call_seconds: Optional[Any] = None,
+) -> tuple[int, Optional[int]]:
+    """
+    Returns (effective_limit_seconds, warning_at_seconds_from_start).
+    Always caps single calls at 480s (8 min). Emits 1-minute warning when limit > 65s.
+    """
+    max_cap = MAX_SINGLE_CALL_SECONDS
+    if max_call_seconds is not None:
+        try:
+            max_cap = min(MAX_SINGLE_CALL_SECONDS, max(0, int(float(max_call_seconds))))
+        except (TypeError, ValueError):
+            max_cap = MAX_SINGLE_CALL_SECONDS
+
+    rem = max_cap
+    if remaining_seconds is not None:
+        try:
+            rem = max(0, int(float(remaining_seconds)))
+        except (TypeError, ValueError):
+            rem = max_cap
+
+    effective_limit = min(max_cap, rem)
+    if effective_limit <= 0:
+        return (0, None)
+    warning_at = effective_limit - 60 if effective_limit > 65 else None
+    return (effective_limit, warning_at)
+
+
+async def _shutdown_session_and_room(
+    session: Optional[AgentSession],
+    coach_state: CoachState,
+    room: Any = None,
+    job_ctx: Any = None,
+    reason: str = "agent_ended",
+) -> None:
+    await _publish_ui_event(
+        coach_state,
+        "call_ended",
+        {"reason": reason, "call_mode": getattr(coach_state, "call_mode", "normal")},
+    )
+    if room is not None:
+        await asyncio.sleep(0.25)
+    if session is not None:
+        try:
+            session.shutdown()
+        except Exception:
+            pass
+    if job_ctx is not None:
+        try:
+            await job_ctx.delete_room()
+        except Exception:
+            pass
+        try:
+            job_ctx.shutdown()
+        except Exception:
+            pass
+
+
+async def _run_call_duration_enforcer(
+    session: AgentSession,
+    coach_state: CoachState,
+    effective_limit: int,
+    warning_at: Optional[int],
+    room: Any = None,
+    job_ctx: Any = None,
+) -> None:
+    """Enforces remaining plan minutes + 8-min max cutoff, warning 1 min before the end."""
+    try:
+        elapsed_wait = 0
+        if warning_at is not None and warning_at > 0:
+            await asyncio.sleep(warning_at)
+            elapsed_wait = warning_at
+            await _publish_ui_event(coach_state, "time_warning", {"seconds_remaining": 60})
+            warn_msg = (
+                "Ek minute bacha hai is call mein. Jo aakhiri zaroori baat hai wo bata dijiye, phir hum wrap up karenge."
+                if str(coach_state.language or "").startswith("hi")
+                else "Just a heads-up, we have about 1 minute remaining on this call, so let's begin wrapping up cleanly."
+            )
+            try:
+                if hasattr(session, "generate_reply"):
+                    session.generate_reply(
+                        instructions=f"[SYSTEM TIME WARNING]: {warn_msg} Keep it brief and natural in one short sentence."
+                    )
+                elif hasattr(session, "say"):
+                    session.say(warn_msg)
+            except Exception as warn_err:
+                logger.warning(f"Failed to deliver 1-minute warning: {warn_err}")
+
+        remaining_after_warn = max(0, effective_limit - elapsed_wait)
+        if remaining_after_warn > 0:
+            await asyncio.sleep(remaining_after_warn)
+
+        coach_state.stop_reason = "time_limit"
+        is_onb = getattr(coach_state, "call_mode", "normal") in ("onboarding_new", "onboarding_resume")
+        goodbye_msg = (
+            "Hamara 5 minute ka free onboarding call time poora ho gaya hai. Aap baaki ke sawaal Coach Chat mein text karke poore kar sakte hain. Bye, take care!"
+            if is_onb and str(coach_state.language or "").startswith("hi")
+            else (
+                "Your 5-minute free onboarding call time is up, and you can finish any remaining questions right in Coach Chat! Goodbye and take care!"
+                if is_onb
+                else (
+                    "Hamara call time poora ho gaya hai. Apna khayal rakhiyega, phir baat hogi! Goodbye!"
+                    if str(coach_state.language or "").startswith("hi")
+                    else "Our call time for now has ended. Take great care of yourself, and goodbye!"
+                )
+            )
+        )
+        try:
+            if hasattr(session, "say"):
+                handle = session.say(goodbye_msg)
+                if handle is not None and hasattr(handle, "__await__"):
+                    await asyncio.wait_for(handle, timeout=6.0)
+                else:
+                    await asyncio.sleep(3.0)
+            elif hasattr(session, "generate_reply"):
+                session.generate_reply(
+                    instructions=f"[SYSTEM TIME CUTOFF]: Say this exact goodbye and stop: {goodbye_msg}"
+                )
+                await asyncio.sleep(4.0)
+        except Exception as bye_err:
+            logger.warning(f"Failed waiting on goodbye speech: {bye_err}")
+
+        await _shutdown_session_and_room(
+            session,
+            coach_state,
+            room=room,
+            job_ctx=job_ctx,
+            reason="time_limit",
+        )
+    except asyncio.CancelledError:
+        return
 
 
 async def _shutdown_agent_room(context: RunContext, coach_state: CoachState, reason: str = "agent_ended") -> None:
@@ -613,13 +739,16 @@ def _setup_eval_logging(session: AgentSession, stt_language: str, call_id: str |
                 except Exception as err:
                     logger.warning(f"Failed to schedule agent turn persistence: {err}")
 
-async def _notify_call_ended(call_id: str, reason: str = "completed") -> None:
+async def _notify_call_ended(call_id: str, reason: str = "completed", duration_s: Optional[int] = None) -> None:
     if not call_id:
         return
     try:
         backend_url = _get_backend_url()
         path = "/api/coach/call-ended"
-        payload = json.dumps({"reason": reason}).encode("utf-8")
+        body_dict: Dict[str, Any] = {"reason": reason}
+        if duration_s is not None:
+            body_dict["duration_s"] = max(0, int(duration_s))
+        payload = json.dumps(body_dict).encode("utf-8")
         headers = sign_coach_request("POST", path, call_id, payload)
         headers["Content-Type"] = "application/json"
         http_sess = _get_http_session()
@@ -2185,6 +2314,8 @@ async def entrypoint(ctx: JobContext) -> None:
     call_id = metadata.get("call_id")
     purpose = metadata.get("purpose", "checkin")
     scheduled_call_id = metadata.get("scheduled_call_id")
+    meta_remaining_seconds = metadata.get("remaining_seconds")
+    meta_max_call_seconds = metadata.get("max_call_seconds")
 
     if is_console and not meta_user_id:
         meta_user_id = os.getenv("DEFAULT_USER_ID", "")
@@ -2267,9 +2398,13 @@ async def entrypoint(ctx: JobContext) -> None:
     )
 
     td_mode = os.getenv("TURN_DETECTION_MODE", "stt").lower()
-    turn_detection = inference.TurnDetector() if td_mode in ("turn_detector", "dynamic") else "stt"
+    if td_mode in ("turn_detector", "dynamic"):
+        logger.warning(
+            "TURN_DETECTION_MODE=%r requested LiveKit Inference TurnDetector, which is disabled; using 'stt'.",
+            td_mode,
+        )
     turn_handling = TurnHandlingOptions(
-        turn_detection=turn_detection,
+        turn_detection="stt",
         endpointing={
             "mode": "fixed",
             "min_delay": float(os.getenv("ENDPOINTING_MIN_DELAY", "0.2")),
@@ -2277,7 +2412,7 @@ async def entrypoint(ctx: JobContext) -> None:
         },
         interruption={
             "enabled": True,
-            "mode": "adaptive",
+            "mode": "vad",
             "min_duration": 0.45,
             "min_words": 2,
             "resume_false_interruption": True,
@@ -2301,8 +2436,21 @@ async def entrypoint(ctx: JobContext) -> None:
 
     _setup_eval_logging(session, stt_language, call_id=call_id, coach_state=coach_state)
 
+    call_started_monotonic = time.monotonic()
+    effective_limit_s, warning_at_s = compute_call_timer_plan(
+        meta_remaining_seconds,
+        meta_max_call_seconds,
+    )
+    duration_timer_task: Optional[asyncio.Task] = None
+
     if call_id:
         async def _handle_shutdown():
+            if duration_timer_task is not None and not duration_timer_task.done():
+                duration_timer_task.cancel()
+                try:
+                    await duration_timer_task
+                except Exception:
+                    pass
             if coach_state.save_queue is not None:
                 ok = await coach_state.save_queue.aclose(timeout=15.0)
                 if not ok:
@@ -2310,7 +2458,12 @@ async def entrypoint(ctx: JobContext) -> None:
                         f"OnboardingSaveQueue finished with {len(coach_state.save_queue.failed_writes)} failures for {call_id}"
                     )
             await _flush_pending_turn_tasks(call_id)
-            await _notify_call_ended(call_id, reason=getattr(coach_state, "stop_reason", "completed"))
+            elapsed_s = max(0, round(time.monotonic() - call_started_monotonic))
+            await _notify_call_ended(
+                call_id,
+                reason=getattr(coach_state, "stop_reason", "completed"),
+                duration_s=elapsed_s,
+            )
             await _close_loop_http_session()
         ctx.add_shutdown_callback(_handle_shutdown)
     else:
@@ -2319,13 +2472,8 @@ async def entrypoint(ctx: JobContext) -> None:
     room_options = room_io.RoomOptions()
     if not is_console and noise_cancellation is not None:
         try:
-            def _noise_cancellation_selector(params: room_io.types.NoiseCancellationParams) -> rtc.NoiseCancellationOptions:
-                if params.participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP:
-                    return noise_cancellation.BVCTelephony()
-                return noise_cancellation.BVC()
-
             room_options = room_io.RoomOptions(
-                audio_input=room_io.AudioInputOptions(noise_cancellation=_noise_cancellation_selector)
+                audio_input=room_io.AudioInputOptions(noise_cancellation=noise_cancellation.NC())
             )
         except Exception as e:
             logger.warning(f"Noise cancellation unavailable: {e}")
@@ -2338,8 +2486,26 @@ async def entrypoint(ctx: JobContext) -> None:
         instructions = _build_instructions(context_pack, is_anonymous)
         coach_agent = NormalCoachAgent(instructions=instructions, coach_state=coach_state)
 
+    if effective_limit_s <= 0:
+        logger.warning(f"Call {call_id} has zero remaining seconds ({meta_remaining_seconds}); refusing call.")
+        coach_state.stop_reason = "time_limit"
+        await _shutdown_session_and_room(session, coach_state, room=ctx.room, job_ctx=ctx, reason="time_limit")
+        return
+
+    duration_timer_task = asyncio.create_task(
+        _run_call_duration_enforcer(
+            session=session,
+            coach_state=coach_state,
+            effective_limit=effective_limit_s,
+            warning_at=warning_at_s,
+            room=ctx.room,
+            job_ctx=ctx,
+        )
+    )
+
     await session.start(agent=coach_agent, room=ctx.room, room_options=room_options)
 
 if __name__ == "__main__":
+    _require_sarvam_api_key()
     cli.run_app(server)
 

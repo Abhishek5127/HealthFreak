@@ -29,6 +29,7 @@ import { ConversationalLoggingService } from '../services/conversationalLoggingS
 import { BulkSyncService } from '../services/bulkSyncService.js';
 import { CoachActionService } from '../services/coachActionService.js';
 import { RoutinePlanStoreService } from '../services/routinePlanStoreService.js';
+import { CallService } from '../services/callService.js';
 
 export const coachRouter = Router();
 
@@ -776,24 +777,17 @@ coachRouter.post('/call-ended', async (req: Request, res: Response): Promise<voi
     const callId = coachReq.coachCallId!;
     const userId = coachReq.coachUserId!;
     const { duration_s, reason } = req.body;
+    const parsedDuration =
+      typeof duration_s === 'number' && !isNaN(duration_s) && duration_s >= 0
+        ? Math.min(480, Math.round(duration_s))
+        : undefined;
 
-    // Update in-memory call status
-    db.updateCallSession(callId, {
-      status: 'completed',
-      endedAt: new Date().toISOString(),
+    await CallService.endCall({
+      callId,
+      userId,
+      reason: reason === 'time_limit' ? 'hard_limit' : 'client_ended',
+      durationSecondsOverride: parsedDuration,
     });
-
-    try {
-      const pool = SupabaseDb.getPool();
-      if (pool) {
-        await pool.query(
-          `UPDATE calls
-           SET status = 'completed', ended_at = NOW()
-           WHERE id = $1`,
-          [callId]
-        );
-      }
-    } catch {}
 
     // Run post-call extraction
     const { job, result } = await processCallExtraction(callId, userId);

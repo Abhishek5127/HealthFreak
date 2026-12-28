@@ -2,7 +2,6 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HealthMemoryEngine = void 0;
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
-const labReportStore_js_1 = require("../db/labReportStore.js");
 const purgeService_js_1 = require("../coach/memory/purgeService.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const coachContextService_js_1 = require("./coachContextService.js");
@@ -55,8 +54,8 @@ class HealthMemoryEngine {
         const cachedSec = secondaryMemoryCache.get(userId);
         const hasFreshSecondary = Boolean(cachedSec && Date.now() - cachedSec.cachedAt < SECONDARY_MEMORY_TTL_MS);
         // Run independent DB lookups in ONE Promise.all; when secondary cache is warm, reuse
-        // builtPack.open_issues (which is ALWAYS fetched fresh by CoachContextService) + cached notes/reports!
-        const [builtPack, issuesRes, notesRes, dbReports] = await Promise.all([
+        // builtPack.open_issues (which is ALWAYS fetched fresh by CoachContextService) + cached notes!
+        const [builtPack, issuesRes, notesRes] = await Promise.all([
             coachContextService_js_1.CoachContextService.buildContextPack(userId).catch(() => undefined),
             pool && !hasFreshSecondary
                 ? pool
@@ -80,11 +79,6 @@ class HealthMemoryEngine {
                     return { rows: [] };
                 })
                 : Promise.resolve({ rows: [] }),
-            hasFreshSecondary
-                ? Promise.resolve(cachedSec.dbReports)
-                : userId && userId !== 'default'
-                    ? labReportStore_js_1.LabReportStore.getInstance().getReportsForUser(userId, 3).catch(() => [])
-                    : Promise.resolve([]),
         ]);
         if (hasFreshSecondary && cachedSec) {
             historicalIssues = [...cachedSec.historicalIssues];
@@ -130,7 +124,6 @@ class HealthMemoryEngine {
                 secondaryMemoryCache.set(userId, {
                     historicalIssues,
                     commitments,
-                    dbReports,
                     cachedAt: Date.now(),
                 });
             }
@@ -181,52 +174,12 @@ class HealthMemoryEngine {
         if (activityContext) {
             promptLines.push(`TODAY'S ACTIVITY: ${activityContext.todaySteps || 0} / ${activityContext.stepGoal || 10000} steps, ${activityContext.caloriesBurned || 0} active kcal.`);
         }
-        // Reuse prefetched stored medical/lab reports (DB + client fallback) so the AI coach can explain values, normal ranges & precautions
-        const labSummaryParts = [];
-        try {
-            let savedReports = [...dbReports];
-            const clientReports = Array.isArray(activityContext?.labReports)
-                ? activityContext.labReports
-                : [];
-            if (clientReports.length > 0) {
-                for (const cr of clientReports) {
-                    if (cr && cr.id && !savedReports.some((r) => r.id === cr.id)) {
-                        savedReports.push(cr);
-                        if (userId && userId !== 'default') {
-                            labReportStore_js_1.LabReportStore.getInstance().saveReport(userId, cr).catch(() => { });
-                        }
-                    }
-                }
-                savedReports = savedReports.slice(0, 3);
-            }
-            if (savedReports.length > 0) {
-                promptLines.push('STORED MEDICAL & LAB REPORTS (latest first):');
-                savedReports.forEach((rep, rIdx) => {
-                    const summaryLine = `${rIdx + 1}. "${rep.title}" (${rep.labName || 'Uploaded Report'}, Date: ${rep.date}): Summary: ${rep.summary || 'N/A'} | Precautions/Advice: ${rep.coachRecommendation || 'N/A'}`;
-                    promptLines.push(summaryLine);
-                    let fullReportStr = summaryLine;
-                    if (Array.isArray(rep.biomarkers) && rep.biomarkers.length > 0) {
-                        const markerText = rep.biomarkers
-                            .slice(0, 20)
-                            .map((b) => `${b.name}: ${b.value}${b.unit ? ' ' + b.unit : ''} (Normal: ${b.referenceRange}, Status: ${b.status}${b.insight ? `, Note: ${b.insight}` : ''})`)
-                            .join(' | ');
-                        promptLines.push(`   Findings: ${markerText}`);
-                        fullReportStr += ` Findings: ${markerText}`;
-                    }
-                    labSummaryParts.push(fullReportStr);
-                });
-            }
-        }
-        catch (repErr) {
-            console.warn('[HealthMemoryEngine] Lab report context warning:', repErr?.message);
-        }
         return {
             activeIssues,
             historicalIssues,
             commitments,
             pastSessionNotes,
             openLoops,
-            labReportsSummary: labSummaryParts.length > 0 ? labSummaryParts.join(' || ') : undefined,
             contextPack: builtPack,
             relevantDietaryPreferences: committedHealthProfile
                 ? [

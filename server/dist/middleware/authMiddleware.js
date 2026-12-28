@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.authenticateSupabaseToken = authenticateSupabaseToken;
 const supabaseService_js_1 = require("../services/supabaseService.js");
 const index_js_1 = require("../config/index.js");
+const subscriptionService_js_1 = require("../services/subscriptionService.js");
 /**
  * Validates Supabase JWT Access Tokens from Authorization header (Bearer <token>).
  * Strictly guarantees that client-supplied user IDs in query/body cannot be spoofed.
@@ -27,6 +28,9 @@ async function authenticateSupabaseToken(req, res, next) {
             }
             req.user = data.user;
             req.userId = data.user.id;
+            if (data.user.email) {
+                subscriptionService_js_1.SubscriptionService.cacheVerifiedUserEmail(data.user.id, data.user.email);
+            }
             return next();
         }
         catch (err) {

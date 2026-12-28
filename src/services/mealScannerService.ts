@@ -7,6 +7,7 @@ import {
   FoodItem,
 } from '../types/meal';
 import { getAuthHeaders, fetchWithAuth, getAccessToken, APP_VERSION } from './apiClient';
+import { LimitReachedError } from './billingService';
 import { supabase } from './supabaseClient';
 import { getBackendBaseUrl } from './aiChatService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -132,13 +133,23 @@ export class MealScannerService {
           errJson = JSON.parse(uploadResult.body);
         } catch {}
 
+        if (uploadResult.status === 402 || errJson.code === 'LIMIT_REACHED') {
+          throw new LimitReachedError({
+            limitType: errJson.limitType || 'food_scans',
+            resetsAt: errJson.resetsAt || null,
+            canFinishInChat: errJson.canFinishInChat,
+            message: errJson.error || 'Daily food scan limit reached.',
+            snapshot: errJson.snapshot,
+          });
+        }
+
         if (uploadResult.status === 429) {
           throw new Error(errJson.error || 'Rate limit exceeded. Please wait a moment and try again.');
         }
 
         console.warn(`[MealScannerService] uploadAsync returned ${uploadResult.status}:`, errJson.error || uploadResult.body);
       } catch (nativeErr: any) {
-        if (nativeErr?.message?.includes('Rate limit')) {
+        if (nativeErr instanceof LimitReachedError || nativeErr?.message?.includes('Rate limit')) {
           throw nativeErr;
         }
         console.warn('[MealScannerService] Native uploadAsync failed, falling back to base64 JSON upload:', nativeErr?.message);
@@ -190,6 +201,15 @@ export class MealScannerService {
 
         if (!response.ok) {
           const errorJson = await response.json().catch(() => ({}));
+          if (response.status === 402 || errorJson.code === 'LIMIT_REACHED') {
+            throw new LimitReachedError({
+              limitType: errorJson.limitType || 'food_scans',
+              resetsAt: errorJson.resetsAt || null,
+              canFinishInChat: errorJson.canFinishInChat,
+              message: errorJson.error || 'Daily food scan limit reached.',
+              snapshot: errorJson.snapshot,
+            });
+          }
           throw new Error(errorJson.error || `Server responded with status ${response.status}`);
         }
 
@@ -205,6 +225,9 @@ export class MealScannerService {
         throw postErr;
       }
     } catch (err: any) {
+      if (err instanceof LimitReachedError) {
+        throw err;
+      }
       console.error('[MealScannerService] Meal analysis error:', err.message);
       throw new Error(err.message || 'Could not analyze meal photo. Please try again.');
     }

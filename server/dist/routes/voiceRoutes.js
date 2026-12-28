@@ -35,6 +35,7 @@ const mealRecommendationService_js_1 = require("../nutrition/mealRecommendationS
 const coachActionService_js_1 = require("../services/coachActionService.js");
 const routinePlanStoreService_js_1 = require("../services/routinePlanStoreService.js");
 const coachContextService_js_1 = require("../services/coachContextService.js");
+const subscriptionService_js_1 = require("../services/subscriptionService.js");
 let geminiClient = null;
 function getGeminiClient() {
     if (!geminiClient) {
@@ -50,7 +51,6 @@ function buildVoiceRouteCoachInput(params) {
         const packInput = promptFragments_js_1.PromptFragmentsBuilder.fromCoachContextPack(healthContext.contextPack, {
             pastSessionNotes: healthContext.pastSessionNotes,
             openLoops: healthContext.openLoops,
-            labReportsSummary: healthContext.labReportsSummary,
             exerciseCatalog,
             wrapUpRequired,
             lastUserTurn,
@@ -129,7 +129,6 @@ function buildVoiceRouteCoachInput(params) {
             : undefined,
         past_session_notes: healthContext.pastSessionNotes,
         open_loops: healthContext.openLoops,
-        lab_reports_summary: healthContext.labReportsSummary,
         exercise_catalog: exerciseCatalog,
         wrap_up_required: wrapUpRequired,
         last_user_turn: lastUserTurn,
@@ -218,7 +217,10 @@ exports.voiceRouter.post('/session', authMiddleware_js_1.authenticateSupabaseTok
         });
         if (!result.success) {
             let statusCode = 400;
-            if (result.errorCode === 'CONCURRENCY_LIMIT' || result.errorCode === 'DAILY_QUOTA_EXCEEDED') {
+            if (result.errorCode === 'LIMIT_REACHED') {
+                statusCode = 402;
+            }
+            else if (result.errorCode === 'CONCURRENCY_LIMIT' || result.errorCode === 'DAILY_QUOTA_EXCEEDED') {
                 statusCode = 429;
             }
             else if (result.errorCode === 'SIGNUP_INCOMPLETE') {
@@ -230,6 +232,11 @@ exports.voiceRouter.post('/session', authMiddleware_js_1.authenticateSupabaseTok
             res.status(statusCode).json({
                 error: result.errorMessage,
                 code: result.errorCode,
+                limitType: result.limitType,
+                resetsAt: result.resetsAt,
+                canFinishInChat: result.canFinishInChat,
+                currentPlan: result.snapshot?.planTier,
+                snapshot: result.snapshot,
                 mode: result.errorCode === 'SIGNUP_INCOMPLETE' ? 'signup_incomplete' : undefined,
             });
             return;
@@ -811,6 +818,49 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         res.status(400).json({ error: 'message is required' });
         return;
     }
+    const resolvedAuthUserId = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, userId);
+    const effectiveUserId = resolvedAuthUserId || userId || '';
+    const pool = supabaseClient_js_1.SupabaseDb.getPool();
+    const effectiveVoiceCallId = callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
+    const isLegacySyntheticInMem = Boolean(effectiveUserId) &&
+        ((!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && effectiveUserId.startsWith('usr_')) ||
+            (!pool && index_js_2.config.privacy.syntheticDataMode));
+    // Pre-flight chat quota & onboarding text fallback check BEFORE opening SSE stream
+    let streamOnboardingResolution = null;
+    let isOnboardingTextFallback = false;
+    let streamChatReservedDateIst;
+    if (!effectiveVoiceCallId && effectiveUserId) {
+        if (!isLegacySyntheticInMem) {
+            const [modeRes, usageSnap] = await Promise.all([
+                sessionService_js_1.OnboardingSessionService.resolveCallMode(effectiveUserId).catch(() => null),
+                subscriptionService_js_1.SubscriptionService.getUsageSnapshot(effectiveUserId).catch(() => null),
+            ]);
+            streamOnboardingResolution = modeRes;
+            if (modeRes &&
+                (modeRes.mode === 'onboarding_new' || modeRes.mode === 'onboarding_resume') &&
+                ((usageSnap && usageSnap.calls.onboardingRemainingSeconds <= 0) ||
+                    modeRes.session?.active_call_id?.startsWith('onb_text_'))) {
+                isOnboardingTextFallback = true;
+            }
+        }
+        const chatQuota = await subscriptionService_js_1.SubscriptionService.reserveCoachChat(effectiveUserId, {
+            isOnboardingTextFallback,
+        });
+        if (!chatQuota.allowed) {
+            res.status(402).json({
+                error: chatQuota.message || 'Daily Coach Mack chat limit reached.',
+                code: 'LIMIT_REACHED',
+                limitType: chatQuota.limitType,
+                resetsAt: chatQuota.resetsAt,
+                currentPlan: chatQuota.snapshot.planTier,
+                snapshot: chatQuota.snapshot,
+            });
+            return;
+        }
+        if (!isOnboardingTextFallback) {
+            streamChatReservedDateIst = chatQuota.usageDateIst;
+        }
+    }
     // Setup Server-Sent Events headers
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -833,13 +883,6 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
             return;
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
-    const resolvedAuthUserId = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, userId);
-    const effectiveUserId = resolvedAuthUserId || userId || '';
-    const pool = supabaseClient_js_1.SupabaseDb.getPool();
-    const effectiveVoiceCallId = callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
-    const isLegacySyntheticInMem = Boolean(effectiveUserId) &&
-        ((!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && effectiveUserId.startsWith('usr_')) ||
-            (!pool && index_js_2.config.privacy.syntheticDataMode));
     const saveVoiceOrChatTurn = async (opts) => {
         if (!effectiveUserId || !opts.text?.trim())
             return;
@@ -871,6 +914,63 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     }).catch((err) => {
         console.warn('[VoiceRoutes/Stream] Non-fatal user turn save warning:', err?.message);
     });
+    // If user ran out of 5-min free onboarding call time and is finishing onboarding in text Coach Chat
+    if (isOnboardingTextFallback && effectiveUserId && streamOnboardingResolution) {
+        const textOnbCallId = `onb_text_${effectiveUserId}`;
+        await sessionService_js_1.OnboardingSessionService.startOrResumeSession(effectiveUserId, textOnbCallId);
+        const textOnbResult = await (0, onboardingCoach_js_1.runOnboardingVoiceTurn)({
+            userId: effectiveUserId,
+            callId: textOnbCallId,
+            mode: streamOnboardingResolution.mode,
+            userTranscript: message,
+            signupProfile: streamOnboardingResolution.signupProfile,
+            limitDecision: {
+                allowed: true,
+                wrap_up: false,
+                end: false,
+                elapsedSeconds: 0,
+                softLimitSeconds: 99999,
+                hardLimitSeconds: 99999,
+                isFirstCall: true,
+                isCrisis: false,
+            },
+            turnId: userMessageId,
+        });
+        if (textOnbResult.coachReply) {
+            await saveVoiceOrChatTurn({
+                speaker: 'coach',
+                text: textOnbResult.coachReply,
+                messageId: coachMessageId,
+                provider: 'onboarding_text',
+            }).catch(() => { });
+        }
+        const onbProgress = {
+            answeredCount: textOnbResult.state.answeredCount,
+            totalQuestions: textOnbResult.state.totalQuestions,
+            remainingCount: textOnbResult.completed
+                ? 0
+                : Math.max(0, textOnbResult.state.totalQuestions - textOnbResult.state.answeredCount),
+            completed: textOnbResult.completed,
+        };
+        sendEvent('response_start', { timestamp: Date.now(), mode: streamOnboardingResolution.mode });
+        sendEvent('text_delta', { delta: textOnbResult.coachReply });
+        sendEvent('text_complete', {
+            fullText: textOnbResult.coachReply,
+            suggestions: [],
+            completed: textOnbResult.completed,
+            onboardingProgress: onbProgress,
+        });
+        sendEvent('audio_complete', { totalChunks: 0 });
+        sendEvent('response_complete', {
+            durationMs: Date.now() - startTime,
+            completed: textOnbResult.completed,
+            mode: streamOnboardingResolution.mode,
+            onboardingProgress: onbProgress,
+        });
+        await saveUserMsgPromise;
+        res.end();
+        return;
+    }
     const skipExtraNameQuery = Boolean(incomingUserName?.trim()) || !pool || !effectiveUserId;
     const [dbNameRow, modeResolution] = await Promise.all([
         skipExtraNameQuery
@@ -1371,8 +1471,11 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         return;
     }
     // 7. If generation completely failed (both Sarvam and Gemini unavailable)
-    // Per instruction: No default fallback messages. Report error clearly.
+    // Per instruction: No default fallback messages. Report error clearly & do NOT charge quota.
     if (!fullGeneratedText.trim()) {
+        if (streamChatReservedDateIst && effectiveUserId) {
+            await subscriptionService_js_1.SubscriptionService.refundCoachChat(effectiveUserId, streamChatReservedDateIst).catch(() => { });
+        }
         console.error('[VoiceRoutes/Stream] AI generation failed completely.');
         const errorMsg = 'Error: Coach Mack could not generate a response. Please try again.';
         sendEvent('text_delta', { delta: errorMsg });
@@ -1469,6 +1572,41 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         const resolvedAuthUserId = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, userId);
         const canonicalUserId = resolvedAuthUserId || userId || '';
         const effectiveVoiceCallId = req.body.callId || (typeof sessionId === 'string' && sessionId.startsWith('call_') ? sessionId : undefined);
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        const isLegacySyntheticInMem = Boolean(canonicalUserId) &&
+            ((!supabaseClient_js_1.SupabaseDb.isTestPool() && index_js_2.config.privacy.syntheticDataMode && canonicalUserId.startsWith('usr_')) ||
+                (!pool && index_js_2.config.privacy.syntheticDataMode));
+        let chatOnboardingResolution = null;
+        let isOnboardingTextFallback = false;
+        if (!effectiveVoiceCallId && canonicalUserId) {
+            if (!isLegacySyntheticInMem) {
+                const [modeRes, usageSnap] = await Promise.all([
+                    sessionService_js_1.OnboardingSessionService.resolveCallMode(canonicalUserId).catch(() => null),
+                    subscriptionService_js_1.SubscriptionService.getUsageSnapshot(canonicalUserId).catch(() => null),
+                ]);
+                chatOnboardingResolution = modeRes;
+                if (modeRes &&
+                    (modeRes.mode === 'onboarding_new' || modeRes.mode === 'onboarding_resume') &&
+                    ((usageSnap && usageSnap.calls.onboardingRemainingSeconds <= 0) ||
+                        modeRes.session?.active_call_id?.startsWith('onb_text_'))) {
+                    isOnboardingTextFallback = true;
+                }
+            }
+            const chatQuota = await subscriptionService_js_1.SubscriptionService.reserveCoachChat(canonicalUserId, {
+                isOnboardingTextFallback,
+            });
+            if (!chatQuota.allowed) {
+                res.status(402).json({
+                    error: chatQuota.message || 'Daily Coach Mack chat limit reached.',
+                    code: 'LIMIT_REACHED',
+                    limitType: chatQuota.limitType,
+                    resetsAt: chatQuota.resetsAt,
+                    currentPlan: chatQuota.snapshot.planTier,
+                    snapshot: chatQuota.snapshot,
+                });
+                return;
+            }
+        }
         const persistChatOrCall = async (opts) => {
             if (!canonicalUserId || !opts.text?.trim())
                 return;
@@ -1498,6 +1636,52 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 messageId: userMessageId,
             });
         }
+        if (isOnboardingTextFallback && canonicalUserId && chatOnboardingResolution) {
+            const textOnbCallId = `onb_text_${canonicalUserId}`;
+            await sessionService_js_1.OnboardingSessionService.startOrResumeSession(canonicalUserId, textOnbCallId);
+            const textOnbResult = await (0, onboardingCoach_js_1.runOnboardingVoiceTurn)({
+                userId: canonicalUserId,
+                callId: textOnbCallId,
+                mode: chatOnboardingResolution.mode,
+                userTranscript: message,
+                signupProfile: chatOnboardingResolution.signupProfile,
+                limitDecision: {
+                    allowed: true,
+                    wrap_up: false,
+                    end: false,
+                    elapsedSeconds: 0,
+                    softLimitSeconds: 99999,
+                    hardLimitSeconds: 99999,
+                    isFirstCall: true,
+                    isCrisis: false,
+                },
+                turnId: userMessageId,
+            });
+            if (textOnbResult.coachReply) {
+                await persistChatOrCall({
+                    speaker: 'coach',
+                    text: textOnbResult.coachReply,
+                    messageId: coachMessageId,
+                    provider: 'onboarding_text',
+                }).catch(() => { });
+            }
+            const onbProgress = {
+                answeredCount: textOnbResult.state.answeredCount,
+                totalQuestions: textOnbResult.state.totalQuestions,
+                remainingCount: textOnbResult.completed
+                    ? 0
+                    : Math.max(0, textOnbResult.state.totalQuestions - textOnbResult.state.answeredCount),
+                completed: textOnbResult.completed,
+            };
+            res.json({
+                text: textOnbResult.coachReply,
+                suggestions: [],
+                completed: textOnbResult.completed,
+                mode: chatOnboardingResolution.mode,
+                onboardingProgress: onbProgress,
+            });
+            return;
+        }
         if (canonicalUserId && client_state) {
             const localDate = client_state.local_date || new Date().toISOString().slice(0, 10);
             await bulkSyncService_js_1.BulkSyncService.upsertClientState(canonicalUserId, localDate, client_state).catch((err) => {
@@ -1505,7 +1689,6 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             });
         }
         let dbName = '';
-        const pool = supabaseClient_js_1.SupabaseDb.getPool();
         if (pool && canonicalUserId) {
             try {
                 const pRes = await pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [canonicalUserId]);
@@ -1798,7 +1981,6 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                 contextPack: healthContext.contextPack,
                 pastSessionNotes: healthContext.pastSessionNotes,
                 openLoops: healthContext.openLoops,
-                labReportsSummary: healthContext.labReportsSummary,
                 exerciseCatalog,
                 uiCardMode,
                 customStyleRule: effectiveStyleRule,
@@ -1937,6 +2119,12 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         }
         // If all AI APIs failed, report error — no canned fallback strings
         if (!replyText) {
+            const uid = req.body?.userId;
+            const resolvedUid = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, uid).catch(() => null);
+            const effUid = resolvedUid || uid || '';
+            if (effUid && !req.body?.callId) {
+                await subscriptionService_js_1.SubscriptionService.refundCoachChat(effUid).catch(() => { });
+            }
             res.status(500).json({
                 error: 'AI generation failed. Please try again.',
                 text: 'Error: Coach Mack could not generate a response. Please try again.',
@@ -2007,6 +2195,14 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         });
     }
     catch (err) {
+        const uid = req.body?.userId;
+        if (uid && !req.body?.callId) {
+            const resolvedUid = await chatPersistenceService_js_1.ChatPersistenceService.resolveUserId(req, uid).catch(() => null);
+            const effUid = resolvedUid || uid || '';
+            if (effUid) {
+                await subscriptionService_js_1.SubscriptionService.refundCoachChat(effUid).catch(() => { });
+            }
+        }
         console.error('❌  [CHAT PROCESSING ERROR]:', err.message);
         res.status(500).json({ error: err.message || 'Error processing chat' });
     }
@@ -2089,7 +2285,27 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
             return;
         }
         const callMode = modeResolution.mode;
-        // Call Limit Enforcement keyed on calls.started_at & callMode (600/720s for ALL onboarding calls; 360/480s normal)
+        const isOnboardingMode = callMode === 'onboarding_new' || callMode === 'onboarding_resume';
+        const audioTurnAuthz = await subscriptionService_js_1.SubscriptionService.authorizeCall(userId, {
+            isOnboarding: isOnboardingMode,
+        });
+        if (!audioTurnAuthz.allowed) {
+            res.status(402).json({
+                error: audioTurnAuthz.message || 'Call minutes limit reached.',
+                code: 'LIMIT_REACHED',
+                limitType: audioTurnAuthz.limitType,
+                resetsAt: audioTurnAuthz.resetsAt,
+                canFinishInChat: audioTurnAuthz.canFinishInChat,
+                currentPlan: audioTurnAuthz.snapshot.planTier,
+                snapshot: audioTurnAuthz.snapshot,
+                wrap_up: true,
+                end: true,
+                userTranscript: '',
+                coachReply: audioTurnAuthz.message || '',
+            });
+            return;
+        }
+        // Call Limit Enforcement keyed on calls.started_at & callMode + plan remaining seconds
         const isCrisis = Boolean(req.body.isCrisis || (req.body.conditions && req.body.conditions.includes('crisis')));
         let callStartedAt = new Date();
         let isAlreadyEnded = false;
@@ -2134,6 +2350,7 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
             callMode,
             isCrisis,
             isAlreadyEnded,
+            maxAllowedDurationSeconds: audioTurnAuthz.maxCallSeconds,
         });
         if (!limitDecision.allowed) {
             res.status(410).json({
@@ -2386,7 +2603,6 @@ exports.voiceRouter.post('/audio-turn', authMiddleware_js_1.authenticateSupabase
                 contextPack: healthContext.contextPack,
                 pastSessionNotes: healthContext.pastSessionNotes,
                 openLoops: healthContext.openLoops,
-                labReportsSummary: healthContext.labReportsSummary,
                 exerciseCatalog: audioExerciseCatalog,
                 wrapUpRequired: limitDecision.promptInstruction || undefined,
                 uiCardMode: audioUiCardMode,
@@ -2560,23 +2776,14 @@ exports.voiceRouter.post('/audio-turn-stream', authMiddleware_js_1.authenticateS
             (!pool && index_js_2.config.privacy.syntheticDataMode);
         const audioBuffer = Buffer.from(audioBase64, 'base64');
         const sttStart = Date.now();
-        const [pRes, modeResolution, transcribed] = await Promise.all([
+        const [pRes, modeResolution] = await Promise.all([
             pool && userId
                 ? pool.query('SELECT name FROM profiles WHERE id = $1 LIMIT 1;', [userId]).catch(() => ({ rows: [] }))
                 : Promise.resolve({ rows: [] }),
             isLegacySyntheticInMem
                 ? Promise.resolve({ mode: 'normal', signupProfile: null, healthProfile: null, session: null })
                 : sessionService_js_1.OnboardingSessionService.resolveCallMode(userId),
-            sarvamService_js_1.SarvamService.isConfigured()
-                ? sarvamService_js_1.SarvamService.transcribeAudio(audioBuffer, mimeType).catch(() => '')
-                : Promise.resolve(''),
         ]);
-        const sttDoneAt = Date.now();
-        const userTranscript = (transcribed || '').trim();
-        const dbName = pRes.rows[0]?.name ? pRes.rows[0].name.split(' ')[0] : '';
-        const user = userId ? index_js_1.db.getUser(userId) : null;
-        const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
-        const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
         if (modeResolution.mode === 'signup_incomplete') {
             sendEvent('response_complete', {
                 durationMs: Date.now() - turnStart,
@@ -2587,6 +2794,44 @@ exports.voiceRouter.post('/audio-turn-stream', authMiddleware_js_1.authenticateS
             return;
         }
         const callMode = modeResolution.mode;
+        const isOnboardingMode = callMode === 'onboarding_new' || callMode === 'onboarding_resume';
+        const voiceAuthz = await subscriptionService_js_1.SubscriptionService.authorizeCall(userId, {
+            isOnboarding: isOnboardingMode,
+        });
+        if (!voiceAuthz.allowed) {
+            sendEvent('error', {
+                code: 'LIMIT_REACHED',
+                error: voiceAuthz.message || 'Call minutes limit reached.',
+                limitType: voiceAuthz.limitType,
+                resetsAt: voiceAuthz.resetsAt,
+                canFinishInChat: voiceAuthz.canFinishInChat,
+                currentPlan: voiceAuthz.snapshot.planTier,
+                snapshot: voiceAuthz.snapshot,
+                wrap_up: true,
+                end: true,
+            });
+            sendEvent('response_complete', {
+                durationMs: Date.now() - turnStart,
+                wrap_up: true,
+                end: true,
+                limitReached: true,
+                limitType: voiceAuthz.limitType,
+                resetsAt: voiceAuthz.resetsAt,
+                canFinishInChat: voiceAuthz.canFinishInChat,
+                snapshot: voiceAuthz.snapshot,
+            });
+            res.end();
+            return;
+        }
+        const transcribed = sarvamService_js_1.SarvamService.isConfigured()
+            ? await sarvamService_js_1.SarvamService.transcribeAudio(audioBuffer, mimeType).catch(() => '')
+            : '';
+        const sttDoneAt = Date.now();
+        const userTranscript = (transcribed || '').trim();
+        const dbName = pRes.rows[0]?.name ? pRes.rows[0].name.split(' ')[0] : '';
+        const user = userId ? index_js_1.db.getUser(userId) : null;
+        const resolvedUserName = incomingUserName?.trim() || dbName || (user?.name ? user.name.split(' ')[0] : '');
+        const userName = resolvedUserName && resolvedUserName !== 'Friend' ? resolvedUserName : '';
         const isCrisis = Boolean(req.body.isCrisis || (req.body.conditions && req.body.conditions.includes('crisis')));
         const effectiveCallId = callId || `call_${userId}_audio`;
         const [, , callRowRes, completedCallsCount] = await Promise.all([
@@ -2629,6 +2874,7 @@ exports.voiceRouter.post('/audio-turn-stream', authMiddleware_js_1.authenticateS
             callMode,
             isCrisis,
             isAlreadyEnded,
+            maxAllowedDurationSeconds: voiceAuthz.maxCallSeconds,
         });
         if (!limitDecision.allowed) {
             sendEvent('response_complete', {

@@ -18,13 +18,11 @@ import Svg, {
   Stop,
 } from 'react-native-svg';
 import {
-  Activity,
   ArrowUpRight,
   ChevronRight,
   Coffee,
   Droplet,
   Dumbbell,
-  FileText,
   Flame,
   Minus,
   Moon,
@@ -1229,63 +1227,6 @@ export const BiomarkerPairRow: React.FC<{
 };
 
 /* -------------------------------------------------------------------------- */
-/* 7. Medical & Lab Reports Vault Banner                                      */
-/* -------------------------------------------------------------------------- */
-
-export const LabReportsVaultBanner: React.FC<{
-  data: ProgressAnalyticsBundle;
-  theme: ProgressThemePalette;
-  onOpenLabReports: () => void;
-}> = ({ data, theme, onOpenLabReports }) => {
-  const { labs } = data;
-  return (
-    <View style={cardElevation(theme)}>
-      <Pressable
-        onPress={onOpenLabReports}
-        style={({ pressed }) => [
-          styles.labsBannerCard,
-          {
-            backgroundColor: theme.labsCardBg,
-            borderColor: theme.labsBorderColor,
-            borderWidth: theme.labsBorderWidth,
-          },
-          pressed && { opacity: 0.9, transform: [{ scale: 0.99 }] },
-        ]}
-      >
-        <View
-          style={[
-            styles.labsIconBadge,
-            {
-              backgroundColor: theme.labsIconBg,
-              borderColor: theme.labsIconBorder,
-            },
-          ]}
-        >
-          <FileText size={19} color={theme.labsIconColor} strokeWidth={2.2} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <View style={styles.labsTitleRow}>
-            <Text style={[styles.labsTitleSerif, { color: theme.labsTitleColor }]}>
-              Medical &amp; Lab Reports
-            </Text>
-            <View style={[styles.labsGoalChip, { backgroundColor: theme.labsChipBg }]}>
-              <Text style={[styles.labsGoalChipText, { color: theme.labsChipText }]}>
-                {labs.goalLabel}
-              </Text>
-            </View>
-          </View>
-          <Text style={[styles.labsSubtitle, { color: theme.labsSubColor }]} numberOfLines={2}>
-            HbA1c, Fasting Insulin, TSH &amp; Vitamin D interpretations · {labs.calorieTarget} kcal /{' '}
-            {labs.proteinTargetG}g P goal
-          </Text>
-        </View>
-        <Activity size={17} color={theme.labsChevronColor} strokeWidth={2.1} />
-      </Pressable>
-    </View>
-  );
-};
-
-/* -------------------------------------------------------------------------- */
 /* Styles                                                                     */
 /* -------------------------------------------------------------------------- */
 
@@ -1717,47 +1658,5 @@ const styles = StyleSheet.create({
   halfActionDarkPillText: {
     fontFamily: Typography.fontFamilies.sansSemiBold,
     fontSize: 11.5,
-  },
-
-  // Lab Vault Banner
-  labsBannerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    borderRadius: 22,
-    padding: 15,
-  },
-  labsIconBadge: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  labsTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  labsTitleSerif: {
-    fontFamily: Typography.fontFamilies.instrumentSerif,
-    fontSize: 21,
-    lineHeight: 24,
-  },
-  labsGoalChip: {
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  labsGoalChipText: {
-    fontFamily: Typography.fontFamilies.sansSemiBold,
-    fontSize: 10,
-  },
-  labsSubtitle: {
-    fontFamily: Typography.fontFamilies.sansRegular,
-    fontSize: 11.5,
-    lineHeight: 16,
-    marginTop: 2,
   },
 });

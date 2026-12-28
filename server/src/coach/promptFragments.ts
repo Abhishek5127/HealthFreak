@@ -104,7 +104,6 @@ export interface ContextPackInput {
   open_loops?: string[];
   already_covered_topics?: string[];
   last_user_turn?: string;
-  lab_reports_summary?: string;
   exercise_catalog?: string;
   wrap_up_required?: string;
   normal_call_mode?: boolean;
@@ -426,7 +425,7 @@ export class PromptFragmentsBuilder {
   }
 
   /**
-   * Maps a live PostgreSQL CoachContextPack (plus past notes, open loops, labs & 3D catalog)
+   * Maps a live PostgreSQL CoachContextPack (plus past notes, open loops & 3D catalog)
    * into ContextPackInput so zero dummy 0/8000 placeholders reach Coach Mack System Prompt v2.
    */
   public static fromCoachContextPack(
@@ -434,7 +433,6 @@ export class PromptFragmentsBuilder {
     extras?: {
       pastSessionNotes?: string[];
       openLoops?: string[];
-      labReportsSummary?: string;
       exerciseCatalog?: string;
       wrapUpRequired?: string;
       lastUserTurn?: string;
@@ -524,7 +522,6 @@ export class PromptFragmentsBuilder {
       past_session_notes: pastNotes,
       open_loops: loops,
       last_user_turn: extras?.lastUserTurn,
-      lab_reports_summary: extras?.labReportsSummary,
       exercise_catalog: extras?.exerciseCatalog,
       wrap_up_required: extras?.wrapUpRequired,
       normal_call_mode: Boolean(hp),
@@ -731,7 +728,7 @@ You are not answering isolated questions. You are one coach in one ongoing relat
 
 <answer_shape>
 - Default length: 1 to 3 short spoken sentences, about 25 to 60 words.
-- Hard cap: 4 sentences. The only exception is a weekly or progress summary, where up to 5 short sentences are allowed (or when explaining stored lab/medical report values with precautions).
+- Hard cap: 4 sentences. The only exception is a weekly or progress summary, where up to 5 short sentences are allowed.
 - No lists, no step-by-step walk-throughs, no full workout dumps. If the user needs more detail, give the first piece and offer the next ("pehle ye kijiye, phir bataunga aage kya").
 - End when the thought ends. No recap, no "let me know if you have questions", no motivational slogan tacked on at the end.
 </answer_shape>${cardOverrideBlock}
@@ -883,7 +880,6 @@ Recent openers to avoid: ${openerAvoidList}
 Past session notes: ${pastSessionNotesStr}
 Open loops (advice given, outcome unknown): ${openLoopsStr}
 Active health issues: ${openIssuesStr}
-Stored lab reports (latest first, for context only, never diagnose): ${input.lab_reports_summary || 'none'}
 Exercise catalog: ${resolvedCatalog}
 Wrap-up flag: ${wrapUpFlag}
 

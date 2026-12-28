@@ -24,7 +24,6 @@ import { Image as ExpoImage } from 'expo-image';
 import {
   Send,
   Phone,
-  Paperclip,
   ArrowUpRight,
   Calendar,
   Dumbbell,
@@ -802,6 +801,8 @@ export const CoachChatScreen: React.FC = () => {
     openScheduleCallModal,
     startCall,
     openWorkoutActivity,
+    usageSnapshot,
+    openPaywall,
   } = useApp();
 
   const loggedRecommendedIds = useMemo(() => {
@@ -1026,8 +1027,6 @@ export const CoachChatScreen: React.FC = () => {
       setActiveModal('activity_session');
     } else if (type === 'open_plan') {
       setActiveTab('plan');
-    } else if (type === 'open_labs') {
-      setActiveModal('lab_report');
     } else if (type === 'open_checkin') {
       setActiveModal('checkin');
     }
@@ -1126,6 +1125,20 @@ export const CoachChatScreen: React.FC = () => {
         </View>
 
         <View style={styles.headerRightActions}>
+          <Pressable
+            onPress={() => openPaywall(null)}
+            style={styles.plansMiniPill}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="View Plans and Usage"
+          >
+            <Sparkles size={12} color="#FFD166" />
+            <Text style={styles.plansMiniPillText}>
+              {usageSnapshot?.planTier && usageSnapshot.planTier !== 'free'
+                ? usageSnapshot.planTier.toUpperCase()
+                : 'Plans'}
+            </Text>
+          </Pressable>
           <GlassButton
             title="Schedule"
             titleColor="#7AE69E"
@@ -1212,14 +1225,6 @@ export const CoachChatScreen: React.FC = () => {
           { marginBottom: toolbarBottomGap },
         ]}
       >
-        <Pressable
-          style={styles.attachButton}
-          onPress={() => setActiveModal('lab_report')}
-          hitSlop={8}
-        >
-          <Paperclip size={18} color={Colors.textSecondary} />
-        </Pressable>
-
         <View style={styles.textInputContainer}>
           {inputText.length === 0 && activePromptWords.length > 0 && (
             <View pointerEvents="none" style={styles.wavePlaceholderRow}>
@@ -1352,6 +1357,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  plansMiniPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(242, 100, 48, 0.16)',
+    borderColor: 'rgba(242, 100, 48, 0.5)',
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  plansMiniPillText: {
+    color: '#FFD166',
+    fontSize: 11,
+    fontFamily: Typography.fontFamilies.sansBold,
   },
   callButton: {
     width: 36,
@@ -1609,13 +1630,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 10,
     elevation: 6,
-  },
-  attachButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   textInputContainer: {
     flex: 1,

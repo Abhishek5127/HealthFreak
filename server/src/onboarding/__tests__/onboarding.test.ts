@@ -87,7 +87,6 @@ async function setupPgDb(): Promise<PGlite> {
     '009_relax_profile_constraints.sql',
     '010_enable_rls_all_public_tables.sql',
     '011_daily_sync_v2_and_period_summaries.sql',
-    '012_lab_reports.sql',
     '013_onboarding_sessions_and_health_profiles.sql',
     '023_trim_onboarding_to_four_questions.sql',
   ];

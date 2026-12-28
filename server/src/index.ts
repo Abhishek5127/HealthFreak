@@ -12,7 +12,6 @@ import { followupRouter } from './routes/followupRoutes.js';
 import { authRouter } from './routes/authRoutes.js';
 import { activityRouter } from './routes/activityRoutes.js';
 import { profileRouter } from './routes/profileRoutes.js';
-import { labReportRouter } from './routes/labReportRoutes.js';
 import { exerciseRouter } from './routes/exerciseRoutes.js';
 import { routineRouter } from './routes/routineRoutes.js';
 import { ScheduledCallQueue } from './queue/scheduledCallQueue.js';
@@ -20,6 +19,7 @@ import { aiCallRouter } from './routes/aiCallRoutes.js';
 import { AICallScheduler } from './queue/aiCallScheduler.js';
 import { VoiceAgentProcess } from './services/voiceAgentProcess.js';
 import { coachRouter } from './routes/coachRoutes.js';
+import { billingRouter } from './routes/billingRoutes.js';
 import { CallService } from './services/callService.js';
 import { PROMPT_VERSION } from './config/version.js';
 import { SupabaseDb } from './db/supabaseClient.js';
@@ -342,12 +342,14 @@ app.use('/api/followups', followupRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/activity', activityRouter);
 app.use('/api/profile', profileRouter);
-app.use('/api/lab-reports', labReportRouter);
 app.use('/api/exercises', exerciseRouter);
 app.use('/api/routine', routineRouter);
 
 // Server-to-Server Signed Coach Agent Routes (P2/P3/P4)
 app.use('/api/coach', coachRouter);
+
+// Google Play Billing, Quotas & RTDN Routes
+app.use('/api/billing', billingRouter);
 
 // OAuth Callback Bridge for Supabase Redirects
 app.get('/auth/callback', (req, res) => {

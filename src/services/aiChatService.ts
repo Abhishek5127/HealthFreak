@@ -2,7 +2,6 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { fetchWithAuth, getAuthHeaders } from './apiClient';
 import { PROMPT_VERSION } from '../constants/version';
-import { LabReportService } from './labReportService';
 import {
   ChatMessage,
   WorkoutActivityData,
@@ -16,6 +15,7 @@ import {
   ChatActionLink,
 } from '../types';
 import { MealAnalysisResult } from '../types/meal';
+import { LimitReachedPayload } from './billingService';
 
 export interface AudioChunkPayload {
   sequence: number;
@@ -174,6 +174,7 @@ export async function askHealthCoachAI(
   routineSyncNeeded?: boolean;
   routinePatch?: any;
   actionLink?: ChatActionLink;
+  limitReached?: LimitReachedPayload;
 }> {
   const backendUrl = getBackendBaseUrl();
 
@@ -182,12 +183,6 @@ export async function askHealthCoachAI(
   }
 
   try {
-    const localLabReports = await LabReportService.getLocalReports().catch(() => []);
-    const enrichedActivityContext = {
-      ...(activityContext || {}),
-      labReports: localLabReports.slice(0, 3),
-    };
-
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 35000);
 
@@ -198,7 +193,7 @@ export async function askHealthCoachAI(
         message,
         userId: userId || '',
         userName,
-        activityContext: enrichedActivityContext,
+        activityContext,
         history,
         sessionId,
         callId,
@@ -239,6 +234,21 @@ export async function askHealthCoachAI(
           actionLink: data.actionLink || undefined,
         };
       }
+    } else if (res.status === 402) {
+      const errData = await res.json().catch(() => ({}));
+      return {
+        text: errData.error || 'Daily Coach Mack chat limit reached.',
+        suggestions: ['Upgrade plan'],
+        isError: true,
+        limitReached: {
+          code: 'LIMIT_REACHED',
+          limitType: errData.limitType || 'coach_chats',
+          resetsAt: errData.resetsAt || null,
+          canFinishInChat: Boolean(errData.canFinishInChat),
+          message: errData.error || 'Daily Coach Mack chat limit reached.',
+          snapshot: errData.snapshot,
+        },
+      };
     } else if (res.status === 401) {
       return {
         text: 'Session expired or sign-in required. Please sign in to chat with Coach Mack.',
@@ -276,7 +286,7 @@ async function executeIncrementalSse(params: {
   body: Record<string, any>;
   signal?: AbortSignal;
   callbacks: SseCallbacks;
-}): Promise<{ ok: boolean; status: number; events: any[] }> {
+}): Promise<{ ok: boolean; status: number; events: any[]; errorJson?: any }> {
   const { url, body, signal, callbacks } = params;
   const events: any[] = [];
 
@@ -365,10 +375,17 @@ async function executeIncrementalSse(params: {
         if (xhr.readyState === 4 && !settled) {
           settled = true;
           signal?.removeEventListener('abort', onAbort);
+          let parsedErr: any = undefined;
+          if (xhr.status < 200 || xhr.status >= 300) {
+            try {
+              parsedErr = JSON.parse(xhr.responseText || '{}');
+            } catch {}
+          }
           resolve({
             ok: xhr.status >= 200 && xhr.status < 300,
             status: xhr.status,
             events,
+            errorJson: parsedErr,
           });
         }
       };
@@ -394,7 +411,8 @@ async function executeIncrementalSse(params: {
   });
 
   if (!res.ok) {
-    return { ok: false, status: res.status, events };
+    const errorJson = await res.json().catch(() => undefined);
+    return { ok: false, status: res.status, events, errorJson };
   }
 
   if (res.body && typeof (res.body as any).getReader === 'function') {
@@ -467,6 +485,7 @@ export async function streamHealthCoachAI(params: {
     routineSyncNeeded?: boolean;
     routinePatch?: any;
     actionLink?: ChatActionLink;
+    limitReached?: LimitReachedPayload;
   }) => void;
   onRoutinePatch?: (patch: any) => void;
   onStatus?: (label: string) => void;
@@ -487,17 +506,12 @@ export async function streamHealthCoachAI(params: {
   routineSyncNeeded?: boolean;
   routinePatch?: any;
   actionLink?: ChatActionLink;
+  limitReached?: LimitReachedPayload;
 }> {
   const backendUrl = getBackendBaseUrl();
   const { message, userId = '', userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId, onTextDelta, onAudioChunk, onRoutinePatch, onStatus, onComplete, signal } = params;
 
   try {
-    const localLabReports = await LabReportService.getLocalReports().catch(() => []);
-    const enrichedActivityContext = {
-      ...(activityContext || {}),
-      labReports: localLabReports.slice(0, 3),
-    };
-
     let accumulatedText = '';
     let finalSuggestions: string[] = [];
     let serverEnd = false;
@@ -523,7 +537,7 @@ export async function streamHealthCoachAI(params: {
 
     const sseRes = await executeIncrementalSse({
       url: `${backendUrl}/api/voice/chat/stream`,
-      body: { message, userId, userName, activityContext: enrichedActivityContext, history, sessionId, callId, userMessageId, coachMessageId },
+      body: { message, userId, userName, activityContext, history, sessionId, callId, userMessageId, coachMessageId },
       signal,
       callbacks: {
         onTextDelta: (delta) => {
@@ -612,6 +626,23 @@ export async function streamHealthCoachAI(params: {
         actionLink,
       };
     } else if (!sseRes.ok) {
+      if (sseRes.status === 402 || sseRes.errorJson?.code === 'LIMIT_REACHED') {
+        const ej = sseRes.errorJson || {};
+        const payload: LimitReachedPayload = {
+          code: 'LIMIT_REACHED',
+          limitType: ej.limitType || 'coach_chats',
+          resetsAt: ej.resetsAt || null,
+          canFinishInChat: Boolean(ej.canFinishInChat),
+          message: ej.error || 'Daily Coach Mack chat limit reached.',
+          snapshot: ej.snapshot,
+        };
+        onComplete?.({
+          fullText: payload.message,
+          suggestions: ['Upgrade plan'],
+          limitReached: payload,
+        });
+        return { text: payload.message, suggestions: ['Upgrade plan'], limitReached: payload };
+      }
       if (sseRes.status === 401) {
         const authMsg = 'Session expired or sign-in required. Please sign in to chat with Coach Mack.';
         onComplete?.({ fullText: authMsg, suggestions: ['Sign in again'] });
@@ -818,6 +849,23 @@ export async function transcribeAndReplyAudio(
         loggedMeal: data.loggedMeal,
         loggedSleep: data.loggedSleep,
       };
+    } else if (res.status === 402) {
+      const data = await res.json().catch(() => ({}));
+      return {
+        userTranscript: '',
+        coachReply: data.error || 'Call minutes limit reached.',
+        isEcho: false,
+        wrap_up: true,
+        end: true,
+        limitReached: {
+          code: 'LIMIT_REACHED',
+          limitType: data.limitType || 'call_minutes',
+          resetsAt: data.resetsAt || null,
+          canFinishInChat: Boolean(data.canFinishInChat),
+          message: data.error || 'Call minutes limit reached.',
+          snapshot: data.snapshot,
+        },
+      } as any;
     } else if (res.status === 410 || res.status === 409 || res.status === 428) {
       const data = await res.json().catch(() => ({}));
       return {
@@ -916,6 +964,26 @@ export async function streamAudioTurn(params: {
 
     if (signal?.aborted) {
       return { userTranscript, coachReply, isEcho, wrap_up: false, end: false, streamed: true };
+    }
+
+    if (sseRes.status === 402 || sseRes.errorJson?.code === 'LIMIT_REACHED') {
+      const ej = sseRes.errorJson || {};
+      return {
+        userTranscript: '',
+        coachReply: ej.error || 'Call minutes limit reached.',
+        isEcho: false,
+        wrap_up: true,
+        end: true,
+        streamed: true,
+        limitReached: {
+          code: 'LIMIT_REACHED',
+          limitType: ej.limitType || 'call_minutes',
+          resetsAt: ej.resetsAt || null,
+          canFinishInChat: Boolean(ej.canFinishInChat),
+          message: ej.error || 'Call minutes limit reached.',
+          snapshot: ej.snapshot,
+        },
+      } as any;
     }
 
     if (sseRes.status === 410 || sseRes.status === 409 || sseRes.status === 428) {

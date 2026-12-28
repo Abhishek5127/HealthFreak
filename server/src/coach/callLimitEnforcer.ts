@@ -21,6 +21,7 @@ export interface EvaluateLimitsParams {
   callMode?: 'normal' | 'onboarding_new' | 'onboarding_resume' | 'signup_incomplete';
   isCrisis?: boolean;
   isAlreadyEnded?: boolean;
+  maxAllowedDurationSeconds?: number;
 }
 
 export class CallLimitEnforcer {
@@ -59,8 +60,18 @@ export class CallLimitEnforcer {
     const isFirstCall = isOnboarding ? true : isNormalExplicit ? false : (params.completedCallsCount || 0) === 0;
     const isCrisis = Boolean(params.isCrisis);
 
-    const softLimitSeconds = this.getSoftLimitSeconds(isFirstCall, isCrisis);
-    const hardLimitSeconds = this.getHardLimitSeconds(isFirstCall, isCrisis);
+    let softLimitSeconds = this.getSoftLimitSeconds(isFirstCall, isCrisis);
+    let hardLimitSeconds = this.getHardLimitSeconds(isFirstCall, isCrisis);
+
+    if (
+      typeof params.maxAllowedDurationSeconds === 'number' &&
+      !isNaN(params.maxAllowedDurationSeconds) &&
+      params.maxAllowedDurationSeconds > 0
+    ) {
+      hardLimitSeconds = Math.min(480, Math.max(1, Math.floor(params.maxAllowedDurationSeconds)));
+      softLimitSeconds =
+        hardLimitSeconds > 60 ? hardLimitSeconds - 60 : Math.max(1, Math.floor(hardLimitSeconds * 0.75));
+    }
 
     // If call was already flagged ended / closed on a prior turn
     if (params.isAlreadyEnded) {

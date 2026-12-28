@@ -84,6 +84,11 @@ import { ActivitySyncService } from '../features/activity/services/activitySyncS
 import { getLocalDateString } from '../features/activity/utils/stepDateUtils';
 import { keepAliveService } from '../services/keepAliveService';
 import {
+  billingService,
+  UsageSnapshot,
+  LimitReachedPayload,
+} from '../services/billingService';
+import {
   RoutineSyncStateBundle,
   routineSyncClient,
   subscribeRoutineSyncUpdates,
@@ -393,6 +398,14 @@ interface AppContextType {
   globalLoading: { visible: boolean; message: string; submessage?: string };
   showLoading: (message?: string, submessage?: string) => void;
   hideLoading: () => void;
+
+  // Subscriptions & Server Usage Quotas
+  usageSnapshot: UsageSnapshot | null;
+  setUsageSnapshot: (snap: UsageSnapshot | null) => void;
+  refreshUsageSnapshot: () => Promise<UsageSnapshot | null>;
+  paywallLimitBanner: LimitReachedPayload | null;
+  clearPaywallLimitBanner: () => void;
+  openPaywall: (limitBanner?: LimitReachedPayload | null) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -420,6 +433,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     cardKind?: string;
     nonce: number;
   } | null>(null);
+  const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
+  const [paywallLimitBanner, setPaywallLimitBanner] = useState<LimitReachedPayload | null>(null);
+
+  const refreshUsageSnapshot = useCallback(async (): Promise<UsageSnapshot | null> => {
+    const res = await billingService.fetchUsageStatus();
+    if (res?.snapshot) {
+      setUsageSnapshot(res.snapshot);
+      return res.snapshot;
+    }
+    return null;
+  }, []);
+
+  const clearPaywallLimitBanner = useCallback(() => {
+    setPaywallLimitBanner(null);
+  }, []);
 
   const refreshRoutineSyncState = useCallback(async (todayOverride?: string) => {
     await routineSyncClient.fetchRoutineSyncState(todayOverride || getLocalDateString()).catch(() => {});
@@ -1068,6 +1096,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveModalState(null);
       setRoutineLaunchSession(null);
     }
+  };
+
+  const openPaywall = (limitBanner?: LimitReachedPayload | null) => {
+    if (limitBanner?.snapshot) {
+      setUsageSnapshot(limitBanner.snapshot);
+    }
+    setPaywallLimitBanner(limitBanner || null);
+    setActiveModal('paywall');
   };
 
   const setIsVoiceActive = (active: boolean) => {
@@ -2784,6 +2820,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
         },
         onComplete: (res) => {
+          if (res.limitReached) {
+            setChatMessages((prev) =>
+              prev.map((m) =>
+                m.id === coachMsgId ? { ...m, text: res.limitReached!.message } : m
+              )
+            );
+            setIsCoachTyping(false);
+            setCoachStatusLabel('');
+            openPaywall(res.limitReached);
+            return;
+          }
           const finalReplyText = (res.fullText || accumulatedCoachText).trim();
           const finalSuggestions: string[] = [];
           const finalActionLink =
@@ -2867,6 +2914,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setIsCoachTyping(false);
           setCoachStatusLabel('');
           triggerHaptic('selection');
+          refreshUsageSnapshot().catch(() => {});
         },
       });
     } catch (err) {
@@ -3344,6 +3392,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let greetingText = customGreeting;
     try {
       const res = await AICallService.acceptCall(callId, effectiveUserId);
+      if (res?.limitReached) {
+        openPaywall(res.limitReached);
+        return;
+      }
+      if (!res?.success && res?.error && !res?.livekit) {
+        openPaywall({
+          code: 'LIMIT_REACHED',
+          limitType: 'call_minutes',
+          resetsAt: null,
+          message: res.error,
+        });
+        return;
+      }
       if (res?.livekit) livekitData = res.livekit;
       if (!greetingText && res?.greeting) greetingText = res.greeting;
     } catch {}
@@ -3365,6 +3426,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const acceptIncomingCall = async (call: ScheduledAICall) => {
     voiceClient.unlockAudio();
     const res = await AICallService.acceptCall(call.id, userProfile.id || call.userId);
+    if (res?.limitReached) {
+      setActiveIncomingCall(null);
+      navManagerRef.current.removeModalFromStack('incoming_call');
+      openPaywall(res.limitReached);
+      return;
+    }
     const resolvedCall = res.call || { ...call, status: 'connected' as const };
     setActiveIncomingCall(null);
     navManagerRef.current.removeModalFromStack('incoming_call');
@@ -3577,6 +3644,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       refreshChatHistoryFromCloud().catch(() => {});
       refreshRoutineSyncState().catch(() => {});
       fetchActivePlan().catch(() => {});
+      refreshUsageSnapshot().catch(() => {});
     }, 350);
   };
 
@@ -3781,6 +3849,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
+  useEffect(() => {
+    if (authState !== 'authenticated') return;
+    let cancelled = false;
+    void billingService
+      .fetchUsageStatus()
+      .then((res) => {
+        if (!cancelled && res?.snapshot) {
+          setUsageSnapshot(res.snapshot);
+        }
+      })
+      .catch(() => {});
+    const unsubBilling = billingService.onSnapshotUpdated((snap) => {
+      setUsageSnapshot(snap);
+    });
+    if (Platform.OS === 'android') {
+      billingService.ensureStoreConnected().catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+      unsubBilling();
+    };
+  }, [authState]);
+
   return (
     <AppContext.Provider
       value={{
@@ -3886,6 +3977,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         globalLoading,
         showLoading,
         hideLoading,
+        usageSnapshot,
+        setUsageSnapshot,
+        refreshUsageSnapshot,
+        paywallLimitBanner,
+        clearPaywallLimitBanner,
+        openPaywall,
       }}
     >
       {children}

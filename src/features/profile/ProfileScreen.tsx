@@ -17,7 +17,6 @@ import {
   Camera,
   Check,
   Droplet,
-  FileText,
   Flame,
   Globe,
   HeartPulse,
@@ -52,6 +51,8 @@ export const ProfileScreen: React.FC = () => {
     routineSyncBundle,
     setActiveModal,
     triggerHaptic,
+    usageSnapshot,
+    openPaywall,
   } = useApp();
   const { signOut, profile: authProfile, user } = useAuth();
   const { avatars, loading: avatarsLoading, refresh: refreshAvatars } = useAvatarsCatalog();
@@ -262,6 +263,54 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </View>
 
+        {/* 1B. Plans & Subscription Banner (Immediately visible near top of Profile) */}
+        <Text style={[styles.sectionTitle, { color: theme.sectionTitleColor }]}>
+          Plans &amp; Usage
+        </Text>
+
+        <View style={styles.menuStackGap}>
+          <View style={styles.cardShadow}>
+            <Pressable
+              onPress={() => openPaywall(null)}
+              style={({ pressed }) => [
+                styles.actionBannerCard,
+                {
+                  backgroundColor: '#162019',
+                  borderColor: '#2F4635',
+                  borderWidth: 1,
+                },
+                pressed && { opacity: 0.9, transform: [{ scale: 0.99 }] },
+              ]}
+            >
+              <View style={[styles.bannerIconBox, { backgroundColor: 'rgba(122, 230, 158, 0.14)', borderColor: 'rgba(122, 230, 158, 0.35)' }]}>
+                <Sparkles size={18} color="#7AE69E" strokeWidth={2.2} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={styles.bannerTitleRow}>
+                  <Text style={styles.bannerTitleSerif}>
+                    {usageSnapshot?.planTier && usageSnapshot.planTier !== 'free'
+                      ? `${usageSnapshot.planTier.charAt(0).toUpperCase() + usageSnapshot.planTier.slice(1)} Plan`
+                      : 'Membership & Plans'}
+                  </Text>
+                  <View style={styles.moodMicroChip}>
+                    <Text style={styles.moodMicroText}>
+                      {usageSnapshot
+                        ? `${usageSnapshot.calls.remainingMinutes}m calls • ${usageSnapshot.scans.remainingToday} scans`
+                        : 'Manage'}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.bannerSubtitle} numberOfLines={1}>
+                  Upgrade tier, buy +30 min top-up, restore or manage Google Play
+                </Text>
+              </View>
+              <View style={styles.bannerArrowPill}>
+                <ArrowUpRight size={15} color="#7AE69E" strokeWidth={2.3} />
+              </View>
+            </Pressable>
+          </View>
+        </View>
+
         {/* 2. Coach Voice & Language Card */}
         <Text style={[styles.sectionTitle, { color: theme.sectionTitleColor }]}>
           Coach Mack Voice
@@ -392,40 +441,12 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </View>
 
-        {/* 4. Health Data & Diagnostic Vault */}
+        {/* 4. Daily Check-In */}
         <Text style={[styles.sectionTitle, { color: theme.sectionTitleColor }]}>
-          Health Vault &amp; Check-In
+          Daily Check-In
         </Text>
 
         <View style={styles.menuStackGap}>
-          <View style={styles.cardShadow}>
-            <Pressable
-              onPress={() => setActiveModal('lab_report')}
-              style={({ pressed }) => [
-                styles.actionBannerCard,
-                {
-                  backgroundColor: theme.labsCardBg,
-                  borderColor: theme.labsBorderColor,
-                  borderWidth: theme.labsBorderWidth,
-                },
-                pressed && { opacity: 0.9, transform: [{ scale: 0.99 }] },
-              ]}
-            >
-              <View style={[styles.bannerIconBox, { backgroundColor: '#27332B', borderColor: '#3B4D41' }]}>
-                <FileText size={18} color="#FF715F" strokeWidth={2.2} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.bannerTitleSerif}>Medical &amp; Lab Reports</Text>
-                <Text style={styles.bannerSubtitle} numberOfLines={1}>
-                  Upload &amp; analyze HbA1c, TSH, Lipid or blood reports
-                </Text>
-              </View>
-              <View style={styles.bannerArrowPill}>
-                <ArrowUpRight size={15} color="#C9D9CA" strokeWidth={2.3} />
-              </View>
-            </Pressable>
-          </View>
-
           <View style={styles.cardShadow}>
             <Pressable
               onPress={() => setActiveModal('checkin')}
@@ -468,7 +489,7 @@ export const ProfileScreen: React.FC = () => {
             <Text style={styles.privacyTitle}>Clinical Privacy Commitment</Text>
           </View>
           <Text style={styles.privacyText}>
-            Your health assessments and biomarker records remain private and encrypted under HealthFreak clinical guidelines.
+            Your health assessments and profile records remain private and encrypted under HealthFreak clinical guidelines.
           </Text>
         </View>
 

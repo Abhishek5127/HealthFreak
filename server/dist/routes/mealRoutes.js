@@ -19,6 +19,7 @@ const authMiddleware_js_1 = require("../middleware/authMiddleware.js");
 const imageValidator_js_1 = require("../nutrition/imageValidator.js");
 const mealRateLimiter_js_1 = require("../nutrition/mealRateLimiter.js");
 const secrets_js_1 = require("../config/secrets.js");
+const subscriptionService_js_1 = require("../services/subscriptionService.js");
 exports.mealRouter = (0, express_1.Router)();
 // Track legacy base64 JSON uploads during rollout migration window
 let legacyMealJsonUsageCounter = 0;
@@ -106,6 +107,7 @@ exports.mealRouter.post('/analyze', handleUpload, async (req, res) => {
     }
     let imageBuffer = null;
     let mimeType = 'image/jpeg';
+    let scanReservedDateIst;
     try {
         if (req.file) {
             imageBuffer = req.file.buffer;
@@ -171,6 +173,19 @@ exports.mealRouter.post('/analyze', handleUpload, async (req, res) => {
             }
         }
         console.log(`[Meal API] Starting meal analysis for ${userName} (${imageBuffer.length} bytes)${userNote ? ` with note: "${userNote}"` : ''}...`);
+        const scanQuota = await subscriptionService_js_1.SubscriptionService.reserveFoodScan(userId);
+        if (!scanQuota.allowed) {
+            res.status(402).json({
+                success: false,
+                code: 'LIMIT_REACHED',
+                limitType: scanQuota.limitType,
+                resetsAt: scanQuota.resetsAt,
+                error: scanQuota.message || 'Daily food scan limit reached.',
+                snapshot: scanQuota.snapshot,
+            });
+            return;
+        }
+        scanReservedDateIst = scanQuota.usageDateIst;
         const mealResult = await geminiVisionService_js_1.GeminiMealVisionProvider.analyzeMealImage(imageBuffer, mimeType, {
             userId,
             name: userName,
@@ -185,9 +200,13 @@ exports.mealRouter.post('/analyze', handleUpload, async (req, res) => {
         res.json({
             success: true,
             meal: mealResult,
+            usage: scanQuota.snapshot,
         });
     }
     catch (err) {
+        if (scanReservedDateIst) {
+            await subscriptionService_js_1.SubscriptionService.refundFoodScan(userId, scanReservedDateIst).catch(() => { });
+        }
         console.error('[Meal API] Error analyzing meal:', err);
         res.status(500).json({
             success: false,

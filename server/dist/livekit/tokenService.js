@@ -7,6 +7,7 @@ const index_js_2 = require("../db/index.js");
 const supabaseClient_js_1 = require("../db/supabaseClient.js");
 const callService_js_1 = require("../services/callService.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
+const subscriptionService_js_1 = require("../services/subscriptionService.js");
 let callInsertFailureCounter = 0;
 class LiveKitTokenService {
     static getCallInsertFailureCount() {
@@ -53,9 +54,6 @@ class LiveKitTokenService {
                 };
             }
             resolvedMode = resolution.mode;
-            if (resolvedMode === 'onboarding_new' || resolvedMode === 'onboarding_resume') {
-                onboardingMaxDurationSeconds = parseInt(process.env.CALL_FIRST_HARD_END_SECONDS || '720', 10);
-            }
         }
         // 1. Admission Control: Check Global Concurrency Limits
         const currentActiveCalls = index_js_2.db.getActiveCallsCount();
@@ -66,23 +64,30 @@ class LiveKitTokenService {
                 errorMessage: `Max concurrent active calls (${index_js_1.config.callingLimits.maxConcurrentCalls}) reached. Free-tier admission control engaged.`,
             };
         }
-        // 2. User Daily Quota Check (never block an onboarding resume or initial onboarding call)
-        const userTodayCalls = index_js_2.db.getUserCallsToday(params.userId);
-        if (resolvedMode === 'normal' && userTodayCalls >= index_js_1.config.callingLimits.dailyQuotaPerUser) {
+        // 2. Finalize any dangling open calls for this user first so remaining minutes reflect spent time
+        const callId = params.callIdOverride || `call_${params.userId}_${Date.now()}`;
+        const isOnboarding = resolvedMode === 'onboarding_new' || resolvedMode === 'onboarding_resume';
+        await callService_js_1.CallService.finalizeOpenUserCalls(params.userId, callId, 'superseded_new_call');
+        // 3. Authoritative server-side minutes / onboarding 5-min budget check BEFORE token & dispatch
+        const authz = await subscriptionService_js_1.SubscriptionService.authorizeCall(params.userId, { isOnboarding });
+        if (!authz.allowed) {
             return {
                 success: false,
-                errorCode: 'DAILY_QUOTA_EXCEEDED',
-                errorMessage: `Daily call quota of ${index_js_1.config.callingLimits.dailyQuotaPerUser} exceeded for user ${params.userId}.`,
+                errorCode: 'LIMIT_REACHED',
+                errorMessage: authz.message || 'Call minutes limit reached.',
+                limitType: authz.limitType,
+                resetsAt: authz.resetsAt,
+                canFinishInChat: authz.canFinishInChat,
+                snapshot: authz.snapshot,
             };
         }
-        // 3. In-app calls never dial cellular phone numbers (NO_CONSENT retained only if explicitly opted out of app calls)
-        // 4. Generate or use specified room name and call ID
-        const callId = params.callIdOverride || `call_${params.userId}_${Date.now()}`;
+        onboardingMaxDurationSeconds = authz.maxCallSeconds;
+        // 4. Generate or use specified room name and identity
         const roomName = params.roomNameOverride || `room_${params.userId}_${Date.now()}`;
         const participantIdentity = `user_${params.userId}`;
         const provider = params.providerOverride || index_js_1.config.voiceProvider;
         // Acquire or take over onboarding session lock atomically when starting/resuming onboarding
-        if (!isLegacySyntheticInMem && (resolvedMode === 'onboarding_new' || resolvedMode === 'onboarding_resume')) {
+        if (!isLegacySyntheticInMem && isOnboarding) {
             await sessionService_js_1.OnboardingSessionService.startOrResumeSession(params.userId, callId);
         }
         const effectivePurpose = params.purpose || 'checkin';
@@ -92,6 +97,10 @@ class LiveKitTokenService {
             purpose: effectivePurpose,
             call_mode: resolvedMode,
             scheduled_call_id: params.scheduledCallId || null,
+            remaining_seconds: authz.remainingSeconds,
+            max_call_seconds: authz.maxCallSeconds,
+            is_onboarding: authz.isOnboarding,
+            plan_tier: authz.snapshot.planTier,
         });
         // 5. Generate LiveKit AccessToken and Dispatch Agent only when COACH_LIVEKIT_ENABLED is true
         let jwtToken = '';
@@ -99,7 +108,7 @@ class LiveKitTokenService {
             const at = new livekit_server_sdk_1.AccessToken(index_js_1.config.livekit.apiKey, index_js_1.config.livekit.apiSecret, {
                 identity: participantIdentity,
                 name: user.name,
-                ttl: `${index_js_1.config.callingLimits.maxDurationSeconds}s`,
+                ttl: `${Math.max(60, authz.maxCallSeconds + 60)}s`,
                 metadata: JSON.stringify({
                     userId: user.id,
                     callId,
@@ -108,6 +117,8 @@ class LiveKitTokenService {
                     scheduledCallId: params.scheduledCallId || null,
                     provider,
                     syntheticMode: index_js_1.config.privacy.syntheticDataMode,
+                    maxCallSeconds: authz.maxCallSeconds,
+                    remainingSeconds: authz.remainingSeconds,
                 }),
             });
             at.addGrant({
@@ -189,9 +200,11 @@ class LiveKitTokenService {
                 callId,
                 provider,
                 maxDurationSeconds: onboardingMaxDurationSeconds,
+                remainingSeconds: authz.remainingSeconds,
                 isSynthetic: index_js_1.config.privacy.syntheticDataMode,
                 callMode: resolvedMode,
                 ...(onboardingProgress ? { onboardingProgress } : {}),
+                subscriptionSnapshot: authz.snapshot,
             },
         };
     }

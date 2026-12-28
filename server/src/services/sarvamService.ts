@@ -363,7 +363,6 @@ export class SarvamService {
     contextPack?: CoachContextPack;
     pastSessionNotes?: string[];
     openLoops?: string[];
-    labReportsSummary?: string;
     exerciseCatalog?: string;
     wrapUpRequired?: string;
     uiCardMode?: 'workout' | 'meal_clarification' | 'meal_recommendation';
@@ -387,7 +386,6 @@ export class SarvamService {
       contextPack,
       pastSessionNotes,
       openLoops,
-      labReportsSummary,
       exerciseCatalog,
       wrapUpRequired,
       uiCardMode,
@@ -417,7 +415,6 @@ export class SarvamService {
       ? PromptFragmentsBuilder.fromCoachContextPack(contextPack, {
           pastSessionNotes,
           openLoops,
-          labReportsSummary,
           exerciseCatalog,
           wrapUpRequired,
           lastUserTurn,
@@ -432,7 +429,6 @@ export class SarvamService {
           },
           past_session_notes: pastSessionNotes,
           open_loops: openLoops,
-          lab_reports_summary: labReportsSummary,
           exercise_catalog: exerciseCatalog,
           wrap_up_required: wrapUpRequired,
           last_user_turn: lastUserTurn,

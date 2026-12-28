@@ -27,6 +27,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "google-auth-library": "^11.4.1",
     "ioredis": "^5.5.0",
     "livekit-server-sdk": "^2.10.1",
     "multer": "^2.5.0",

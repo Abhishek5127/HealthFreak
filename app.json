@@ -41,7 +41,8 @@
         "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
         "android.permission.VIBRATE",
         "android.permission.WAKE_LOCK",
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "com.android.vending.BILLING"
       ]
     },
     "web": {
@@ -126,7 +127,8 @@
       ],
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc",
-      "./plugins/withMavenCentralMirror.js"
+      "./plugins/withMavenCentralMirror.js",
+      "expo-iap"
     ],
     "owner": "decade5127",
     "extra": {

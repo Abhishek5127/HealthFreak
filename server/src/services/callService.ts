@@ -1,6 +1,7 @@
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { db } from '../db/index.js';
 import { config } from '../config/index.js';
+import { SubscriptionService } from './subscriptionService.js';
 
 export interface CallRecordParams {
   callId: string;
@@ -22,7 +23,8 @@ export interface TurnRecordParams {
 export interface EndCallParams {
   callId: string;
   userId?: string;
-  reason?: 'client_ended' | 'hard_limit' | 'idle_timeout' | 'reconciled';
+  reason?: 'client_ended' | 'hard_limit' | 'idle_timeout' | 'reconciled' | 'superseded_new_call';
+  durationSecondsOverride?: number;
 }
 
 let missingRecordingTablesCounter = 0;
@@ -62,7 +64,10 @@ export class CallService {
       });
     }
 
-    // 2. Sync to PostgreSQL calls table if not synthetic
+    // Store callMode on in-memory session when created
+    if (!existingMem && callMode) {
+      db.updateCallSession(callId, { callMode } as any);
+    }
     const isSynthetic = !SupabaseDb.isTestPool() && (userId.startsWith('usr_syn') || config.privacy.syntheticDataMode);
     const pool = isSynthetic ? null : SupabaseDb.getPool();
 
@@ -156,9 +161,10 @@ export class CallService {
   }
 
   /**
-   * Concludes a call session, marks status='completed', and triggers post-call extraction job.
+   * Concludes a call session, marks status='completed', triggers post-call extraction job,
+   * and atomically bills duration to SubscriptionService (once per callId).
    */
-  public static async endCall(params: EndCallParams): Promise<{ success: boolean; status: string }> {
+  public static async endCall(params: EndCallParams): Promise<{ success: boolean; status: string; durationSeconds?: number }> {
     const { callId, reason = 'client_ended' } = params;
     const memSession = db.getCallSession(callId);
     const userId = params.userId || memSession?.userId;
@@ -188,24 +194,39 @@ export class CallService {
     }
 
     const finalStatus = hasUserTurns ? 'completed' : 'abandoned';
+    const endedAtIso = memSession?.endedAt || new Date().toISOString();
+    let startedAtVal: Date | string | undefined = memSession?.startedAt;
+    let endedAtVal: Date | string | undefined = endedAtIso;
+    let callModeVal: string | undefined = (memSession as any)?.callMode;
 
     // Update in-memory session
     if (memSession) {
       db.updateCallSession(callId, {
         status: finalStatus as any,
-        endedAt: new Date().toISOString(),
+        endedAt: endedAtIso,
       });
     }
 
     if (pool && userId) {
       try {
-        // 1. Mark calls row status with ended_at
-        await pool.query(
+        // 1. Mark calls row status preserving first ended_at timestamp
+        const updRes = await pool.query(
           `UPDATE calls 
-           SET status = $1, ended_at = NOW(), updated_at = NOW() 
-           WHERE id = $2;`,
+           SET status = $1, ended_at = COALESCE(ended_at, NOW()), updated_at = NOW() 
+           WHERE id = $2
+           RETURNING started_at, ended_at;`,
           [finalStatus, callId]
         );
+        if (updRes.rows[0]) {
+          startedAtVal = updRes.rows[0].started_at || startedAtVal;
+          endedAtVal = updRes.rows[0].ended_at || endedAtVal;
+        }
+        const modeRow = await pool
+          .query(`SELECT call_mode FROM calls WHERE id = $1 LIMIT 1;`, [callId])
+          .catch(() => ({ rows: [] as any[] }));
+        if (modeRow.rows[0]?.call_mode) {
+          callModeVal = modeRow.rows[0].call_mode;
+        }
 
         // 2. Enqueue call extraction job ONLY if call actually completed with user turns
         if (finalStatus === 'completed') {
@@ -224,7 +245,92 @@ export class CallService {
       }
     }
 
-    return { success: true, status: finalStatus };
+    let billedDuration: number | undefined;
+    if (userId) {
+      const isOnboarding =
+        callModeVal === 'onboarding_new' || callModeVal === 'onboarding_resume';
+      const charge = await SubscriptionService.finalizeCallCharge({
+        callId,
+        userId,
+        isOnboarding,
+        startedAt: startedAtVal,
+        endedAt: endedAtVal,
+        durationSecondsOverride: params.durationSecondsOverride,
+        endReason: reason,
+      }).catch((err) => {
+        console.warn('[CallService] finalizeCallCharge warning:', err?.message);
+        return null;
+      });
+      if (charge) {
+        billedDuration = charge.durationSeconds;
+      }
+    }
+
+    return { success: true, status: finalStatus, durationSeconds: billedDuration };
+  }
+
+  /**
+   * Finalizes any prior un-ended call sessions for a user (e.g. abrupt drop before reconnect)
+   * using their last transcript activity so spent minutes cannot be evaded across dropped calls.
+   */
+  public static async finalizeOpenUserCalls(
+    userId: string,
+    excludeCallId?: string,
+    reason: 'reconciled' | 'superseded_new_call' = 'superseded_new_call'
+  ): Promise<void> {
+    if (!userId) return;
+    const nowMs = Date.now();
+    const isSynthetic = !SupabaseDb.isTestPool() && (userId.startsWith('usr_syn') || config.privacy.syntheticDataMode);
+    const pool = isSynthetic ? null : SupabaseDb.getPool();
+
+    for (const mem of (db as any).callSessions?.values?.() || []) {
+      if (
+        mem.userId === userId &&
+        mem.id !== excludeCallId &&
+        (mem.status === 'initiating' || mem.status === 'in_progress') &&
+        mem.startedAt
+      ) {
+        const startMs = new Date(mem.startedAt).getTime();
+        if (!isNaN(startMs) && nowMs - startMs >= 1000) {
+          const capDuration = Math.min(480, Math.max(0, Math.round((nowMs - startMs) / 1000)));
+          await this.endCall({
+            callId: mem.id,
+            userId,
+            reason,
+            durationSecondsOverride: capDuration,
+          });
+        }
+      }
+    }
+
+    if (!pool) return;
+    try {
+      const openRes = await pool.query(
+        `SELECT c.id, c.started_at, MAX(t.created_at) AS last_turn_at
+         FROM calls c
+         LEFT JOIN call_transcript_turns t ON t.call_id = c.id
+         WHERE c.user_id = $1
+           AND ($2::text IS NULL OR c.id <> $2)
+           AND c.status IN ('initiating', 'in_progress')
+           AND c.ended_at IS NULL
+         GROUP BY c.id, c.started_at;`,
+        [userId, excludeCallId || null]
+      );
+      for (const row of openRes.rows) {
+        const startMs = row.started_at ? new Date(row.started_at).getTime() : nowMs;
+        const lastTurnMs = row.last_turn_at ? new Date(row.last_turn_at).getTime() : 0;
+        const endMs = lastTurnMs > startMs ? Math.min(nowMs, lastTurnMs + 10_000) : Math.min(nowMs, startMs + 30_000);
+        const estDuration = Math.min(480, Math.max(0, Math.round((endMs - startMs) / 1000)));
+        await this.endCall({
+          callId: row.id,
+          userId,
+          reason,
+          durationSecondsOverride: estDuration,
+        });
+      }
+    } catch (err: any) {
+      console.warn('[CallService.finalizeOpenUserCalls] warning:', err?.message);
+    }
   }
 
   /**
@@ -280,22 +386,34 @@ export class CallService {
 
     try {
       const staleRes = await pool.query(
-        `SELECT c.id, c.user_id, COUNT(t.turn_index)::int AS user_turn_count
+        `SELECT c.id, c.user_id, c.started_at,
+                MAX(t.created_at) AS last_turn_at,
+                COUNT(CASE WHEN t.role = 'user' THEN 1 END)::int AS user_turn_count
          FROM calls c
-         LEFT JOIN call_transcript_turns t ON t.call_id = c.id AND t.role = 'user'
+         LEFT JOIN call_transcript_turns t ON t.call_id = c.id
          WHERE c.status IN ('initiating', 'in_progress')
            AND c.started_at < NOW() - ($1 || ' minutes')::interval
-         GROUP BY c.id, c.user_id;`,
+         GROUP BY c.id, c.user_id, c.started_at;`,
         [olderThanMinutes]
       );
 
       let reconciled = 0;
       for (const row of staleRes.rows) {
+        const startMs = row.started_at ? new Date(row.started_at).getTime() : Date.now();
+        const lastTurnMs = row.last_turn_at ? new Date(row.last_turn_at).getTime() : 0;
+        const estDuration = lastTurnMs > startMs
+          ? Math.min(480, Math.round((lastTurnMs + 10_000 - startMs) / 1000))
+          : 0;
         if (row.user_turn_count > 0) {
-          await this.endCall({ callId: row.id, userId: row.user_id, reason: 'reconciled' });
+          await this.endCall({
+            callId: row.id,
+            userId: row.user_id,
+            reason: 'reconciled',
+            durationSecondsOverride: estDuration,
+          });
         } else {
           await pool.query(
-            `UPDATE calls SET status = 'abandoned', ended_at = NOW(), updated_at = NOW() WHERE id = $1;`,
+            `UPDATE calls SET status = 'abandoned', ended_at = COALESCE(ended_at, NOW()), updated_at = NOW() WHERE id = $1;`,
             [row.id]
           );
         }

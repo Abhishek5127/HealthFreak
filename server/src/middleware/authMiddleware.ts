@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { getServerSupabase } from '../services/supabaseService.js';
 import { config } from '../config/index.js';
+import { SubscriptionService } from '../services/subscriptionService.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: any;
@@ -40,6 +41,9 @@ export async function authenticateSupabaseToken(
 
       req.user = data.user;
       req.userId = data.user.id;
+      if (data.user.email) {
+        SubscriptionService.cacheVerifiedUserEmail(data.user.id, data.user.email);
+      }
       return next();
     } catch (err: any) {
       res.status(401).json({

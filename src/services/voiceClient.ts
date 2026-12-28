@@ -21,6 +21,7 @@ import {
   cleanCoachReplyOnly,
 } from './aiChatService';
 import { syncService } from '../sync/syncService';
+import { LimitReachedPayload } from './billingService';
 
 export type VoiceConnectionStatus =
   | 'idle'
@@ -45,6 +46,7 @@ export interface VoiceSessionState {
   audioLevel: number;
   isHandsFree: boolean;
   signupIncomplete?: boolean;
+  limitReached?: LimitReachedPayload | null;
   callEndedByServer?: boolean;
   callMode?: string;
   onboardingProgress?: {
@@ -70,6 +72,7 @@ export class VoiceClientService {
   private isSynthetic: boolean = true;
   private hasAudioPermission: boolean = false;
   private signupIncomplete: boolean = false;
+  private limitReached: LimitReachedPayload | null = null;
   private callEndedByServer: boolean = false;
   private callMode: string = 'normal';
   private onboardingProgress: VoiceSessionState['onboardingProgress'] = null;
@@ -229,6 +232,7 @@ export class VoiceClientService {
       audioLevel: this.audioLevel,
       isHandsFree: this.isHandsFree,
       signupIncomplete: this.signupIncomplete,
+      limitReached: this.limitReached,
       callEndedByServer: this.callEndedByServer,
       callMode: this.callMode,
       onboardingProgress: this.onboardingProgress,
@@ -1024,6 +1028,15 @@ export class VoiceClientService {
         `[VoiceClient/Latency] turn_complete_ms=${completeLatencyMs} streamed=${Boolean(result.streamed)} server_metrics=${JSON.stringify(result.metrics || {})}`
       );
 
+      if ((result as any).limitReached) {
+        this.limitReached = (result as any).limitReached;
+        this.callEndedByServer = true;
+        this.errorMessage = this.limitReached?.message || 'Call minutes limit reached.';
+        this.isProcessingTurn = false;
+        this.endSession();
+        return;
+      }
+
       if (result.signupIncomplete) {
         this.signupIncomplete = true;
         this.errorMessage = 'Please complete your signup profile first.';
@@ -1497,7 +1510,16 @@ export class VoiceClientService {
           if (turnEpoch !== this.playbackEpoch || this.isDisconnected()) return;
           const totalMs = this.turnSpeechEndAt > 0 ? Date.now() - this.turnSpeechEndAt : 0;
           console.log(`[VoiceClient/Latency] speech_turn_complete_ms=${totalMs}`);
-          if (result.signupIncomplete) {
+          if ((result as any).limitReached) {
+        this.limitReached = (result as any).limitReached;
+        this.callEndedByServer = true;
+        this.errorMessage = this.limitReached?.message || 'Call minutes limit reached.';
+        this.isProcessingTurn = false;
+        this.endSession();
+        return;
+      }
+
+      if (result.signupIncomplete) {
             this.signupIncomplete = true;
             this.errorMessage = 'Please complete your signup profile first.';
             this.endSession();
@@ -1566,6 +1588,7 @@ export class VoiceClientService {
     this.status = 'connecting';
     this.errorMessage = null;
     this.signupIncomplete = false;
+    this.limitReached = null;
     this.callEndedByServer = false;
     this.callMode = 'normal';
     this.onboardingProgress = null;
@@ -1635,6 +1658,20 @@ export class VoiceClientService {
           this.isSynthetic = data.isSynthetic ?? true;
           if (data.callMode) this.callMode = data.callMode;
           if (data.onboardingProgress) this.onboardingProgress = data.onboardingProgress;
+        } else if (res.status === 402) {
+          const data = await res.json().catch(() => ({}));
+          this.limitReached = {
+            code: 'LIMIT_REACHED',
+            limitType: data.limitType || 'call_minutes',
+            resetsAt: data.resetsAt || null,
+            canFinishInChat: Boolean(data.canFinishInChat),
+            message: data.error || 'Call minutes limit reached.',
+            snapshot: data.snapshot,
+          };
+          this.errorMessage = this.limitReached.message;
+          this.callEndedByServer = true;
+          this.endSession();
+          return;
         } else if (res.status === 428) {
           const data = await res.json().catch(() => ({}));
           this.signupIncomplete = true;

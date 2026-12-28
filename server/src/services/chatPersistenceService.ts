@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { SupabaseDb } from '../db/supabaseClient.js';
 import { WorkoutPlanService } from '../exercises/workoutPlanService.js';
+import { SubscriptionService } from './subscriptionService.js';
 
 export type ChatSpeaker = 'user' | 'coach';
 
@@ -126,6 +127,9 @@ export class ChatPersistenceService {
         try {
           const { data } = await SupabaseDb.getClient().auth.getUser(token);
           if (data?.user?.id) {
+            if (data.user.email) {
+              SubscriptionService.cacheVerifiedUserEmail(data.user.id, data.user.email);
+            }
             return data.user.id;
           }
         } catch {}
