@@ -41,7 +41,7 @@ import { WaterTargetModal } from './components/WaterTargetModal';
 import { NutritionDetailModal } from './components/NutritionDetailModal';
 import { DailyProgressHeroCard } from './components/DailyProgressHeroCard';
 import { EnergyReadinessCard } from './components/EnergyReadinessCard';
-import { AppAvatar } from '../../components/common/AppAvatar';
+import { AnimatedStreakBadge } from './components/AnimatedStreakBadge';
 import { GlassButton } from '../../components/common/GlassButton';
 import { GlassCard } from '../../components/common/GlassCard';
 
@@ -283,23 +283,17 @@ export const DashboardScreen: React.FC = () => {
 
   return (
     <ScreenContainer scrollable={true}>
-      {/* 1. Header Section */}
+      {/* 1. Header Section (Logo + HealthFreak serif left; Upgrade + Notifications + Streak right) */}
       <View style={styles.headerRow}>
-        <Pressable
-          style={styles.avatarButton}
-          onPress={() => setActiveTab('profile')}
-        >
-          <AppAvatar
-            avatarId={userProfile.avatarUrl}
-            size={40}
-            borderWidth={1.5}
-            borderColor="#52C480"
+        <View style={styles.brandHeaderLeft}>
+          <Image
+            source={require('../../../assets/logo/HealthFreakLogoTransparent.png')}
+            style={styles.brandHeaderLogo}
+            resizeMode="contain"
           />
-        </Pressable>
-
-        <View style={[styles.greetingContainer, { flex: 1, minWidth: 0, marginRight: 8 }]}>
-          <Text style={styles.welcomeLabel} numberOfLines={1}>{userProfile.name?.trim() ? 'Welcome back' : 'Welcome to HealthFreak'}</Text>
-          {userProfile.name?.trim() ? <Text style={styles.userNameText} numberOfLines={1}>{userProfile.name}</Text> : null}
+          <Text style={styles.brandHeaderTitle} numberOfLines={1}>
+            HealthFreak
+          </Text>
         </View>
 
         <View style={styles.headerActions}>
@@ -326,13 +320,10 @@ export const DashboardScreen: React.FC = () => {
             <Bell size={18} color={Colors.textPrimary} />
           </Pressable>
 
-          <Pressable
-            style={styles.streakBadge}
+          <AnimatedStreakBadge
+            streakDays={userProfile.streakDays}
             onPress={() => setActiveTab('progress')}
-          >
-            <Crown size={15} color={Colors.streakCrown} fill={Colors.streakCrown} />
-            <Text style={styles.streakText}>{userProfile.streakDays}</Text>
-          </Pressable>
+          />
         </View>
       </View>
 
@@ -358,36 +349,6 @@ export const DashboardScreen: React.FC = () => {
         lastCheckInTime={userProfile.lastCheckInTime}
         onPress={() => setActiveModal('checkin')}
       />
-
-      {/* 3B. Plans & Usage Allowance Quick Card */}
-      <Pressable
-        onPress={() => openPaywall(null)}
-        style={styles.planBannerHomeCard}
-        accessibilityRole="button"
-        accessibilityLabel="Open Plans and Usage"
-      >
-        <View style={styles.planBannerLeft}>
-          <View style={styles.planBannerIconCircle}>
-            <Sparkles size={16} color="#FFD166" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.planBannerTitle}>
-              {usageSnapshot?.planTier && usageSnapshot.planTier !== 'free'
-                ? `${usageSnapshot.planTier.charAt(0).toUpperCase() + usageSnapshot.planTier.slice(1)} Plan`
-                : 'HealthFreak Membership'}
-            </Text>
-            <Text style={styles.planBannerSub} numberOfLines={1}>
-              {usageSnapshot
-                ? `${usageSnapshot.calls.remainingMinutes}m calls • ${usageSnapshot.scans.remainingToday}/${usageSnapshot.scans.limitPerDay} scans • ${usageSnapshot.chats.remainingToday}/${usageSnapshot.chats.limitPerDay} chats`
-                : 'View plans, Starter intro, top-up & remaining limits'}
-            </Text>
-          </View>
-        </View>
-        <View style={styles.planBannerCtaPill}>
-          <Text style={styles.planBannerCtaText}>Plans</Text>
-          <ChevronRight size={13} color="#08140C" />
-        </View>
-      </Pressable>
 
       {/* 6. DAILY NUTRITION & MACROS (COMPACT GLANCEABLE CARD) */}
       <View style={styles.compactNutritionHeaderRow}>
@@ -931,8 +892,30 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 16,
     paddingTop: 8,
+  },
+  brandHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+    minWidth: 0,
+    marginRight: 8,
+  },
+  brandHeaderLogo: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    flexShrink: 0,
+  },
+  brandHeaderTitle: {
+    color: Colors.textPrimary,
+    fontSize: Typography.fontSizes['2xl'],
+    fontFamily: Typography.fontFamilies.serif,
+    letterSpacing: Typography.letterSpacing.tight,
+    flexShrink: 1,
   },
   avatarButton: {
     marginRight: 12,

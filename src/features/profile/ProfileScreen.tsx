@@ -285,15 +285,15 @@ export const ProfileScreen: React.FC = () => {
               <View style={[styles.bannerIconBox, { backgroundColor: 'rgba(122, 230, 158, 0.14)', borderColor: 'rgba(122, 230, 158, 0.35)' }]}>
                 <Sparkles size={18} color="#7AE69E" strokeWidth={2.2} />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={styles.bannerTitleRow}>
-                  <Text style={styles.bannerTitleSerif}>
+                  <Text style={styles.bannerTitleSerif} numberOfLines={1}>
                     {usageSnapshot?.planTier && usageSnapshot.planTier !== 'free'
                       ? `${usageSnapshot.planTier.charAt(0).toUpperCase() + usageSnapshot.planTier.slice(1)} Plan`
                       : 'Membership & Plans'}
                   </Text>
                   <View style={styles.moodMicroChip}>
-                    <Text style={styles.moodMicroText}>
+                    <Text style={styles.moodMicroText} numberOfLines={1}>
                       {usageSnapshot
                         ? `${usageSnapshot.calls.remainingMinutes}m calls • ${usageSnapshot.scans.remainingToday} scans`
                         : 'Manage'}
@@ -329,7 +329,7 @@ export const ProfileScreen: React.FC = () => {
             ]}
           >
             <View style={styles.cardTopMetaRow}>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.cardSerifHeading}>{userProfile.language}</Text>
                 <Text style={styles.cardMutedCopy}>
                   Preferred response tone for chat, guidance &amp; voice calls
@@ -463,12 +463,12 @@ export const ProfileScreen: React.FC = () => {
               <View style={[styles.bannerIconBox, { backgroundColor: 'rgba(234, 214, 111, 0.14)', borderColor: 'rgba(234, 214, 111, 0.32)' }]}>
                 <Sparkles size={18} color="#EAD66F" strokeWidth={2.2} />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={styles.bannerTitleRow}>
-                  <Text style={styles.bannerTitleSerif}>Energy &amp; Mood Check-In</Text>
+                  <Text style={styles.bannerTitleSerif} numberOfLines={1}>Energy &amp; Mood Check-In</Text>
                   <View style={styles.moodMicroChip}>
                     <HeartPulse size={10} color="#7AE69E" />
-                    <Text style={styles.moodMicroText}>{userProfile.currentMood}</Text>
+                    <Text style={styles.moodMicroText} numberOfLines={1}>{userProfile.currentMood}</Text>
                   </View>
                 </View>
                 <Text style={styles.bannerSubtitle} numberOfLines={1}>
@@ -815,6 +815,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(122, 230, 158, 0.28)',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   languagePillTrack: {
     flexDirection: 'row',
@@ -925,13 +926,16 @@ const styles = StyleSheet.create({
   bannerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 6,
+    rowGap: 4,
   },
   bannerTitleSerif: {
     fontFamily: Typography.fontFamilies.instrumentSerif,
-    fontSize: 21,
-    lineHeight: 24,
+    fontSize: 20,
+    lineHeight: 23,
     color: '#F4F2EC',
+    flexShrink: 1,
   },
   moodMicroChip: {
     flexDirection: 'row',
@@ -941,6 +945,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 8,
     paddingVertical: 2,
+    flexShrink: 0,
   },
   moodMicroText: {
     fontFamily: Typography.fontFamilies.sansSemiBold,
@@ -961,6 +966,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(201, 217, 202, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
 
   // Privacy & Logout

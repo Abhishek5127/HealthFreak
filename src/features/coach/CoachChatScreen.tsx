@@ -1115,30 +1115,16 @@ export const CoachChatScreen: React.FC = () => {
               resizeMode="contain"
             />
           </View>
-          <View>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <View style={styles.coachNameRow}>
-              <Text style={styles.coachName}>Coach Mack</Text>
+              <Text style={styles.coachName} numberOfLines={1}>Coach Mack</Text>
               <View style={styles.activeDot} />
             </View>
-            <Text style={styles.coachStatus}>HealthFreak AI Partner</Text>
+            <Text style={styles.coachStatus} numberOfLines={1}>HealthFreak AI Partner</Text>
           </View>
         </View>
 
         <View style={styles.headerRightActions}>
-          <Pressable
-            onPress={() => openPaywall(null)}
-            style={styles.plansMiniPill}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel="View Plans and Usage"
-          >
-            <Sparkles size={12} color="#FFD166" />
-            <Text style={styles.plansMiniPillText}>
-              {usageSnapshot?.planTier && usageSnapshot.planTier !== 'free'
-                ? usageSnapshot.planTier.toUpperCase()
-                : 'Plans'}
-            </Text>
-          </Pressable>
           <GlassButton
             title="Schedule"
             titleColor="#7AE69E"
@@ -1314,7 +1300,10 @@ const styles = StyleSheet.create({
   coachHeaderProfile: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+    marginRight: 8,
   },
   coachAvatar: {
     width: 44,
@@ -1357,22 +1346,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  plansMiniPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(242, 100, 48, 0.16)',
-    borderColor: 'rgba(242, 100, 48, 0.5)',
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-  },
-  plansMiniPillText: {
-    color: '#FFD166',
-    fontSize: 11,
-    fontFamily: Typography.fontFamilies.sansBold,
+    flexShrink: 0,
+    marginRight: 4,
   },
   callButton: {
     width: 36,
