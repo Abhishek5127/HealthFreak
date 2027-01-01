@@ -17,7 +17,8 @@
           "fetch",
           "processing"
         ]
-      }
+      },
+      "bitcode": false
     },
     "android": {
       "package": "com.healthfreak.app",
@@ -42,7 +43,13 @@
         "android.permission.VIBRATE",
         "android.permission.WAKE_LOCK",
         "android.permission.CAMERA",
-        "com.android.vending.BILLING"
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "com.android.vending.BILLING",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.INTERNET",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.BLUETOOTH"
       ]
     },
     "web": {
@@ -128,12 +135,19 @@
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc",
       "./plugins/withMavenCentralMirror.js",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow HealthFreak to map running courses and track your outdoor run distance and pace.",
+          "isAndroidForegroundServiceEnabled": false
+        }
+      ],
       "expo-iap"
     ],
-    "owner": "decade5127",
+    "owner": "aryan-182006s-team",
     "extra": {
       "eas": {
-        "projectId": "795b6406-b121-4e16-9d07-0fba0525956e"
+        "projectId": "0eab0ffd-9305-451f-8708-157f0991132a"
       }
     }
   }

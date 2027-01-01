@@ -7,7 +7,9 @@ const healthMemoryStore_js_1 = require("../db/healthMemoryStore.js");
 const sessionService_js_1 = require("../onboarding/sessionService.js");
 const exerciseLibraryService_js_1 = require("./exerciseLibraryService.js");
 const curated3dIds_js_1 = require("./curated3dIds.js");
+const routinePlanStoreService_js_1 = require("../services/routinePlanStoreService.js");
 const workoutSlots_config_js_1 = require("./workoutSlots.config.js");
+const memSavedWorkouts = new Map();
 const MEDIA_BUCKET = 'exercise-media';
 const SIGNED_THUMB_TTL = 3600;
 const MAIN_LIFT_PIN_DAYS = 28;
@@ -1552,6 +1554,12 @@ class WorkoutPlanService {
                 },
             };
         }
+        // Archive older uncompleted pending plans for this user so newly generated workouts cleanly replace old ones
+        await pool
+            .query(`UPDATE public.workout_activities
+         SET status = 'archived', updated_at = NOW()
+         WHERE user_id = $1 AND status = 'pending';`, [params.userId])
+            .catch(() => { });
         const insertRes = await pool.query(`INSERT INTO public.workout_activities (
          user_id, title, subtitle, location, goal,
          total_duration_min, estimated_calories, safety_summary,
@@ -1810,7 +1818,14 @@ class WorkoutPlanService {
                 await pool.query(`UPDATE public.workout_activities SET status = 'archived' WHERE id = $1::uuid AND user_id = $2`, [activity.id, userId]).catch(() => { });
             }
         }
-        const workoutOverride = {
+        const workoutOverride = this.toRoutineWorkoutOverride(activity);
+        return {
+            workoutOverride,
+            ...(persistAsTodayWorkout ? { workoutActivity: activity } : {}),
+        };
+    }
+    static toRoutineWorkoutOverride(activity) {
+        return {
             id: activity.id || `wko_${Date.now()}`,
             planName: activity.title || 'Custom Routine',
             primaryFocus: (activity.poolStats?.focusKeys || []).join(' & ') ||
@@ -1836,10 +1851,300 @@ class WorkoutPlanService {
             })),
             updatedAt: new Date().toISOString(),
         };
-        return {
+    }
+    /**
+     * Ensures today's Daily Routine Plan stays synchronized whenever a workout is generated via
+     * Coach Chat or LiveKit Voice Call so old routine overrides never shadow newly created workouts.
+     */
+    static async syncGeneratedWorkoutToTodayRoutine(userId, activity, todayIso, reason) {
+        const workoutOverride = this.toRoutineWorkoutOverride(activity);
+        return routinePlanStoreService_js_1.RoutinePlanStoreService.saveDailyWorkoutOverride({
+            userId,
+            localDate: todayIso,
+            todayIso,
             workoutOverride,
-            ...(persistAsTodayWorkout ? { workoutActivity: activity } : {}),
+            reason: reason || activity.title,
+            source: 'ai_coach',
+        });
+    }
+    static async addExerciseToRoutineWorkout(params) {
+        routinePlanStoreService_js_1.RoutinePlanStoreService.assertEditablePlanDate(params.targetDateIso, params.todayIso);
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        if (!pool) {
+            throw new Error('Database pool unavailable');
+        }
+        const exRes = await pool.query(`SELECT id, source_id, name, body_part, target_muscle, secondary_muscles,
+              equipment, location, position, exercise_type, met_estimate,
+              default_sets, default_reps, default_duration_sec, rest_sec,
+              instructions_en, instructions_hi, steps_en, steps_hi,
+              caution_areas, thumb_path, gif_path, attribution
+       FROM public.exercises
+       WHERE (id::text = $1 OR source_id = $1) AND is_active = TRUE
+       LIMIT 1;`, [params.exerciseIdOrSourceId]);
+        const picked = exRes.rows[0];
+        if (!picked) {
+            throw new Error('Exercise not found in catalog');
+        }
+        const dailyExisting = await routinePlanStoreService_js_1.RoutinePlanStoreService.getDailyRoutinePlan(params.userId, params.targetDateIso);
+        let baseOverride = dailyExisting?.workout_override || params.existingOverride;
+        let latestAct = null;
+        if (params.targetDateIso === params.todayIso) {
+            const recent = await this.getUserWorkoutActivities(params.userId, 1);
+            latestAct = recent[0] || null;
+            if (!baseOverride && latestAct) {
+                baseOverride = this.toRoutineWorkoutOverride(latestAct);
+            }
+        }
+        const constraints = await this.resolveConstraints(params.userId, '');
+        const prescription = (0, workoutSlots_config_js_1.computePrescriptionForSlot)({
+            goal: constraints.goal,
+            mood: constraints.mood,
+            role: 'isolation',
+            exerciseType: picked.exercise_type,
+            defaultSets: picked.default_sets,
+            defaultReps: picked.default_reps,
+            defaultDurationSec: picked.default_duration_sec,
+            isPregnant: constraints.isPregnant,
+            conservativeMode: constraints.conservativeMode,
+            clearancePending: constraints.clearancePending,
+        });
+        const thumbPathClean = curated3dIds_js_1.ALLOWED_3D_SOURCE_IDS.has(String(picked.source_id || ''))
+            ? `previews/${picked.source_id}.jpg`
+            : String(picked.thumb_path || '').replace(/^\/+/, '');
+        const thumbMap = await signThumbnailsBatch(thumbPathClean ? [thumbPathClean] : []);
+        const addedStep = {
+            exerciseId: picked.id,
+            sourceId: picked.source_id,
+            name: picked.name,
+            bodyPart: picked.body_part,
+            targetMuscle: picked.target_muscle,
+            secondaryMuscles: Array.isArray(picked.secondary_muscles) ? picked.secondary_muscles : [],
+            equipment: picked.equipment,
+            location: picked.location,
+            position: picked.position,
+            sets: prescription.sets,
+            reps: prescription.reps,
+            durationSeconds: prescription.durationSeconds,
+            restSeconds: prescription.restSeconds,
+            metEstimate: Number(picked.met_estimate || 3.8),
+            instructionsEn: picked.instructions_en || '',
+            instructionsHi: picked.instructions_hi || '',
+            stepsEn: Array.isArray(picked.steps_en) ? picked.steps_en : [],
+            stepsHi: Array.isArray(picked.steps_hi) ? picked.steps_hi : [],
+            cautionAreas: Array.isArray(picked.caution_areas) ? picked.caution_areas : [],
+            thumbPath: thumbPathClean,
+            gifPath: picked.gif_path || '',
+            thumbUrl: thumbMap.get(thumbPathClean) || null,
+            attribution: picked.attribution || '© Gym visual — https://gymvisual.com/',
+            whyChosen: `Added by you • ${picked.target_muscle}`,
+            slotKey: 'custom_added',
+            slotLabel: 'Custom Addition',
+            isMainLift: false,
+            targetIntensity: prescription.targetIntensity,
         };
+        const existingExercises = Array.isArray(baseOverride?.exercises)
+            ? baseOverride.exercises
+            : [];
+        const alreadyPresent = existingExercises.some((ex) => (ex.exerciseId && ex.exerciseId === addedStep.exerciseId) ||
+            (ex.sourceId && ex.sourceId === addedStep.sourceId));
+        const nextOverrideExercises = alreadyPresent
+            ? existingExercises
+            : [
+                ...existingExercises,
+                {
+                    exerciseId: addedStep.exerciseId,
+                    sourceId: addedStep.sourceId,
+                    name: addedStep.name,
+                    targetMuscle: addedStep.targetMuscle,
+                    muscle_group: addedStep.targetMuscle,
+                    sets: addedStep.sets,
+                    reps: addedStep.reps,
+                    durationSeconds: addedStep.durationSeconds,
+                    restSeconds: addedStep.restSeconds,
+                    instructions: addedStep.instructionsEn || addedStep.whyChosen,
+                    thumbPath: addedStep.thumbPath,
+                    thumbUrl: addedStep.thumbUrl,
+                    whyChosen: addedStep.whyChosen,
+                },
+            ];
+        const perExMins = nextOverrideExercises.length * 5;
+        const nextOverride = {
+            id: baseOverride?.id || `wko_custom_${Date.now()}`,
+            planName: baseOverride?.planName || 'Custom Routine',
+            primaryFocus: baseOverride?.primaryFocus || picked.target_muscle || 'Strength',
+            location: baseOverride?.location || constraints.location || 'home',
+            durationMin: Math.max(10, perExMins),
+            estimatedCalories: Math.max(60, Math.round(perExMins * 6.5)),
+            exercises: nextOverrideExercises,
+            updatedAt: new Date().toISOString(),
+        };
+        const dailyPlanRow = await routinePlanStoreService_js_1.RoutinePlanStoreService.saveDailyWorkoutOverride({
+            userId: params.userId,
+            localDate: params.targetDateIso,
+            todayIso: params.todayIso,
+            workoutOverride: nextOverride,
+            reason: `Added ${picked.name}`,
+            source: 'user_custom',
+        });
+        let updatedWorkoutActivity;
+        if (params.targetDateIso === params.todayIso && latestAct?.id) {
+            const actExercises = [...(latestAct.exercises || [])];
+            if (!actExercises.some((e) => e.exerciseId === addedStep.exerciseId || e.sourceId === addedStep.sourceId)) {
+                actExercises.push(addedStep);
+            }
+            const { totalDurationMin, estimatedCalories } = this.computeSessionTotals(actExercises, constraints.weightKg);
+            await pool
+                .query(`UPDATE public.workout_activities
+           SET exercises = $1::jsonb, total_duration_min = $2, estimated_calories = $3, updated_at = NOW()
+           WHERE id = $4::uuid AND user_id = $5;`, [JSON.stringify(actExercises), totalDurationMin, estimatedCalories, latestAct.id, params.userId])
+                .catch(() => { });
+            updatedWorkoutActivity = {
+                ...latestAct,
+                exercises: actExercises,
+                totalDurationMin,
+                estimatedCalories,
+            };
+        }
+        return {
+            dailyPlanRow,
+            ...(updatedWorkoutActivity ? { workoutActivity: updatedWorkoutActivity } : {}),
+        };
+    }
+    static async removeExerciseFromRoutineWorkout(params) {
+        routinePlanStoreService_js_1.RoutinePlanStoreService.assertEditablePlanDate(params.targetDateIso, params.todayIso);
+        const existing = await routinePlanStoreService_js_1.RoutinePlanStoreService.getDailyRoutinePlan(params.userId, params.targetDateIso);
+        const baseOverride = existing?.workout_override;
+        if (!baseOverride || !Array.isArray(baseOverride.exercises)) {
+            throw new Error('No editable workout found for this date');
+        }
+        const filtered = baseOverride.exercises.filter((ex) => ex.exerciseId !== params.exerciseIdOrSourceId &&
+            ex.sourceId !== params.exerciseIdOrSourceId &&
+            ex.id !== params.exerciseIdOrSourceId);
+        if (filtered.length === 0) {
+            throw new Error('Workout must keep at least 1 exercise');
+        }
+        const nextOverride = {
+            ...baseOverride,
+            durationMin: Math.max(8, filtered.length * 5),
+            exercises: filtered,
+            updatedAt: new Date().toISOString(),
+        };
+        const dailyPlanRow = await routinePlanStoreService_js_1.RoutinePlanStoreService.saveDailyWorkoutOverride({
+            userId: params.userId,
+            localDate: params.targetDateIso,
+            todayIso: params.todayIso,
+            workoutOverride: nextOverride,
+            reason: 'Customized workout exercises',
+            source: 'user_custom',
+        });
+        if (params.targetDateIso === params.todayIso) {
+            const pool = supabaseClient_js_1.SupabaseDb.getPool();
+            const recent = await this.getUserWorkoutActivities(params.userId, 1);
+            if (pool && recent[0]?.id) {
+                const nextActEx = recent[0].exercises.filter((ex) => ex.exerciseId !== params.exerciseIdOrSourceId &&
+                    ex.sourceId !== params.exerciseIdOrSourceId);
+                if (nextActEx.length > 0) {
+                    await pool
+                        .query(`UPDATE public.workout_activities SET exercises = $1::jsonb, updated_at = NOW() WHERE id = $2::uuid AND user_id = $3;`, [JSON.stringify(nextActEx), recent[0].id, params.userId])
+                        .catch(() => { });
+                }
+            }
+        }
+        return { dailyPlanRow };
+    }
+    static async listSavedWorkouts(userId) {
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        if (pool) {
+            try {
+                const res = await pool.query(`SELECT value FROM public.profile_facts WHERE id = $1 LIMIT 1;`, [`fact_${userId}_saved_workouts`]);
+                const raw = res.rows[0]?.value;
+                const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                if (Array.isArray(parsed?.items)) {
+                    memSavedWorkouts.set(userId, parsed.items);
+                    return parsed.items;
+                }
+            }
+            catch { }
+        }
+        return memSavedWorkouts.get(userId) || [];
+    }
+    static async saveWorkoutBookmark(params) {
+        const current = await this.listSavedWorkouts(params.userId);
+        const cleanName = String(params.workout.title || params.workout.planName || 'Saved Workout').trim();
+        const nowIso = new Date().toISOString();
+        const bookmark = {
+            id: params.workout.id || `saved_wk_${Date.now()}`,
+            title: cleanName,
+            planName: cleanName,
+            primaryFocus: String(params.workout.primaryFocus || 'Custom Split').trim(),
+            location: params.workout.location === 'gym' ? 'gym' : 'home',
+            durationMin: Number(params.workout.durationMin || Math.max(15, params.workout.exercises.length * 5)),
+            estimatedCalories: Number(params.workout.estimatedCalories || Math.max(80, params.workout.exercises.length * 32)),
+            exercises: params.workout.exercises || [],
+            createdAt: nowIso,
+            savedAt: nowIso,
+        };
+        const deduped = current.filter((item) => item.id !== bookmark.id &&
+            String(item.title || item.planName || '')
+                .toLowerCase()
+                .trim() !== cleanName.toLowerCase());
+        const next = [bookmark, ...deduped].slice(0, 24);
+        memSavedWorkouts.set(params.userId, next);
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        if (pool) {
+            await pool
+                .query(`INSERT INTO profiles (id, height_cm, created_at, updated_at)
+           VALUES ($1, NULL, NOW(), NOW())
+           ON CONFLICT (id) DO NOTHING;`, [params.userId])
+                .catch(() => { });
+            await pool
+                .query(`INSERT INTO profile_facts (
+             id, user_id, category, key, value, confidence, verification_status, created_at, updated_at
+           ) VALUES ($1, $2, 'routine', 'saved_workouts', $3, 1.0, 'user_reported', NOW(), NOW())
+           ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();`, [`fact_${params.userId}_saved_workouts`, params.userId, JSON.stringify({ items: next })])
+                .catch(() => { });
+        }
+        return next;
+    }
+    static async deleteSavedWorkout(userId, savedId) {
+        const current = await this.listSavedWorkouts(userId);
+        const next = current.filter((item) => item.id !== savedId);
+        memSavedWorkouts.set(userId, next);
+        const pool = supabaseClient_js_1.SupabaseDb.getPool();
+        if (pool) {
+            await pool
+                .query(`UPDATE profile_facts SET value = $1, updated_at = NOW() WHERE id = $2;`, [JSON.stringify({ items: next }), `fact_${userId}_saved_workouts`])
+                .catch(() => { });
+        }
+        return next;
+    }
+    static async applySavedWorkoutToDate(params) {
+        routinePlanStoreService_js_1.RoutinePlanStoreService.assertEditablePlanDate(params.targetDateIso, params.todayIso);
+        const saved = await this.listSavedWorkouts(params.userId);
+        const target = saved.find((s) => s.id === params.savedId);
+        if (!target) {
+            throw new Error('Saved workout not found');
+        }
+        const resolvedTitle = String(target.title || target.planName || 'Saved Workout');
+        const override = {
+            id: `wko_saved_${Date.now()}`,
+            planName: resolvedTitle,
+            primaryFocus: target.primaryFocus,
+            location: target.location,
+            durationMin: target.durationMin,
+            estimatedCalories: target.estimatedCalories,
+            exercises: target.exercises,
+            updatedAt: new Date().toISOString(),
+        };
+        const dailyPlanRow = await routinePlanStoreService_js_1.RoutinePlanStoreService.saveDailyWorkoutOverride({
+            userId: params.userId,
+            localDate: params.targetDateIso,
+            todayIso: params.todayIso,
+            workoutOverride: override,
+            reason: `Applied saved workout: ${resolvedTitle}`,
+            source: 'user_saved',
+        });
+        return { dailyPlanRow };
     }
     /**
      * Progressively increases strength/intensity of an existing workout or generates a higher-intensity one (#7).

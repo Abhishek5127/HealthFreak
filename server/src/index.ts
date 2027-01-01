@@ -20,6 +20,7 @@ import { AICallScheduler } from './queue/aiCallScheduler.js';
 import { VoiceAgentProcess } from './services/voiceAgentProcess.js';
 import { coachRouter } from './routes/coachRoutes.js';
 import { billingRouter } from './routes/billingRoutes.js';
+import { mapsRouter } from './routes/mapsRoutes.js';
 import { CallService } from './services/callService.js';
 import { PROMPT_VERSION } from './config/version.js';
 import { SupabaseDb } from './db/supabaseClient.js';
@@ -350,6 +351,9 @@ app.use('/api/coach', coachRouter);
 
 // Google Play Billing, Quotas & RTDN Routes
 app.use('/api/billing', billingRouter);
+
+// High-Accuracy Maps, Tiles & Geocoding Routes
+app.use('/api/maps', mapsRouter);
 
 // OAuth Callback Bridge for Supabase Redirects
 app.get('/auth/callback', (req, res) => {

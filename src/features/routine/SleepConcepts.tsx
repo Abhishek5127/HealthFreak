@@ -575,7 +575,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingTop: 15,
-    paddingHorizontal: 16,
+    paddingLeft: 16,
+    paddingRight: 58,
   },
   badgeRow: {
     flexDirection: 'row',

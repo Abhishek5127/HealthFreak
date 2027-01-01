@@ -946,6 +946,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
+    paddingRight: 44,
   },
   expandedHeaderRow: {
     flexDirection: 'row',

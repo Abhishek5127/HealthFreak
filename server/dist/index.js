@@ -27,6 +27,7 @@ const aiCallScheduler_js_1 = require("./queue/aiCallScheduler.js");
 const voiceAgentProcess_js_1 = require("./services/voiceAgentProcess.js");
 const coachRoutes_js_1 = require("./routes/coachRoutes.js");
 const billingRoutes_js_1 = require("./routes/billingRoutes.js");
+const mapsRoutes_js_1 = require("./routes/mapsRoutes.js");
 const callService_js_1 = require("./services/callService.js");
 const version_js_1 = require("./config/version.js");
 const supabaseClient_js_1 = require("./db/supabaseClient.js");
@@ -321,6 +322,8 @@ app.use('/api/routine', routineRoutes_js_1.routineRouter);
 app.use('/api/coach', coachRoutes_js_1.coachRouter);
 // Google Play Billing, Quotas & RTDN Routes
 app.use('/api/billing', billingRoutes_js_1.billingRouter);
+// High-Accuracy Maps, Tiles & Geocoding Routes
+app.use('/api/maps', mapsRoutes_js_1.mapsRouter);
 // OAuth Callback Bridge for Supabase Redirects
 app.get('/auth/callback', (req, res) => {
     res.send(`

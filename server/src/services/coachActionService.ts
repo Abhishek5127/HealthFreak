@@ -18,6 +18,7 @@ import {
 export interface RoutinePatchPayload {
   todayIso?: string;
   dailyPlans?: Record<string, RoutineDailyPlanRow>;
+  weightLogs?: Record<string, number>;
   stepsByDate?: Record<string, { steps: number; caloriesBurned: number; activeMinutes: number }>;
   caffeineByDate?: Record<string, Array<{ id: string; label: string; mg: number; calories?: number; loggedAtIso: string }>>;
   profile?: {
@@ -70,6 +71,8 @@ export interface CoachActionExecutionResult {
   waterPrompt?: WaterClarificationPrompt;
   profileUpdatePrompt?: ProfileUpdatePrompt;
   loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+  loggedWeight?: { weightKg: number; localDate: string };
+  loggedWorkout?: { exerciseName: string; durationMinutes: number; caloriesBurned?: number; localDate?: string };
   removedMeal?: { id: string; mealName: string; consumptionDate: string; calories: number };
   routineSyncNeeded?: boolean;
   routinePatch?: RoutinePatchPayload;
@@ -656,7 +659,10 @@ export class CoachActionService {
       | 'track_period'
       | 'update_skin_type'
       | 'switch_diet_profile'
-      | 'update_profile';
+      | 'update_profile'
+      | 'log_weight'
+      | 'log_caffeine'
+      | 'log_completed_workout';
     targetDateHint?: string;
     slot?: MealSlotKey | 'full_day';
     mergeItems?: boolean;
@@ -676,6 +682,12 @@ export class CoachActionService {
     replacementFood?: string;
     skinType?: string;
     confirmProfileSwitch?: boolean;
+    weightKg?: number;
+    caffeineLabel?: string;
+    caffeineMg?: number;
+    caffeineCalories?: number;
+    exerciseName?: string;
+    durationMinutes?: number;
   }): Promise<CoachActionExecutionResult> {
     const tz = await RoutinePlanStoreService.resolveUserTimezone(params.userId);
     const todayIso = BulkSyncService.getTodayInTimezone(tz);
@@ -684,14 +696,17 @@ export class CoachActionService {
       todayIso,
       params.actionType === 'remove_logged_meal' ||
         params.actionType === 'log_distance_steps' ||
-        params.actionType === 'track_period'
+        params.actionType === 'track_period' ||
+        params.actionType === 'log_weight' ||
+        params.actionType === 'log_caffeine' ||
+        params.actionType === 'log_completed_workout'
     );
 
     try {
       switch (params.actionType) {
         case 'update_workout': {
           RoutinePlanStoreService.assertEditablePlanDate(targetDateIso, todayIso);
-          const { workoutOverride } =
+          const { workoutOverride, workoutActivity } =
             await WorkoutPlanService.generateRoutineWorkoutPayload({
               userId: params.userId,
               focusPrompt: params.details || 'balanced workout',
@@ -709,6 +724,7 @@ export class CoachActionService {
           return {
             handled: true,
             routineSyncNeeded: true,
+            ...(targetDateIso === todayIso && workoutActivity ? { workoutActivity } : {}),
             routinePatch: {
               todayIso,
               dailyPlans: { [targetDateIso]: savedWorkoutRow },
@@ -730,7 +746,7 @@ export class CoachActionService {
             params.userId,
             targetDateIso
           );
-          const { workoutOverride, boostSummary } =
+          const { workoutOverride, workoutActivity, boostSummary } =
             await WorkoutPlanService.boostWorkoutIntensity({
               userId: params.userId,
               existingOverride: existingDaily?.workout_override,
@@ -746,6 +762,7 @@ export class CoachActionService {
           return {
             handled: true,
             routineSyncNeeded: true,
+            ...(targetDateIso === todayIso && workoutActivity ? { workoutActivity } : {}),
             routinePatch: {
               todayIso,
               dailyPlans: { [targetDateIso]: savedBoostRow },
@@ -1326,6 +1343,147 @@ export class CoachActionService {
           };
         }
 
+        case 'log_weight': {
+          const weightVal = Number(params.weightKg || 0);
+          if (!Number.isFinite(weightVal) || weightVal < 25 || weightVal > 300) {
+            return {
+              handled: true,
+              promptDirective: `\n[WEIGHT INPUT NEEDED]: Ask user gently for a valid weight in kg (25–300 kg).`,
+              customStyleRule: `2. Ask in 1 short sentence what weight in kg they would like to log.`,
+            };
+          }
+          const savedW = await RoutinePlanStoreService.logWeightForDate(
+            params.userId,
+            targetDateIso,
+            weightVal,
+            'ai_coach'
+          );
+          return {
+            handled: true,
+            routineSyncNeeded: true,
+            loggedWeight: savedW,
+            routinePatch: {
+              todayIso,
+              weightLogs: { [savedW.localDate]: savedW.weightKg },
+            },
+            actionLink: {
+              type: 'check_routine',
+              label: 'View Weight Graph',
+              targetDateIso: savedW.localDate,
+              cardKind: 'weight_1',
+            },
+            promptDirective: `\n[WEIGHT LOGGED TO DATABASE]: Saved ${savedW.weightKg} kg on ${savedW.localDate} in Weight Tracker & profile.`,
+            customStyleRule: `2. Confirm warmly in 1 short sentence that you logged ${savedW.weightKg} kg for ${savedW.localDate === todayIso ? 'today' : savedW.localDate} inside Weight Tracker.`,
+          };
+        }
+
+        case 'log_caffeine': {
+          const label = (params.caffeineLabel || 'Coffee').trim();
+          const mg = Math.max(15, Math.min(450, Math.round(Number(params.caffeineMg || 120))));
+          const cals = Math.max(0, Math.min(400, Math.round(Number(params.caffeineCalories ?? 15))));
+          const nowIso = new Date().toISOString();
+          const entry = await RoutinePlanStoreService.logCaffeineForDate({
+            userId: params.userId,
+            localDate: targetDateIso,
+            label,
+            mg,
+            calories: cals,
+            source: 'ai_coach',
+            loggedAtIso: targetDateIso === todayIso ? nowIso : `${targetDateIso}T10:00:00.000Z`,
+          });
+          const pool = SupabaseDb.getPool();
+          if (pool && cals > 0) {
+            await pool
+              .query(
+                `INSERT INTO public.daily_health_snapshots (user_id, local_date, calories_in, synced_at, updated_at)
+                 VALUES ($1, $2, $3, NOW(), NOW())
+                 ON CONFLICT (user_id, local_date) DO UPDATE SET
+                   calories_in = COALESCE(daily_health_snapshots.calories_in, 0) + EXCLUDED.calories_in,
+                   synced_at = NOW(), updated_at = NOW();`,
+                [params.userId, targetDateIso, cals]
+              )
+              .catch(() => {});
+          }
+          const recentCaf = await RoutinePlanStoreService.getRoutineSyncState(params.userId, todayIso, 7, 1, tz).catch(() => null);
+          const dateList = recentCaf?.caffeineByDate?.[targetDateIso] || [
+            { id: entry.id, label: entry.label, mg: entry.mg, calories: entry.calories, loggedAtIso: entry.loggedAtIso },
+          ];
+          return {
+            handled: true,
+            routineSyncNeeded: true,
+            routinePatch: {
+              todayIso,
+              caffeineByDate: { [targetDateIso]: dateList },
+            },
+            actionLink: {
+              type: 'check_routine',
+              label: 'Check Caffeine Clock',
+              targetDateIso,
+              cardKind: 'metabolic_2',
+            },
+            promptDirective: `\n[CAFFEINE LOGGED]: Logged ${label} (${mg}mg caffeine, ~${cals} kcal) on ${targetDateIso} in Caffeine Clock.`,
+            customStyleRule: `2. Confirm concisely in 1-2 short sentences that you logged ${label} (${mg}mg caffeine) in their Caffeine Clock for ${targetDateIso === todayIso ? 'today' : targetDateIso}.`,
+          };
+        }
+
+        case 'log_completed_workout': {
+          const exName = (params.exerciseName || 'Workout session').trim().slice(0, 120);
+          const duration = Math.max(5, Math.min(240, Math.round(Number(params.durationMinutes || 25))));
+          const addedCalories = Math.round(duration * 7);
+          const pool = SupabaseDb.getPool();
+          if (pool) {
+            await RoutinePlanStoreService.ensureProfileExists(pool, params.userId);
+            const logId = `act_chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+            await pool
+              .query(
+                `INSERT INTO activity_logs (id, user_id, local_date, activity_type, duration_minutes, intensity, calories_burned, notes, completed_at)
+                 VALUES ($1, $2, $3, $4, $5, 'moderate', $6, 'Logged via Coach Mack chat', NOW());`,
+                [logId, params.userId, targetDateIso, exName, duration, addedCalories]
+              )
+              .catch(() => {});
+            await pool
+              .query(
+                `INSERT INTO daily_health_snapshots (user_id, local_date, active_minutes, workouts_done, plan_day_completed, source, synced_at, updated_at)
+                 VALUES ($1, $2, $3, 1, TRUE, 'coach_chat', NOW(), NOW())
+                 ON CONFLICT (user_id, local_date) DO UPDATE SET
+                   active_minutes = COALESCE(daily_health_snapshots.active_minutes, 0) + EXCLUDED.active_minutes,
+                   workouts_done = COALESCE(daily_health_snapshots.workouts_done, 0) + 1,
+                   plan_day_completed = TRUE,
+                   synced_at = NOW(), updated_at = NOW();`,
+                [params.userId, targetDateIso, duration]
+              )
+              .catch(() => {});
+            if (targetDateIso === todayIso) {
+              await pool
+                .query(
+                  `UPDATE public.workout_activities SET status = 'completed', completed_at = NOW(), updated_at = NOW()
+                   WHERE id = (SELECT id FROM public.workout_activities WHERE user_id = $1 AND status = 'pending' ORDER BY created_at DESC LIMIT 1);`,
+                  [params.userId]
+                )
+                .catch(() => {});
+            }
+          }
+          CoachContextService.invalidateUserCache(params.userId);
+          return {
+            handled: true,
+            routineSyncNeeded: true,
+            loggedWorkout: {
+              exerciseName: exName,
+              durationMinutes: duration,
+              caloriesBurned: addedCalories,
+              localDate: targetDateIso,
+            },
+            actionLink: {
+              type: 'check_routine',
+              label: 'View Workout Card',
+              targetDateIso,
+              cardKind: 'workout',
+            },
+            promptDirective: `\n[COMPLETED WORKOUT LOGGED]: Saved ${duration} min ${exName} (~${addedCalories} kcal) on ${targetDateIso}.`,
+            customStyleRule: `2. Celebrate warmly in 1-2 short sentences confirming you logged ${duration} min of ${exName} (~${addedCalories} kcal burned) for ${targetDateIso === todayIso ? 'today' : targetDateIso}.`,
+          };
+        }
+
         case 'update_profile': {
           pendingDietSwitches.delete(params.userId);
           const updatedProf = await RoutinePlanStoreService.updateUserProfileAttributes(params.userId, {
@@ -1598,12 +1756,68 @@ export class CoachActionService {
       });
     }
 
-    // 5. Multi-day coffee backfill (#15)
+    // 5. Multi-day coffee backfill (#15) OR single coffee/caffeine entry today
     if (/\b(?:been\s+)?(?:drinking|having|taking)\s+(?:\d+\s*(?:cups?\s+of\s+)?)?coffee\b.{0,30}\b(?:last\s+week|past\s+week|all\s+week|this\s+week|7\s*days|pichle\s+hafte)/i.test(lower)) {
       return this.executeRoutineMutation({
         userId: params.userId,
         actionType: 'backfill_coffee_week',
         details: msg,
+      });
+    }
+
+    const singleCafMatch = lower.match(/\b(?:i\s+)?(?:just\s+|already\s+|had|drank|finished|log|add|record|piya)\b.{0,28}\b(\d+(?:\.\d+)?)?\s*(?:cups?\s+of\s+|shots?\s+of\s+|cans?\s+of\s+|glasses?\s+of\s+)?(black coffee|espresso|cold coffee|latte|cappuccino|coffee|green tea|matcha|chai|tea|energy drink|pre[- ]?workout)\b/i);
+    if (singleCafMatch && !/\b(breakfast|lunch|dinner|roti|dal|rice|egg|paneer|oats|poha)\b/i.test(lower)) {
+      const cafQty = Math.max(1, Math.min(4, parseFloat(singleCafMatch[1] || '1') || 1));
+      const drinkName = singleCafMatch[2];
+      const isBlackOrEspresso = /black coffee|espresso|pre[- ]?workout/i.test(drinkName);
+      const isTea = /tea|chai|matcha/i.test(drinkName);
+      const baseMg = isTea ? 45 : /pre[- ]?workout|energy/i.test(drinkName) ? 160 : 110;
+      const baseKcal = isBlackOrEspresso ? 5 : /latte|cappuccino|cold coffee/i.test(drinkName) ? 110 : isTea ? 30 : 25;
+      return this.executeRoutineMutation({
+        userId: params.userId,
+        actionType: 'log_caffeine',
+        targetDateHint: dateHint,
+        caffeineLabel: drinkName.replace(/\b\w/g, (c) => c.toUpperCase()),
+        caffeineMg: Math.round(baseMg * cafQty),
+        caffeineCalories: Math.round(baseKcal * cafQty),
+      });
+    }
+
+    // 5b. Weight logging ("my weight is 71.5 kg", "log my weight 68 kg", "weighed 72 kg today")
+    const weightLogMatch = lower.match(/\b(?:my\s+(?:current\s+)?weight\s+(?:is|was|today\s+is)|weighed(?:\s+myself)?(?:\s+at)?|(?:log|update|record|save|set)\s+(?:my\s+)?(?:today'?s?\s+)?weight(?:\s+(?:as|to|at))?)\s*(?:is\s+|was\s+|to\s+|at\s+)?(\d{2,3}(?:\.\d+)?)\s*(kg|kgs|kilograms?|lbs?|pounds?)?\b/i);
+    if (weightLogMatch && !/\b(how\s+much|target|goal|want\s+to\s+(?:reach|lose|gain))\b/i.test(lower)) {
+      const rawW = parseFloat(weightLogMatch[1]);
+      const isLbs = Boolean(weightLogMatch[2] && /lb|pound/i.test(weightLogMatch[2]));
+      const kg = isLbs ? Math.round((rawW / 2.20462) * 10) / 10 : rawW;
+      if (Number.isFinite(kg) && kg >= 25 && kg <= 300) {
+        return this.executeRoutineMutation({
+          userId: params.userId,
+          actionType: 'log_weight',
+          targetDateHint: dateHint,
+          weightKg: kg,
+        });
+      }
+    }
+
+    // 5c. Completed workout logging in Text Chat ("I did 30 min pushups / leg workout / gym", "finished my workout")
+    const completedWorkoutMatch =
+      /\b(?:i\s+)?(?:just\s+|already\s+)?(?:did|finished|completed|done(?:\s+with)?|worked\s+out|logged)\b.{0,35}\b(workout|exercise|training|pushups?|pullups?|squats?|planks?|running|jogging|cycling|swimming|yoga|cardio|hiit|gym|leg\s+day|chest\s+day|back\s+day|abs)\b/i.test(lower) &&
+      !/\b(plan|change|update|modify|make|set|suggest|recommend|create|build|generate|tomorrow|tmrw|next)\b/i.test(lower);
+    if (completedWorkoutMatch) {
+      const durMatch = lower.match(/\b(\d{1,3})\s*(?:mins?|minutes?|m|hrs?|hours?)\b/i);
+      let mins = 25;
+      if (durMatch) {
+        const val = parseInt(durMatch[1], 10);
+        mins = /hr|hour/i.test(durMatch[0]) ? val * 60 : val;
+      }
+      const exMatch = lower.match(/\b(workout|pushups?|pullups?|squats?|planks?|running|jogging|cycling|swimming|yoga|cardio|hiit|gym|leg\s+day|chest\s+day|back\s+day|abs)\b/i);
+      const exLabel = exMatch ? exMatch[1].replace(/\b\w/g, (c) => c.toUpperCase()) : 'Workout Session';
+      return this.executeRoutineMutation({
+        userId: params.userId,
+        actionType: 'log_completed_workout',
+        targetDateHint: dateHint,
+        exerciseName: exLabel,
+        durationMinutes: mins,
       });
     }
 

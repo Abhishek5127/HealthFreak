@@ -364,7 +364,8 @@ interface AppContextType {
   applyExternallyLoggedMeal: (meal: MealAnalysisResult) => void;
   applyExternallyLoggedSleep: (loggedSleep: LoggedSleepPayload) => Promise<void>;
   applyExternallyLoggedWater: (payload: { addedMl?: number; totalWaterMl?: number; localDate?: string }) => void;
-  applyExternallyLoggedWorkout: (payload: { exerciseName: string; durationMinutes: number; caloriesBurned?: number }) => void;
+  applyExternallyLoggedWeight: (payload: { weightKg: number; localDate?: string }) => void;
+  applyExternallyLoggedWorkout: (payload: { exerciseName: string; durationMinutes: number; caloriesBurned?: number; localDate?: string }) => void;
   applyExternallyRemovedMeal: (mealId: string) => void;
 
   // Live Pedometer & Physical Activity
@@ -719,28 +720,86 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [waterTargetMl]
   );
 
-  const applyExternallyLoggedWorkout = useCallback(
-    (payload: { exerciseName: string; durationMinutes: number; caloriesBurned?: number }) => {
-      if (!payload?.exerciseName) return;
-      const loggedItem: DailyActivityItem = {
-        id: `activity_logged_${Date.now()}`,
-        title: payload.exerciseName,
-        category: 'movement',
-        description: `Completed ${payload.durationMinutes || 20} min session via Coach Mack`,
-        iconName: 'dumbbell',
-        duration: `${payload.durationMinutes || 20} min`,
-        calories: payload.caloriesBurned || Math.round((payload.durationMinutes || 20) * 7),
-        completed: true,
-        time: 'Done',
-        tags: ['Logged', 'Workout'],
-      };
-      setActivities((prev) => {
-        const next = [loggedItem, ...prev.filter((a) => a.id !== loggedItem.id)];
-        setMetrics(computeProgressMetrics(pedometerService.getState().steps, next));
-        return next;
+  const applyExternallyLoggedWeight = useCallback(
+    (payload: { weightKg: number; localDate?: string }) => {
+      const raw = Number(payload?.weightKg || 0);
+      if (!Number.isFinite(raw) || raw < 25 || raw > 300) return;
+      const cleanWeight = +raw.toFixed(1);
+      const localDate = payload?.localDate || getLocalDateString();
+      const today = getLocalDateString();
+      const activeId = userProfileState.id || authProfile?.id;
+
+      if (localDate === today) {
+        setUserProfileState((prev) => {
+          const updatedAssessment = prev.surveyAssessment
+            ? { ...prev.surveyAssessment, currentWeightKg: cleanWeight }
+            : undefined;
+          const next = {
+            ...prev,
+            ...(updatedAssessment ? { surveyAssessment: updatedAssessment } : {}),
+          };
+          expoSecureStoreAdapter.setItem('HEALTHFREAK_USER_PROFILE', JSON.stringify(next)).catch(() => {});
+          if (updatedAssessment && activeId) {
+            expoSecureStoreAdapter
+              .setItem(`HEALTHFREAK_SURVEY_ASSESSMENT_${activeId}`, JSON.stringify(updatedAssessment))
+              .catch(() => {});
+          }
+          return next;
+        });
+        pedometerService.setUserBiometrics(
+          userProfileState.surveyAssessment?.heightCm,
+          cleanWeight,
+          userProfileState.surveyAssessment?.gender
+        );
+      }
+
+      routineSyncClient.applyOptimisticRoutinePatch({
+        weightLogs: { [localDate]: cleanWeight },
       });
     },
-    []
+    [authProfile?.id, userProfileState.id, userProfileState.surveyAssessment?.gender, userProfileState.surveyAssessment?.heightCm]
+  );
+
+  const applyExternallyLoggedWorkout = useCallback(
+    (payload: { exerciseName: string; durationMinutes: number; caloriesBurned?: number; localDate?: string }) => {
+      if (!payload?.exerciseName) return;
+      const today = getLocalDateString();
+      const targetDate = payload?.localDate || today;
+      const normalizedTitle = payload.exerciseName.trim().toLowerCase();
+
+      if (targetDate === today) {
+        const loggedItem: DailyActivityItem = {
+          id: `activity_logged_${normalizedTitle.replace(/[^a-z0-9]+/g, '_').slice(0, 32)}_${today}`,
+          title: payload.exerciseName,
+          category: 'movement',
+          description: `Completed ${payload.durationMinutes || 20} min session via Coach Mack`,
+          iconName: 'dumbbell',
+          duration: `${payload.durationMinutes || 20} min`,
+          calories: payload.caloriesBurned || Math.round((payload.durationMinutes || 20) * 7),
+          completed: true,
+          time: 'Done',
+          tags: ['Logged', 'Workout'],
+        };
+        setActivities((prev) => {
+          const filtered = prev.filter(
+            (a) => !(a.id === loggedItem.id || (a.category === 'movement' && a.title.trim().toLowerCase() === normalizedTitle && a.completed))
+          );
+          const next = [loggedItem, ...filtered];
+          setMetrics(computeProgressMetrics(pedometerService.getState().steps, next));
+          return next;
+        });
+        streakService.evaluateTaskCompletion(true).then((newStreak) => {
+          setUserProfileState((prev) => {
+            const next = { ...prev, streakDays: newStreak };
+            expoSecureStoreAdapter.setItem('HEALTHFREAK_USER_PROFILE', JSON.stringify(next)).catch(() => {});
+            return next;
+          });
+          updateProfileState?.({ streakDays: newStreak });
+        });
+      }
+      refreshRoutineSyncState().catch(() => {});
+    },
+    [refreshRoutineSyncState, updateProfileState]
   );
 
   const syncHydratedProfile = useCallback(
@@ -1456,6 +1515,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const openWorkoutActivity = useCallback((workout: WorkoutActivityData, autoLaunch = true) => {
     const { session, item } = workoutToSessionAndItem(workout);
+    setLatestWorkoutActivity(workout);
     setFeaturedWorkout(session);
     setActivities((prev) => {
       const filtered = prev.filter((a) => a.category !== 'movement' || a.id === item.id);
@@ -1488,6 +1548,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updated = prev.map((act) => (act.id === itemId ? { ...act, completed: true } : act));
         setMetrics(computeProgressMetrics(pedometerService.getState().steps, updated));
         return updated;
+      });
+      streakService.evaluateTaskCompletion(true).then((newStreak) => {
+        updateUserProfile({ streakDays: newStreak });
       });
       syncService.recordHabitToggle(itemId, true, today).catch(() => {});
       fetchWithAuth(`${getBackendBaseUrl()}/api/health/habit`, {
@@ -1860,23 +1923,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [applyMasterPlanToState, buildActivitiesFromMasterPlan, triggerHaptic]
   );
 
-  // Listen for live LiveKit voice events (workout_activity and plan_draft generated during calls)
+  // Listen for live LiveKit voice events (workout_activity, plan_draft, weight/workout logs, and routine sync)
   useEffect(() => {
     const unsub = livekitVoiceClient.onDataEvent((event) => {
       if (event.type === 'workout_activity' && event.workoutActivity) {
         setLatestWorkoutActivity(event.workoutActivity);
         openWorkoutActivity(event.workoutActivity, false);
+        refreshRoutineSyncState().catch(() => {});
       } else if (event.type === 'plan_draft') {
         if (event.plan?.planDetails) {
           applyMasterPlanToState(event.plan.planDetails, event.workoutActivity || null);
         }
+        fetchActivePlan().catch(() => {});
+      } else if (event.type === 'logged_weight' && event.weight) {
+        applyExternallyLoggedWeight({
+          weightKg: Number(event.weight.weightKg || event.weight.weight_kg || 0),
+          localDate: event.weight.localDate,
+        });
+      } else if (event.type === 'routine_sync_updated') {
+        refreshRoutineSyncState().catch(() => {});
         fetchActivePlan().catch(() => {});
       }
     });
     return () => {
       unsub();
     };
-  }, [applyMasterPlanToState, fetchActivePlan, openWorkoutActivity]);
+  }, [applyExternallyLoggedWeight, applyMasterPlanToState, fetchActivePlan, openWorkoutActivity, refreshRoutineSyncState]);
 
   // One-time startup initialization (migrations, keep-alive, chat & meals restore)
   useEffect(() => {
@@ -2718,8 +2790,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       setMetrics(computeProgressMetrics(pedometerState.steps, updated));
 
-      // Daily streak evaluation: all daily routine tasks completed
-      const allCompleted = updated.length > 0 && updated.every((a) => a.completed);
+      // Daily streak evaluation: movement routine tasks completed (don't block on un-toggleable meal items)
+      const movementTasks = updated.filter((a) => a.category === 'movement');
+      const allCompleted =
+        movementTasks.length > 0
+          ? movementTasks.every((a) => a.completed)
+          : updated.length > 0 && updated.every((a) => a.completed);
       streakService.evaluateTaskCompletion(allCompleted).then((newStreak) => {
         updateUserProfile({ streakDays: newStreak });
       });
@@ -2857,6 +2933,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (res.loggedWater) {
             applyExternallyLoggedWater(res.loggedWater);
           }
+          if (res.loggedWeight) {
+            applyExternallyLoggedWeight(res.loggedWeight);
+          }
+          if (res.loggedWorkout) {
+            applyExternallyLoggedWorkout(res.loggedWorkout);
+          }
           if (res.removedMeal?.id) {
             applyExternallyRemovedMeal(res.removedMeal.id);
           }
@@ -2988,6 +3070,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
             if (directRes.loggedWater) {
               applyExternallyLoggedWater(directRes.loggedWater);
+            }
+            if (directRes.loggedWeight) {
+              applyExternallyLoggedWeight(directRes.loggedWeight);
+            }
+            if (directRes.loggedWorkout) {
+              applyExternallyLoggedWorkout(directRes.loggedWorkout);
             }
             if (directRes.removedMeal?.id) {
               applyExternallyRemovedMeal(directRes.removedMeal.id);
@@ -3948,6 +4036,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyExternallyLoggedMeal,
         applyExternallyLoggedSleep,
         applyExternallyLoggedWater,
+        applyExternallyLoggedWeight,
         applyExternallyLoggedWorkout,
         applyExternallyRemovedMeal,
         pedometerState,

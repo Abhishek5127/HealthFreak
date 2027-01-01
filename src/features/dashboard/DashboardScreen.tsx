@@ -5,20 +5,19 @@ import {
   Text,
   StyleSheet,
   Pressable,
+  Platform,
+  useWindowDimensions,
 } from 'react-native';
 import {
   Bell,
-  Crown,
   Footprints,
   Flame,
-  Clock,
   Dumbbell,
   Sparkles,
   Zap,
   ChevronRight,
   Droplet,
   Heart,
-  Check,
   Activity,
 } from 'lucide-react-native';
 import { useApp } from '../../state/AppContext';
@@ -32,8 +31,6 @@ import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';
 import { ScreenContainer } from '../../components/common/ScreenContainer';
 import { SectionHeader } from '../../components/common/SectionHeader';
-import { ProgressMetricCard } from '../../components/cards/ProgressMetricCard';
-import { StepCounterCard } from '../activity/components/StepCounterCard';
 import { usePedometer } from '../activity/hooks/usePedometer';
 import { WaterBottleWidget } from './components/WaterBottleWidget';
 import { SleepWidget } from './components/SleepWidget';
@@ -43,12 +40,11 @@ import { DailyProgressHeroCard } from './components/DailyProgressHeroCard';
 import { EnergyReadinessCard } from './components/EnergyReadinessCard';
 import { AnimatedStreakBadge } from './components/AnimatedStreakBadge';
 import { GlassButton } from '../../components/common/GlassButton';
-import { GlassCard } from '../../components/common/GlassCard';
+import { HomeRunMapSection } from '../running/components/HomeRunMapSection';
 
 export const DashboardScreen: React.FC = () => {
   const {
     userProfile,
-    metrics,
     activities,
     setActiveModal,
     setActiveTab,
@@ -72,10 +68,26 @@ export const DashboardScreen: React.FC = () => {
     openPaywall,
   } = useApp();
 
+  const { width: windowWidth } = useWindowDimensions();
   const [showWaterTargetModal, setShowWaterTargetModal] = useState<boolean>(false);
   const [showNutritionModal, setShowNutritionModal] = useState<boolean>(false);
   const [clearancePending, setClearancePending] = useState<boolean>(false);
+  const [headerActionsWidth, setHeaderActionsWidth] = useState<number>(176);
+  const [brandSlotWidth, setBrandSlotWidth] = useState<number>(0);
   const foodScanUri = useMediaUri('food_scan.card', RemoteAssets.foodScan);
+
+  const HEADER_LEFT_OFFSET_PX = 6;
+  const INSTRUMENT_WIDTH_FACTOR = 5.1;
+  const fallbackSlotWidth = Math.max(
+    96,
+    windowWidth - Spacing.layout.screenPadding * 2 - headerActionsWidth - 6
+  );
+  const resolvedBrandSlotWidth = brandSlotWidth > 0 ? brandSlotWidth : fallbackSlotWidth;
+  const availableBrandTextWidth = Math.max(76, resolvedBrandSlotWidth - HEADER_LEFT_OFFSET_PX);
+  const fittedBrandFontSize = Math.max(
+    14,
+    Math.min(30, Math.floor(availableBrandTextWidth / INSTRUMENT_WIDTH_FACTOR))
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -98,17 +110,9 @@ export const DashboardScreen: React.FC = () => {
   const {
     todaySteps,
     stepGoal,
-    distanceMeters,
     caloriesBurned,
     activeMinutes,
     idleMinutesToday,
-    currentIdleMinutes,
-    batteryOptimizationIgnored,
-    permissionStatus,
-    isAvailable,
-    isTracking,
-    requestPermissions,
-    requestBatteryOptimizationExemption,
   } = usePedometer();
 
   // Focus workout for Today's Highlight
@@ -116,10 +120,6 @@ export const DashboardScreen: React.FC = () => {
     activities.find((a) => a.category === 'movement' && !a.completed) ||
     activities.find((a) => a.category === 'movement') ||
     activities[0];
-
-  // Skincare AM/PM checklist state
-  const [skincareMorningDone, setSkincareMorningDone] = useState<boolean>(false);
-  const [skincareEveningDone, setSkincareEveningDone] = useState<boolean>(false);
 
   // Survey assessment data
   const assessment = userProfile.surveyAssessment;
@@ -283,20 +283,46 @@ export const DashboardScreen: React.FC = () => {
 
   return (
     <ScreenContainer scrollable={true}>
-      {/* 1. Header Section (Logo + HealthFreak serif left; Upgrade + Notifications + Streak right) */}
+      {/* 1. Header Section (HealthFreak Instrument Serif left; Upgrade + Notifications + Streak right) */}
       <View style={styles.headerRow}>
-        <View style={styles.brandHeaderLeft}>
-          <Image
-            source={require('../../../assets/logo/HealthFreakLogoTransparent.png')}
-            style={styles.brandHeaderLogo}
-            resizeMode="contain"
-          />
-          <Text style={styles.brandHeaderTitle} numberOfLines={1}>
+        <View
+          style={styles.brandHeaderLeft}
+          onLayout={(e) => {
+            const w = Math.floor(e.nativeEvent.layout.width);
+            if (w > 0 && Math.abs(w - brandSlotWidth) > 1) {
+              setBrandSlotWidth(w);
+            }
+          }}
+        >
+          <Text
+            style={[
+              styles.brandHeaderTitle,
+              {
+                fontSize: fittedBrandFontSize,
+                lineHeight: Math.round(fittedBrandFontSize * 1.24),
+              },
+              Platform.OS === 'web'
+                ? ({ whiteSpace: 'nowrap', textOverflow: 'clip', overflow: 'visible' } as any)
+                : null,
+            ]}
+            numberOfLines={Platform.OS === 'web' ? undefined : 1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.5}
+            maxFontSizeMultiplier={1.15}
+          >
             HealthFreak
           </Text>
         </View>
 
-        <View style={styles.headerActions}>
+        <View
+          style={styles.headerActions}
+          onLayout={(e) => {
+            const w = Math.ceil(e.nativeEvent.layout.width);
+            if (w > 0 && Math.abs(w - headerActionsWidth) > 1) {
+              setHeaderActionsWidth(w);
+            }
+          }}
+        >
           <Pressable
             style={styles.upgradeHeaderPill}
             onPress={() => openPaywall(null)}
@@ -304,7 +330,7 @@ export const DashboardScreen: React.FC = () => {
             accessibilityRole="button"
             accessibilityLabel="Plans and Upgrade"
           >
-            <Sparkles size={13} color="#FFD166" />
+            <Sparkles size={12} color="#FFD166" />
             <Text style={styles.upgradeHeaderPillText}>
               {usageSnapshot?.planTier && usageSnapshot.planTier !== 'free'
                 ? usageSnapshot.planTier.toUpperCase()
@@ -317,7 +343,7 @@ export const DashboardScreen: React.FC = () => {
             onPress={() => setActiveTab('coach')}
             hitSlop={8}
           >
-            <Bell size={18} color={Colors.textPrimary} />
+            <Bell size={16} color={Colors.textPrimary} />
           </Pressable>
 
           <AnimatedStreakBadge
@@ -535,72 +561,6 @@ export const DashboardScreen: React.FC = () => {
         </View>
       )}
 
-      {(currentGoal === 'acne_control' || currentGoal === 'skincare_glow') && (() => {
-        const skinDoneCount = (skincareMorningDone ? 1 : 0) + (skincareEveningDone ? 1 : 0);
-        const skinPct = Math.round((skinDoneCount / 2) * 100);
-        return (
-          <GlassCard
-            accentColor="#7AE69E"
-            borderRadius={24}
-            style={styles.dermalGlassWrap}
-            contentStyle={styles.dermalGlassInner}
-          >
-            {/* Header matching Daily Water Bottle */}
-            <View style={styles.dermalHeader}>
-              <View style={styles.dermalIconBadge}>
-                <Sparkles size={16} color="#7AE69E" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.dermalEyebrow}>DERMAL PROTOCOL</Text>
-                <Text style={styles.dermalTitle}>Anti-Acne Routine</Text>
-              </View>
-              <View style={styles.dermalCountPill}>
-                <Text style={styles.dermalCountText}>{skinDoneCount}/2 Done</Text>
-              </View>
-            </View>
-
-            {/* Hero Progress Row matching Daily Progress / Water Bottle */}
-            <View style={styles.dermalHeroRow}>
-              <Text style={styles.dermalPctText}>{skinPct}%</Text>
-              <Text style={styles.dermalPctLabel}>daily routine completed</Text>
-            </View>
-
-            <View style={styles.dermalTrack}>
-              <View style={[styles.dermalFill, { width: `${skinPct}%` }]} />
-            </View>
-
-            {/* Compact 2-step AM / PM checklist */}
-            <View style={styles.dermalStepsRow}>
-              <Pressable
-                style={[styles.dermalStepBtn, skincareMorningDone && styles.dermalStepBtnDone]}
-                onPress={() => setSkincareMorningDone(!skincareMorningDone)}
-              >
-                <View style={[styles.dermalCheck, skincareMorningDone && styles.dermalCheckDone]}>
-                  {skincareMorningDone && <Check size={12} color="#0F1812" strokeWidth={3} />}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.dermalStepTitle}>☀️ AM Cleanse</Text>
-                  <Text style={styles.dermalStepSub}>BHA + SPF 50+</Text>
-                </View>
-              </Pressable>
-
-              <Pressable
-                style={[styles.dermalStepBtn, skincareEveningDone && styles.dermalStepBtnDone]}
-                onPress={() => setSkincareEveningDone(!skincareEveningDone)}
-              >
-                <View style={[styles.dermalCheck, skincareEveningDone && styles.dermalCheckDone]}>
-                  {skincareEveningDone && <Check size={12} color="#0F1812" strokeWidth={3} />}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.dermalStepTitle}>🌙 PM Barrier</Text>
-                  <Text style={styles.dermalStepSub}>Cleanse + Ceramide</Text>
-                </View>
-              </Pressable>
-            </View>
-          </GlassCard>
-        );
-      })()}
-
       {/* 8. INTERACTIVE DAILY HYDRATION WIDGET & SMILING BOTTLE */}
       <WaterBottleWidget
         waterLoggedMl={waterLoggedMl}
@@ -734,51 +694,8 @@ export const DashboardScreen: React.FC = () => {
         </View>
       </View>
 
-      {/* 9. Your Progress Section */}
-      <SectionHeader
-        title="Your progress"
-        actionText="Detailed stats"
-        onActionPress={() => setActiveModal('activity_detail')}
-      />
-
-      {/* Native Hardware Step Counter & Live Pedometer Card */}
-      <StepCounterCard
-        todaySteps={todaySteps}
-        stepGoal={stepGoal}
-        distanceMeters={distanceMeters}
-        caloriesBurned={caloriesBurned}
-        activeMinutes={activeMinutes}
-        idleMinutesToday={idleMinutesToday}
-        currentIdleMinutes={currentIdleMinutes}
-        batteryOptimizationIgnored={batteryOptimizationIgnored}
-        permissionStatus={permissionStatus}
-        isAvailable={isAvailable}
-        isTracking={isTracking}
-        onPress={() => setActiveModal('activity_detail')}
-        onRequestPermission={requestPermissions}
-        onRequestBatteryOptimization={requestBatteryOptimizationExemption}
-      />
-
-      <View style={styles.progressCardsRow}>
-        {metrics.map((metric) => {
-          let IconComponent = Footprints;
-          if (metric.id === 'calories') IconComponent = Flame;
-          if (metric.id === 'activity') IconComponent = Clock;
-
-          return (
-            <ProgressMetricCard
-              key={metric.id}
-              title={metric.title}
-              value={metric.value}
-              unit={metric.unit}
-              percentage={metric.percentage}
-              color={metric.color}
-              icon={<IconComponent size={18} color={metric.color} />}
-              onPress={() => setActiveModal('activity_detail')}
-            />
-          );
-        })}
-      </View>
+      {/* 9. Strava-Style Course & Live GPS Run Map Section */}
+      <HomeRunMapSection />
 
       {/* 10. Today's Focus Workout */}
       <SectionHeader
@@ -893,29 +810,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 16,
+    marginBottom: 14,
     paddingTop: 8,
+    gap: 6,
   },
   brandHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    flexShrink: 1,
+    flex: 1,
     minWidth: 0,
-    marginRight: 8,
-  },
-  brandHeaderLogo: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    flexShrink: 0,
+    paddingLeft: 6,
+    paddingVertical: 2,
   },
   brandHeaderTitle: {
     color: Colors.textPrimary,
-    fontSize: Typography.fontSizes['2xl'],
-    fontFamily: Typography.fontFamilies.serif,
-    letterSpacing: Typography.letterSpacing.tight,
-    flexShrink: 1,
+    fontFamily: Typography.fontFamilies.instrumentSerif,
+    letterSpacing: -0.2,
+    includeFontPadding: false,
+    flexShrink: 0,
   },
   avatarButton: {
     marginRight: 12,
@@ -945,12 +857,13 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 0,
   },
   iconCircleButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: '#1E2320',
     alignItems: 'center',
     justifyContent: 'center',
@@ -976,17 +889,17 @@ const styles = StyleSheet.create({
   upgradeHeaderPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     backgroundColor: 'rgba(242, 100, 48, 0.16)',
     borderRadius: Spacing.borderRadius.round,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
     borderWidth: 1,
     borderColor: 'rgba(242, 100, 48, 0.55)',
   },
   upgradeHeaderPillText: {
     color: '#FFD166',
-    fontSize: Typography.fontSizes.xs,
+    fontSize: 11,
     fontFamily: Typography.fontFamilies.sansBold,
   },
   planBannerHomeCard: {
@@ -1761,124 +1674,5 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansMedium,
     fontSize: 10,
     color: Colors.textPrimary,
-  },
-  dermalGlassWrap: {
-    marginBottom: 16,
-  },
-  dermalGlassInner: {
-    padding: 16,
-  },
-  dermalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 14,
-  },
-  dermalIconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(122, 230, 158, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(122, 230, 158, 0.30)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dermalEyebrow: {
-    color: '#7AE69E',
-    fontSize: 10,
-    fontFamily: Typography.fontFamilies.sansBold,
-    letterSpacing: 0.8,
-  },
-  dermalTitle: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontFamily: Typography.fontFamilies.instrumentSerif,
-    marginTop: 1,
-  },
-  dermalCountPill: {
-    backgroundColor: 'rgba(122, 230, 158, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(122, 230, 158, 0.30)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  dermalCountText: {
-    color: '#7AE69E',
-    fontSize: 11,
-    fontFamily: Typography.fontFamilies.sansBold,
-  },
-  dermalHeroRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-    marginBottom: 8,
-  },
-  dermalPctText: {
-    color: '#FFFFFF',
-    fontSize: 32,
-    fontFamily: Typography.fontFamilies.instrumentSerif,
-  },
-  dermalPctLabel: {
-    color: Colors.textSecondary,
-    fontSize: 12,
-    fontFamily: Typography.fontFamilies.sansMedium,
-  },
-  dermalTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    overflow: 'hidden',
-    marginBottom: 14,
-  },
-  dermalFill: {
-    height: '100%',
-    borderRadius: 3,
-    backgroundColor: '#7AE69E',
-  },
-  dermalStepsRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  dermalStepBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    backgroundColor: '#19211C',
-    borderRadius: 14,
-    paddingHorizontal: 11,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: '#27332B',
-  },
-  dermalStepBtnDone: {
-    backgroundColor: 'rgba(122, 230, 158, 0.14)',
-    borderColor: 'rgba(122, 230, 158, 0.42)',
-  },
-  dermalCheck: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#485A4E',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dermalCheckDone: {
-    backgroundColor: '#7AE69E',
-    borderColor: '#7AE69E',
-  },
-  dermalStepTitle: {
-    color: '#FFFFFF',
-    fontSize: 12.5,
-    fontFamily: Typography.fontFamilies.sansBold,
-  },
-  dermalStepSub: {
-    color: Colors.textSecondary,
-    fontSize: 10.5,
-    fontFamily: Typography.fontFamilies.sansMedium,
-    marginTop: 1,
   },
 });

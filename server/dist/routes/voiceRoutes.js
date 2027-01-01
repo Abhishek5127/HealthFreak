@@ -44,6 +44,26 @@ function getGeminiClient() {
     return geminiClient;
 }
 exports.voiceRouter = (0, express_1.Router)();
+async function syncWorkoutToTodayRoutinePatch(userId, generatedWorkout, reason, tzOverride) {
+    if (!userId || !generatedWorkout || !Array.isArray(generatedWorkout.exercises) || generatedWorkout.exercises.length === 0) {
+        return null;
+    }
+    try {
+        const tz = await routinePlanStoreService_js_1.RoutinePlanStoreService.resolveUserTimezone(userId, typeof tzOverride === 'string' ? tzOverride : undefined);
+        const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
+        const syncedRow = await workoutPlanService_js_1.WorkoutPlanService.syncGeneratedWorkoutToTodayRoutine(userId, generatedWorkout, todayIso, reason || generatedWorkout.title);
+        return {
+            todayIso,
+            dailyPlans: {
+                [todayIso]: syncedRow,
+            },
+        };
+    }
+    catch (err) {
+        console.warn('[VoiceRoutes] Non-fatal workout routine sync warning:', err?.message);
+        return null;
+    }
+}
 function buildVoiceRouteCoachInput(params) {
     const { healthContext, userName, conditions = [], activityContext, cleanHistory, exerciseCatalog, wrapUpRequired, } = params;
     const lastUserTurn = [...cleanHistory].reverse().find((h) => h.role === 'user')?.content;
@@ -1302,6 +1322,9 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     const openerAllowed = openerBudget_js_1.OpenerBudget.isOpenerAllowed(sessionKey);
     const recentOpeners = state.lastOpenerUsed ? `"${state.lastOpenerUsed}"` : 'none';
     const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(coachAction?.workoutActivity || generatedWorkout, message);
+    const generatedWorkoutSyncPromise = !coachAction && generatedWorkout?.exercises?.length && effectiveUserId
+        ? syncWorkoutToTodayRoutinePatch(effectiveUserId, generatedWorkout, message, typeof activityContext?.timezone === 'string' ? activityContext.timezone : undefined)
+        : Promise.resolve(null);
     const { mealForCard, mealDirective, mealStyleRule } = buildMealPromptMeta(coachAction?.mealRecommendation || generatedMealRec);
     const effectiveStyleRule = coachAction?.customStyleRule || customStyleRule || mealStyleRule || convLog.customStyleRule || undefined;
     const uiCardMode = coachAction?.customStyleRule
@@ -1491,6 +1514,9 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
     // 8. Finalize text, persist coach reply to DB immediately, and flush sentence audio buffer
     const suggestions = [];
     const finalCoachText = fullGeneratedText.trim();
+    const generatedWorkoutRoutinePatch = await generatedWorkoutSyncPromise;
+    const effectiveRoutinePatch = coachAction?.routinePatch || generatedWorkoutRoutinePatch || undefined;
+    const effectiveRoutineSyncNeeded = Boolean(coachAction?.routineSyncNeeded || generatedWorkoutRoutinePatch);
     const streamActionLink = coachAction?.actionLink ||
         (workoutForCard
             ? {
@@ -1516,8 +1542,10 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
                 ...(coachAction?.waterPrompt ? { waterPrompt: coachAction.waterPrompt } : {}),
                 ...(coachAction?.profileUpdatePrompt ? { profileUpdatePrompt: coachAction.profileUpdatePrompt } : {}),
                 ...(coachAction?.loggedWater ? { loggedWater: coachAction.loggedWater } : {}),
+                ...(coachAction?.loggedWeight ? { loggedWeight: coachAction.loggedWeight } : {}),
+                ...(coachAction?.loggedWorkout ? { loggedWorkout: coachAction.loggedWorkout } : {}),
                 ...(coachAction?.removedMeal ? { removedMeal: coachAction.removedMeal } : {}),
-                ...(coachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
+                ...(effectiveRoutineSyncNeeded ? { routineSyncNeeded: true } : {}),
                 suggestions,
             },
         }).catch((err) => {
@@ -1537,9 +1565,11 @@ exports.voiceRouter.post('/chat/stream', async (req, res) => {
         ...(coachAction?.waterPrompt ? { waterPrompt: coachAction.waterPrompt } : {}),
         ...(coachAction?.profileUpdatePrompt ? { profileUpdatePrompt: coachAction.profileUpdatePrompt } : {}),
         ...(coachAction?.loggedWater ? { loggedWater: coachAction.loggedWater } : {}),
+        ...(coachAction?.loggedWeight ? { loggedWeight: coachAction.loggedWeight } : {}),
+        ...(coachAction?.loggedWorkout ? { loggedWorkout: coachAction.loggedWorkout } : {}),
         ...(coachAction?.removedMeal ? { removedMeal: coachAction.removedMeal } : {}),
-        ...(coachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
-        ...(coachAction?.routinePatch ? { routinePatch: coachAction.routinePatch } : {}),
+        ...(effectiveRoutineSyncNeeded ? { routineSyncNeeded: true } : {}),
+        ...(effectiveRoutinePatch ? { routinePatch: effectiveRoutinePatch } : {}),
     });
     await ttsBuffer.flush();
     void Promise.all([saveUserMsgPromise, saveCoachPromise]);
@@ -1873,6 +1903,9 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             }
         }
         const { workoutForCard, workoutDirective, customStyleRule } = buildWorkoutPromptMeta(generatedWorkout, message);
+        const chatWorkoutSyncPromise = !chatCoachAction && generatedWorkout?.exercises?.length && canonicalUserId
+            ? syncWorkoutToTodayRoutinePatch(canonicalUserId, generatedWorkout, message, typeof activityContext?.timezone === 'string' ? activityContext.timezone : undefined)
+            : Promise.resolve(null);
         let generatedMealChart;
         if (!chatCoachAction && !workoutForCard && isMealChartReq) {
             try {
@@ -1989,15 +2022,18 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             });
             if (sarvamResult) {
                 const finalSuggestions = [];
+                const generatedChatWorkoutPatch = await chatWorkoutSyncPromise;
+                const effectiveChatRoutinePatch = chatCoachAction?.routinePatch || generatedChatWorkoutPatch || undefined;
+                const effectiveChatRoutineSyncNeeded = Boolean(chatCoachAction?.routineSyncNeeded || generatedChatWorkoutPatch);
+                const chatActionLink = chatCoachAction?.actionLink ||
+                    (workoutForCard
+                        ? {
+                            type: 'open_workout',
+                            label: 'Start Guided Workout',
+                            workoutId: workoutForCard.id,
+                        }
+                        : undefined);
                 if (canonicalUserId && sarvamResult.text) {
-                    const chatActionLink = chatCoachAction?.actionLink ||
-                        (workoutForCard
-                            ? {
-                                type: 'open_workout',
-                                label: 'Start Guided Workout',
-                                workoutId: workoutForCard.id,
-                            }
-                            : undefined);
                     await persistChatOrCall({
                         speaker: 'coach',
                         text: sarvamResult.text,
@@ -2014,8 +2050,10 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                             ...(chatCoachAction?.waterPrompt ? { waterPrompt: chatCoachAction.waterPrompt } : {}),
                             ...(chatCoachAction?.profileUpdatePrompt ? { profileUpdatePrompt: chatCoachAction.profileUpdatePrompt } : {}),
                             ...(chatCoachAction?.loggedWater ? { loggedWater: chatCoachAction.loggedWater } : {}),
+                            ...(chatCoachAction?.loggedWeight ? { loggedWeight: chatCoachAction.loggedWeight } : {}),
+                            ...(chatCoachAction?.loggedWorkout ? { loggedWorkout: chatCoachAction.loggedWorkout } : {}),
                             ...(chatCoachAction?.removedMeal ? { removedMeal: chatCoachAction.removedMeal } : {}),
-                            ...(chatCoachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
+                            ...(effectiveChatRoutineSyncNeeded ? { routineSyncNeeded: true } : {}),
                             suggestions: finalSuggestions,
                         },
                     });
@@ -2027,7 +2065,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                     audioMime: 'audio/wav',
                     provider: 'sarvam',
                     workoutActivity: workoutForCard,
-                    ...(chatCoachAction?.actionLink ? { actionLink: chatCoachAction.actionLink } : {}),
+                    ...(chatActionLink ? { actionLink: chatActionLink } : {}),
                     ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
                     ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
                     ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
@@ -2036,9 +2074,11 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                     ...(chatCoachAction?.waterPrompt ? { waterPrompt: chatCoachAction.waterPrompt } : {}),
                     ...(chatCoachAction?.profileUpdatePrompt ? { profileUpdatePrompt: chatCoachAction.profileUpdatePrompt } : {}),
                     ...(chatCoachAction?.loggedWater ? { loggedWater: chatCoachAction.loggedWater } : {}),
+                    ...(chatCoachAction?.loggedWeight ? { loggedWeight: chatCoachAction.loggedWeight } : {}),
+                    ...(chatCoachAction?.loggedWorkout ? { loggedWorkout: chatCoachAction.loggedWorkout } : {}),
                     ...(chatCoachAction?.removedMeal ? { removedMeal: chatCoachAction.removedMeal } : {}),
-                    ...(chatCoachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
-                    ...(chatCoachAction?.routinePatch ? { routinePatch: chatCoachAction.routinePatch } : {}),
+                    ...(effectiveChatRoutineSyncNeeded ? { routineSyncNeeded: true } : {}),
+                    ...(effectiveChatRoutinePatch ? { routinePatch: effectiveChatRoutinePatch } : {}),
                 });
                 return;
             }
@@ -2142,15 +2182,18 @@ exports.voiceRouter.post('/chat', async (req, res) => {
         }
         const finalReply = replyText.trim();
         const finalSuggestions = [];
+        const generatedGeminiWorkoutPatch = await chatWorkoutSyncPromise;
+        const effectiveGeminiRoutinePatch = chatCoachAction?.routinePatch || generatedGeminiWorkoutPatch || undefined;
+        const effectiveGeminiRoutineSyncNeeded = Boolean(chatCoachAction?.routineSyncNeeded || generatedGeminiWorkoutPatch);
+        const chatActionLink2 = chatCoachAction?.actionLink ||
+            (workoutForCard
+                ? {
+                    type: 'open_workout',
+                    label: 'Start Guided Workout',
+                    workoutId: workoutForCard.id,
+                }
+                : undefined);
         if (canonicalUserId && finalReply) {
-            const chatActionLink2 = chatCoachAction?.actionLink ||
-                (workoutForCard
-                    ? {
-                        type: 'open_workout',
-                        label: 'Start Guided Workout',
-                        workoutId: workoutForCard.id,
-                    }
-                    : undefined);
             await persistChatOrCall({
                 speaker: 'coach',
                 text: finalReply,
@@ -2167,8 +2210,10 @@ exports.voiceRouter.post('/chat', async (req, res) => {
                     ...(chatCoachAction?.waterPrompt ? { waterPrompt: chatCoachAction.waterPrompt } : {}),
                     ...(chatCoachAction?.profileUpdatePrompt ? { profileUpdatePrompt: chatCoachAction.profileUpdatePrompt } : {}),
                     ...(chatCoachAction?.loggedWater ? { loggedWater: chatCoachAction.loggedWater } : {}),
+                    ...(chatCoachAction?.loggedWeight ? { loggedWeight: chatCoachAction.loggedWeight } : {}),
+                    ...(chatCoachAction?.loggedWorkout ? { loggedWorkout: chatCoachAction.loggedWorkout } : {}),
                     ...(chatCoachAction?.removedMeal ? { removedMeal: chatCoachAction.removedMeal } : {}),
-                    ...(chatCoachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
+                    ...(effectiveGeminiRoutineSyncNeeded ? { routineSyncNeeded: true } : {}),
                     suggestions: finalSuggestions,
                 },
             });
@@ -2180,7 +2225,7 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             audioBase64,
             audioMime: 'audio/wav',
             workoutActivity: workoutForCard,
-            ...(chatCoachAction?.actionLink ? { actionLink: chatCoachAction.actionLink } : {}),
+            ...(chatActionLink2 ? { actionLink: chatActionLink2 } : {}),
             ...(generatedMealChart ? { mealChart: generatedMealChart } : {}),
             ...(mealForCard ? { mealRecommendation: mealForCard } : {}),
             ...(convLog.mealClarification ? { mealClarification: convLog.mealClarification } : {}),
@@ -2189,9 +2234,11 @@ exports.voiceRouter.post('/chat', async (req, res) => {
             ...(chatCoachAction?.waterPrompt ? { waterPrompt: chatCoachAction.waterPrompt } : {}),
             ...(chatCoachAction?.profileUpdatePrompt ? { profileUpdatePrompt: chatCoachAction.profileUpdatePrompt } : {}),
             ...(chatCoachAction?.loggedWater ? { loggedWater: chatCoachAction.loggedWater } : {}),
+            ...(chatCoachAction?.loggedWeight ? { loggedWeight: chatCoachAction.loggedWeight } : {}),
+            ...(chatCoachAction?.loggedWorkout ? { loggedWorkout: chatCoachAction.loggedWorkout } : {}),
             ...(chatCoachAction?.removedMeal ? { removedMeal: chatCoachAction.removedMeal } : {}),
-            ...(chatCoachAction?.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
-            ...(chatCoachAction?.routinePatch ? { routinePatch: chatCoachAction.routinePatch } : {}),
+            ...(effectiveGeminiRoutineSyncNeeded ? { routineSyncNeeded: true } : {}),
+            ...(effectiveGeminiRoutinePatch ? { routinePatch: effectiveGeminiRoutinePatch } : {}),
         });
     }
     catch (err) {

@@ -5,6 +5,8 @@ import {
   ExerciseSearchFilters,
 } from '../exercises/exerciseLibraryService.js';
 import { WorkoutPlanService } from '../exercises/workoutPlanService.js';
+import { RoutinePlanStoreService, PastPlanImmutableError } from '../services/routinePlanStoreService.js';
+import { BulkSyncService } from '../services/bulkSyncService.js';
 
 export const exerciseRouter = Router();
 
@@ -121,13 +123,176 @@ exerciseRouter.post('/recommend', async (req: AuthenticatedRequest, res: Respons
 });
 
 /**
+ * GET /api/exercises/saved
+ * Lists user's bookmarked / saved custom workouts.
+ */
+exerciseRouter.get('/saved', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const workouts = await WorkoutPlanService.listSavedWorkouts(userId);
+    return res.json({ success: true, workouts });
+  } catch (err: any) {
+    console.error('[exerciseRoutes] GET /saved error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to load saved workouts' });
+  }
+});
+
+/**
+ * POST /api/exercises/saved
+ * Saves/bookmarks a workout template for quick reuse later.
+ */
+exerciseRouter.post('/saved', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const workout = req.body?.workout || req.body;
+    if (!workout || !Array.isArray(workout.exercises) || workout.exercises.length === 0) {
+      return res.status(400).json({ success: false, error: 'Workout with at least 1 exercise is required' });
+    }
+    const workouts = await WorkoutPlanService.saveWorkoutBookmark({ userId, workout });
+    return res.json({ success: true, workouts });
+  } catch (err: any) {
+    console.error('[exerciseRoutes] POST /saved error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to save workout' });
+  }
+});
+
+/**
+ * DELETE /api/exercises/saved/:id
+ */
+exerciseRouter.delete('/saved/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const rawId = req.params.id;
+    const savedId = Array.isArray(rawId) ? rawId[0] : rawId;
+    const workouts = await WorkoutPlanService.deleteSavedWorkout(userId, savedId);
+    return res.json({ success: true, workouts });
+  } catch (err: any) {
+    console.error('[exerciseRoutes] DELETE /saved/:id error:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to delete saved workout' });
+  }
+});
+
+/**
+ * POST /api/exercises/saved/:id/apply
+ * Applies a saved workout cleanly to today or an upcoming routine date.
+ */
+exerciseRouter.post('/saved/:id/apply', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const rawId = req.params.id;
+    const savedId = Array.isArray(rawId) ? rawId[0] : rawId;
+    const tz = await RoutinePlanStoreService.resolveUserTimezone(userId);
+    const todayIso = BulkSyncService.getTodayInTimezone(tz);
+    const targetDateIso =
+      typeof req.body?.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.localDate)
+        ? req.body.localDate
+        : todayIso;
+
+    const result = await WorkoutPlanService.applySavedWorkoutToDate({
+      userId,
+      savedId,
+      targetDateIso,
+      todayIso,
+    });
+    return res.json({
+      success: true,
+      dailyPlanRow: result.dailyPlanRow,
+      routinePatch: { todayIso, dailyPlans: { [targetDateIso]: result.dailyPlanRow } },
+    });
+  } catch (err: any) {
+    if (err instanceof PastPlanImmutableError) {
+      return res.status(409).json({ success: false, error: err.code, message: err.message });
+    }
+    console.error('[exerciseRoutes] POST /saved/:id/apply error:', err.message);
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to apply saved workout' });
+  }
+});
+
+/**
+ * POST /api/exercises/workouts/routine-add
+ * Appends an exercise from the searchable library into a day's recommended workout.
+ */
+exerciseRouter.post('/workouts/routine-add', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const tz = await RoutinePlanStoreService.resolveUserTimezone(userId);
+    const todayIso = BulkSyncService.getTodayInTimezone(tz);
+    const targetDateIso =
+      typeof req.body?.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.localDate)
+        ? req.body.localDate
+        : todayIso;
+    const exerciseIdOrSourceId = String(req.body?.exerciseId || req.body?.sourceId || '').trim();
+    if (!exerciseIdOrSourceId) {
+      return res.status(400).json({ success: false, error: 'exerciseId or sourceId required' });
+    }
+
+    const result = await WorkoutPlanService.addExerciseToRoutineWorkout({
+      userId,
+      targetDateIso,
+      todayIso,
+      exerciseIdOrSourceId,
+      existingOverride: req.body?.existingOverride || null,
+    });
+    return res.json({
+      success: true,
+      dailyPlanRow: result.dailyPlanRow,
+      ...(result.workoutActivity ? { workoutActivity: result.workoutActivity } : {}),
+      routinePatch: { todayIso, dailyPlans: { [targetDateIso]: result.dailyPlanRow } },
+    });
+  } catch (err: any) {
+    if (err instanceof PastPlanImmutableError) {
+      return res.status(409).json({ success: false, error: err.code, message: err.message });
+    }
+    console.error('[exerciseRoutes] POST /workouts/routine-add error:', err.message);
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to add exercise' });
+  }
+});
+
+/**
+ * POST /api/exercises/workouts/routine-remove
+ */
+exerciseRouter.post('/workouts/routine-remove', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const tz = await RoutinePlanStoreService.resolveUserTimezone(userId);
+    const todayIso = BulkSyncService.getTodayInTimezone(tz);
+    const targetDateIso =
+      typeof req.body?.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.localDate)
+        ? req.body.localDate
+        : todayIso;
+    const exerciseIdOrSourceId = String(req.body?.exerciseId || req.body?.sourceId || '').trim();
+    if (!exerciseIdOrSourceId) {
+      return res.status(400).json({ success: false, error: 'exerciseId or sourceId required' });
+    }
+
+    const result = await WorkoutPlanService.removeExerciseFromRoutineWorkout({
+      userId,
+      targetDateIso,
+      todayIso,
+      exerciseIdOrSourceId,
+    });
+    return res.json({
+      success: true,
+      dailyPlanRow: result.dailyPlanRow,
+      routinePatch: { todayIso, dailyPlans: { [targetDateIso]: result.dailyPlanRow } },
+    });
+  } catch (err: any) {
+    if (err instanceof PastPlanImmutableError) {
+      return res.status(409).json({ success: false, error: err.code, message: err.message });
+    }
+    console.error('[exerciseRoutes] POST /workouts/routine-remove error:', err.message);
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to remove exercise' });
+  }
+});
+
+/**
  * POST /api/exercises/workouts/generate
  * Generates and persists a personalized, safety-filtered workout activity session.
  */
 exerciseRouter.post('/workouts/generate', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.userId!;
-    const { message = '', source = 'manual', exerciseCount, history, mood } = req.body || {};
+    const { message = '', source = 'manual', exerciseCount, history, mood, replaceToday = true } = req.body || {};
     const workout = await WorkoutPlanService.generateAndSaveWorkoutActivity({
       userId,
       userMessage: String(message),
@@ -136,7 +301,19 @@ exerciseRouter.post('/workouts/generate', async (req: AuthenticatedRequest, res:
       source,
       exerciseCount: typeof exerciseCount === 'number' ? exerciseCount : undefined,
     });
-    return res.json({ success: true, workout });
+    let routinePatch: any = undefined;
+    if (replaceToday && workout && !workout.safetyFlags?.noSafeExercises && workout.exercises?.length > 0) {
+      const tz = await RoutinePlanStoreService.resolveUserTimezone(userId);
+      const todayIso = BulkSyncService.getTodayInTimezone(tz);
+      const row = await WorkoutPlanService.syncGeneratedWorkoutToTodayRoutine(
+        userId,
+        workout,
+        todayIso,
+        String(message || workout.title)
+      ).catch(() => null);
+      if (row) routinePatch = { todayIso, dailyPlans: { [todayIso]: row } };
+    }
+    return res.json({ success: true, workout, ...(routinePatch ? { routinePatch } : {}) });
   } catch (err: any) {
     console.error('[exerciseRoutes] POST /workouts/generate error:', err.message);
     return res.status(500).json({ success: false, error: 'Failed to generate workout activity' });

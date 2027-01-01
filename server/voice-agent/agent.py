@@ -174,7 +174,7 @@ def _build_instructions(context_pack: Optional[ContextPack] = None, is_anonymous
         "Workouts: NEVER invent exercise plans verbally; call `suggest_workout` whenever user asks for a workout right now, or confirm briefly that you will send their workout/diet plan in Coach Chat right after the call.\n"
         "Meals & Diet Plans: If the user asks for a diet chart, meal suggestions, or workout plan to be sent after/during the call ('chat me bhej dena', 'send me a diet plan'), warmly confirm in 1 short sentence that you will prepare and send their personalized plan in chat right after the call ends, factoring in their situation and recent intake — NEVER recite long food lists or repetitive dal-chawal plans aloud, and NEVER call `log_meal` for suggested or future meals.\n"
         "Tools: `log_meal` (ONLY when the user explicitly says they ALREADY ATE/DRANK food; NEVER log un-eaten or recommended meals; if it returns NEEDS_CLARIFICATION ask that exact short question), "
-        "`log_sleep` (ONLY when user asks to log/update sleep — NEVER call log_workout for sleep), `log_water` (asks size if ambiguous like '2 bottles'), `log_workout` (exercise only), "
+        "`log_sleep` (ONLY when user asks to log/update sleep — NEVER call log_workout for sleep), `log_water` (asks size if ambiguous like '2 bottles'), `log_workout` (exercise only), `log_weight` (logs body weight in kg), `log_caffeine` (logs coffee/tea/caffeine drink), "
         "`suggest_workout` (immediate workout routines & body-part plans), `create_plan_draft` (full multi-week routine draft), "
         "`query_progress_analytics` (ON-DEMAND scoped summary for day/week/30-day/weight_week — analyze what the user failed & could have done better, never just read numbers), "
         "`update_routine_plan` (change tomorrow/today workouts, boost strength, change breakfast/daily meals, non-veg requests, weekly plan, log km -> steps, backfill 7d coffee, swap microbiome foods like walnuts, log period start, update skin type, or remove mistakenly logged meal; past planned dates cannot be edited), "
@@ -1799,6 +1799,72 @@ class NormalCoachAgent(_BaseCoachAgent):
             return "माफ़ कीजिए, server से connect नहीं हो पाया workout save करने के लिए।"
 
     @function_tool
+    async def log_weight(
+        self,
+        context: RunContext,
+        weight_kg: Annotated[float, Field(description="Body weight in kilograms (25 to 300)")],
+        date: Annotated[str, Field(description="Optional 'today', 'yesterday', or YYYY-MM-DD")] = "today",
+    ) -> str:
+        """Logs body weight in kilograms into Weight Tracker and user profile."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return "Error: Call session ID missing."
+
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/log-weight"
+        body_bytes = json.dumps({"weight_kg": weight_kg, "date": date}).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        w = data.get("weight") or {"weightKg": weight_kg}
+                        asyncio.create_task(_publish_ui_event(self.coach_state, "logged_weight", {"weight": w}))
+                        asyncio.create_task(_publish_ui_event(self.coach_state, "routine_sync_updated", {"actionLink": {"cardKind": "weight_1"}}))
+                        return f"Logged {w.get('weightKg', weight_kg)} kg in Weight Tracker. Confirm in 1 short sentence."
+                    err_txt = await resp.text()
+                    logger.warning(f"log_weight HTTP {resp.status}: {err_txt}")
+                    return "माफ़ कीजिए, weight save नहीं हो पाया।"
+        except Exception as err:
+            logger.error(f"Exception logging weight: {err}")
+            return "Server से connect नहीं हो पाया weight save करने के लिए।"
+
+    @function_tool
+    async def log_caffeine(
+        self,
+        context: RunContext,
+        label: Annotated[str, Field(description="Beverage name e.g. 'Black Coffee', 'Espresso', 'Green Tea'")],
+        mg: Annotated[int, Field(description="Estimated caffeine in mg (e.g. 110 for coffee, 45 for tea)")] = 110,
+        calories: Annotated[int, Field(description="Estimated calories (e.g. 5 for black coffee, 60 for milk coffee)")] = 15,
+    ) -> str:
+        """Logs a coffee/tea/caffeine intake into the Caffeine Clock tracker."""
+        call_id = self.coach_state.call_id
+        if not call_id:
+            return "Error: Call session ID missing."
+
+        port = os.getenv("PORT", "3001")
+        backend_url = os.getenv("BACKEND_URL", f"http://127.0.0.1:{port}").rstrip("/")
+        path = "/api/coach/log-caffeine"
+        body_bytes = json.dumps({"label": label, "mg": mg, "calories": calories}).encode("utf-8")
+        headers = sign_coach_request("POST", path, call_id, body_bytes)
+        headers["Content-Type"] = "application/json"
+
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6.0)) as http_session:
+                async with http_session.post(f"{backend_url}{path}", headers=headers, data=body_bytes) as resp:
+                    if resp.status == 200:
+                        asyncio.create_task(_publish_ui_event(self.coach_state, "routine_sync_updated", {"actionLink": {"cardKind": "metabolic_2"}}))
+                        return f"Logged {label} ({mg}mg caffeine) in Caffeine Clock. Confirm in 1 short sentence."
+                    return "माफ़ कीजिए, caffeine log save नहीं हो पाया।"
+        except Exception as err:
+            logger.error(f"Exception logging caffeine: {err}")
+            return "Server से connect नहीं हो पाया caffeine log करने के लिए।"
+
+    @function_tool
     async def resolve_issue(
         self,
         context: RunContext,
@@ -1955,6 +2021,13 @@ class NormalCoachAgent(_BaseCoachAgent):
                                     self.coach_state,
                                     "workout_activity",
                                     {"workoutActivity": data["workoutActivity"]},
+                                )
+                            )
+                            asyncio.create_task(
+                                _publish_ui_event(
+                                    self.coach_state,
+                                    "routine_sync_updated",
+                                    {"actionLink": {"cardKind": "workout"}},
                                 )
                             )
                             title = data["workoutActivity"].get("title", "Workout Plan")

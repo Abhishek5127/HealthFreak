@@ -45,6 +45,7 @@ export interface RoutineSyncStateBundle {
 export interface RoutineOptimisticPatch {
   todayIso?: string;
   dailyPlans?: Record<string, RoutineDailyPlanDTO>;
+  weightLogs?: Record<string, number>;
   stepsByDate?: Record<string, { steps: number; caloriesBurned: number; activeMinutes: number }>;
   caffeineByDate?: Record<string, { id: string; label: string; mg: number; calories?: number; loggedAtIso: string }[]>;
   profile?: {
@@ -58,6 +59,7 @@ export interface RoutineOptimisticPatch {
   cardStatePatch?: {
     microbiomeSwaps?: Record<string, any>;
     pcosCycleMeta?: Record<string, any>;
+    cardStreaks?: Record<string, any>;
   };
 }
 
@@ -131,6 +133,17 @@ export const routineSyncClient = {
             },
           }
         : {}),
+      ...(patch.cardStatePatch?.cardStreaks
+        ? {
+            layout_config: {
+              ...(base.cardState?.layout_config || {}),
+              card_streaks: {
+                ...(base.cardState?.layout_config?.card_streaks || {}),
+                ...patch.cardStatePatch.cardStreaks,
+              },
+            },
+          }
+        : {}),
     };
 
     const next: RoutineSyncStateBundle = {
@@ -139,6 +152,9 @@ export const routineSyncClient = {
       dailyPlans: patch.dailyPlans
         ? { ...base.dailyPlans, ...patch.dailyPlans }
         : base.dailyPlans,
+      weightLogs: patch.weightLogs
+        ? { ...(base.weightLogs || {}), ...patch.weightLogs }
+        : base.weightLogs,
       stepsByDate: patch.stepsByDate
         ? { ...base.stepsByDate, ...patch.stepsByDate }
         : base.stepsByDate,

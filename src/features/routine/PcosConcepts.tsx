@@ -738,6 +738,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
+    paddingRight: 44,
   },
   bottomCaptionBlock: {
     justifyContent: 'flex-end',

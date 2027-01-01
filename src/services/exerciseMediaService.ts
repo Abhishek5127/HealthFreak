@@ -1,4 +1,5 @@
 import { Image as ExpoImage } from 'expo-image';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAuthHeaders } from './apiClient';
 import { getBackendBaseUrl } from './aiChatService';
 import {
@@ -232,4 +233,192 @@ export async function swapWorkoutExerciseApi(
   }
   const json = await res.json();
   return json.workout;
+}
+
+export interface SavedWorkoutExercisePayload {
+  exerciseId?: string;
+  sourceId?: string;
+  name: string;
+  targetMuscle?: string;
+  muscle_group?: string;
+  sets?: number;
+  reps?: number | null;
+  durationSeconds?: number | null;
+  restSeconds?: number;
+  instructions?: string;
+  thumbPath?: string;
+  whyChosen?: string;
+}
+
+export interface SavedWorkoutBookmark {
+  id: string;
+  title: string;
+  primaryFocus: string;
+  location: string;
+  durationMin: number;
+  estimatedCalories: number;
+  exercises: SavedWorkoutExercisePayload[];
+  createdAt: string;
+}
+
+const LOCAL_SAVED_WORKOUTS_KEY = '@healthfreak_saved_workouts_v1';
+
+async function loadLocalSavedWorkouts(): Promise<SavedWorkoutBookmark[]> {
+  try {
+    const raw = await AsyncStorage.getItem(LOCAL_SAVED_WORKOUTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function persistLocalSavedWorkouts(items: SavedWorkoutBookmark[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(LOCAL_SAVED_WORKOUTS_KEY, JSON.stringify(items));
+  } catch {}
+}
+
+export async function getSavedWorkoutsApi(): Promise<SavedWorkoutBookmark[]> {
+  const local = await loadLocalSavedWorkouts();
+  try {
+    const headers = await buildHeaders();
+    const res = await fetch(`${BACKEND_URL}/api/exercises/saved`, { method: 'GET', headers });
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json.workouts)) {
+        await persistLocalSavedWorkouts(json.workouts);
+        return json.workouts as SavedWorkoutBookmark[];
+      }
+    }
+  } catch {}
+  return local;
+}
+
+export async function saveWorkoutBookmarkApi(workout: {
+  id?: string;
+  title: string;
+  primaryFocus?: string;
+  location?: string;
+  durationMin?: number;
+  estimatedCalories?: number;
+  exercises: SavedWorkoutExercisePayload[];
+}): Promise<SavedWorkoutBookmark[]> {
+  try {
+    const headers = await buildHeaders();
+    const res = await fetch(`${BACKEND_URL}/api/exercises/saved`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ workout }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json.workouts)) {
+        await persistLocalSavedWorkouts(json.workouts);
+        return json.workouts as SavedWorkoutBookmark[];
+      }
+    }
+  } catch {}
+
+  const current = await loadLocalSavedWorkouts();
+  const nextItem: SavedWorkoutBookmark = {
+    id: workout.id || `saved_wk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: workout.title.trim() || 'Saved Workout',
+    primaryFocus: workout.primaryFocus || 'Custom Split',
+    location: workout.location || 'home',
+    durationMin: workout.durationMin || Math.max(15, workout.exercises.length * 6),
+    estimatedCalories: workout.estimatedCalories || Math.max(110, workout.exercises.length * 38),
+    exercises: workout.exercises,
+    createdAt: new Date().toISOString(),
+  };
+  const deduped = [nextItem, ...current.filter((w) => w.title.toLowerCase() !== nextItem.title.toLowerCase())].slice(0, 30);
+  await persistLocalSavedWorkouts(deduped);
+  return deduped;
+}
+
+export async function deleteSavedWorkoutApi(savedId: string): Promise<SavedWorkoutBookmark[]> {
+  try {
+    const headers = await buildHeaders();
+    const res = await fetch(`${BACKEND_URL}/api/exercises/saved/${encodeURIComponent(savedId)}`, {
+      method: 'DELETE',
+      headers,
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json.workouts)) {
+        await persistLocalSavedWorkouts(json.workouts);
+        return json.workouts as SavedWorkoutBookmark[];
+      }
+    }
+  } catch {}
+
+  const current = await loadLocalSavedWorkouts();
+  const filtered = current.filter((w) => w.id !== savedId);
+  await persistLocalSavedWorkouts(filtered);
+  return filtered;
+}
+
+export async function applySavedWorkoutApi(
+  savedId: string,
+  localDate?: string
+): Promise<{ dailyPlanRow: any; routinePatch: any } | null> {
+  const headers = await buildHeaders();
+  const res = await fetch(`${BACKEND_URL}/api/exercises/saved/${encodeURIComponent(savedId)}/apply`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ localDate }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.message || json?.error || `Failed to apply workout (${res.status})`);
+  }
+  return {
+    dailyPlanRow: json.dailyPlanRow,
+    routinePatch: json.routinePatch,
+  };
+}
+
+export async function addExerciseToRoutineWorkoutApi(params: {
+  localDate?: string;
+  exerciseId?: string;
+  sourceId?: string;
+  existingOverride?: any;
+}): Promise<{ dailyPlanRow: any; workoutActivity?: any; routinePatch: any }> {
+  const headers = await buildHeaders();
+  const res = await fetch(`${BACKEND_URL}/api/exercises/workouts/routine-add`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.message || json?.error || `Failed to add exercise (${res.status})`);
+  }
+  return {
+    dailyPlanRow: json.dailyPlanRow,
+    workoutActivity: json.workoutActivity,
+    routinePatch: json.routinePatch,
+  };
+}
+
+export async function removeExerciseFromRoutineWorkoutApi(params: {
+  localDate?: string;
+  exerciseId?: string;
+  sourceId?: string;
+}): Promise<{ dailyPlanRow: any; routinePatch: any }> {
+  const headers = await buildHeaders();
+  const res = await fetch(`${BACKEND_URL}/api/exercises/workouts/routine-remove`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.message || json?.error || `Failed to remove exercise (${res.status})`);
+  }
+  return {
+    dailyPlanRow: json.dailyPlanRow,
+    routinePatch: json.routinePatch,
+  };
 }

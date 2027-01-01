@@ -170,6 +170,8 @@ export async function askHealthCoachAI(
   waterPrompt?: WaterClarificationPrompt;
   profileUpdatePrompt?: ProfileUpdatePrompt;
   loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+  loggedWeight?: { weightKg: number; localDate: string };
+  loggedWorkout?: { exerciseName: string; durationMinutes: number; caloriesBurned?: number; localDate?: string };
   removedMeal?: RemovedMealPayload;
   routineSyncNeeded?: boolean;
   routinePatch?: any;
@@ -228,6 +230,8 @@ export async function askHealthCoachAI(
           waterPrompt: data.waterPrompt || undefined,
           profileUpdatePrompt: data.profileUpdatePrompt || undefined,
           loggedWater: data.loggedWater || undefined,
+          loggedWeight: data.loggedWeight || undefined,
+          loggedWorkout: data.loggedWorkout || undefined,
           removedMeal: data.removedMeal || undefined,
           routineSyncNeeded: Boolean(data.routineSyncNeeded),
           routinePatch: data.routinePatch || undefined,
@@ -481,6 +485,8 @@ export async function streamHealthCoachAI(params: {
     waterPrompt?: WaterClarificationPrompt;
     profileUpdatePrompt?: ProfileUpdatePrompt;
     loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+    loggedWeight?: { weightKg: number; localDate: string };
+    loggedWorkout?: { exerciseName: string; durationMinutes: number; caloriesBurned?: number; localDate?: string };
     removedMeal?: RemovedMealPayload;
     routineSyncNeeded?: boolean;
     routinePatch?: any;
@@ -502,6 +508,8 @@ export async function streamHealthCoachAI(params: {
   waterPrompt?: WaterClarificationPrompt;
   profileUpdatePrompt?: ProfileUpdatePrompt;
   loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+  loggedWeight?: { weightKg: number; localDate: string };
+  loggedWorkout?: { exerciseName: string; durationMinutes: number; caloriesBurned?: number; localDate?: string };
   removedMeal?: RemovedMealPayload;
   routineSyncNeeded?: boolean;
   routinePatch?: any;
@@ -530,6 +538,8 @@ export async function streamHealthCoachAI(params: {
     let waterPrompt: WaterClarificationPrompt | undefined;
     let profileUpdatePrompt: ProfileUpdatePrompt | undefined;
     let loggedWater: { addedMl: number; totalWaterMl: number; localDate: string } | undefined;
+    let loggedWeight: { weightKg: number; localDate: string } | undefined;
+    let loggedWorkout: { exerciseName: string; durationMinutes: number; caloriesBurned?: number; localDate?: string } | undefined;
     let removedMeal: RemovedMealPayload | undefined;
     let routineSyncNeeded = false;
     let routinePatch: any;
@@ -564,6 +574,8 @@ export async function streamHealthCoachAI(params: {
           if (data.waterPrompt) waterPrompt = data.waterPrompt;
           if (data.profileUpdatePrompt) profileUpdatePrompt = data.profileUpdatePrompt;
           if (data.loggedWater) loggedWater = data.loggedWater;
+          if (data.loggedWeight) loggedWeight = data.loggedWeight;
+          if (data.loggedWorkout) loggedWorkout = data.loggedWorkout;
           if (data.removedMeal) removedMeal = data.removedMeal;
           if (data.routinePatch) {
             routinePatch = data.routinePatch;
@@ -603,6 +615,8 @@ export async function streamHealthCoachAI(params: {
         waterPrompt,
         profileUpdatePrompt,
         loggedWater,
+        loggedWeight,
+        loggedWorkout,
         removedMeal,
         routineSyncNeeded,
         routinePatch,
@@ -620,6 +634,8 @@ export async function streamHealthCoachAI(params: {
         waterPrompt,
         profileUpdatePrompt,
         loggedWater,
+        loggedWeight,
+        loggedWorkout,
         removedMeal,
         routineSyncNeeded,
         routinePatch,
@@ -674,6 +690,8 @@ export async function streamHealthCoachAI(params: {
       waterPrompt: fallback.waterPrompt,
       profileUpdatePrompt: fallback.profileUpdatePrompt,
       loggedWater: fallback.loggedWater,
+      loggedWeight: fallback.loggedWeight,
+      loggedWorkout: fallback.loggedWorkout,
       removedMeal: fallback.removedMeal,
       routineSyncNeeded: fallback.routineSyncNeeded,
       routinePatch: fallback.routinePatch,
@@ -1124,6 +1142,8 @@ export async function saveChatMessageToBackend(params: {
   waterPrompt?: WaterClarificationPrompt;
   profileUpdatePrompt?: ProfileUpdatePrompt;
   loggedWater?: { addedMl: number; totalWaterMl: number; localDate: string };
+  loggedWeight?: { weightKg: number; localDate: string };
+  loggedWorkout?: { exerciseName: string; durationMinutes: number; caloriesBurned?: number; localDate?: string };
   removedMeal?: RemovedMealPayload;
   routineSyncNeeded?: boolean;
   actionLink?: ChatActionLink;
@@ -1150,6 +1170,8 @@ export async function saveChatMessageToBackend(params: {
         ...(params.waterPrompt ? { waterPrompt: params.waterPrompt } : {}),
         ...(params.profileUpdatePrompt ? { profileUpdatePrompt: params.profileUpdatePrompt } : {}),
         ...(params.loggedWater ? { loggedWater: params.loggedWater } : {}),
+        ...(params.loggedWeight ? { loggedWeight: params.loggedWeight } : {}),
+        ...(params.loggedWorkout ? { loggedWorkout: params.loggedWorkout } : {}),
         ...(params.removedMeal ? { removedMeal: params.removedMeal } : {}),
         ...(params.routineSyncNeeded ? { routineSyncNeeded: true } : {}),
         ...(params.actionLink ? { actionLink: params.actionLink } : {}),

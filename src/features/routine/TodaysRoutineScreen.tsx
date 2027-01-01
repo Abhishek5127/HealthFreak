@@ -44,15 +44,17 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import {
+  Bookmark,
   Check,
   ChevronLeft,
   Droplet,
   Flame,
-  Mic,
   Moon,
+  Phone,
   Play,
   Plus,
   RotateCcw,
+  Search,
   Send,
   Sun,
   Utensils,
@@ -212,6 +214,21 @@ import {
   HeaderEditButton,
   RoutineCardLibraryModal,
 } from './RoutineEditUI';
+import {
+  WorkoutStudioInitialTab,
+  WorkoutStudioModal,
+} from './WorkoutStudioModal';
+import { RoutineCardFlameBadge } from './components/RoutineCardFlameBadge';
+import {
+  CardStreaksMap,
+  createEmptyCardStreaksMap,
+  evaluateRoutineCardGoals,
+  getDisplayedCardStreak,
+  loadCardStreaksMap,
+  normalizeCardStreaksMap,
+  reconcileCardStreaksMap,
+  saveCardStreaksMap,
+} from './routineCardStreaks';
 
 const ROUTINE_WATER_BG = require('../../../assets/images/routine_water_bg.jpg');
 const ROUTINE_WORKOUT_BG = require('../../../assets/images/routine_workout_bg.jpg');
@@ -1313,6 +1330,7 @@ interface AnimatedRoutineCardProps {
   pushDownPx: number;
   scrollY: SharedValue<number>;
   expandProgress: SharedValue<number>;
+  waterOpenSv: SharedValue<number>;
   expandedAnchorSv: SharedValue<number>;
   editProgressSv: SharedValue<number>;
   dragFromIdxSv: SharedValue<number>;
@@ -1322,6 +1340,8 @@ interface AnimatedRoutineCardProps {
   dragTranslateYSv: SharedValue<number>;
   isEditMode: boolean;
   isThisCardExpanded: boolean;
+  streakCount: number;
+  isStreakFulfilled: boolean;
   onPress: (kind: RoutineCardKind, flatIndex: number) => void;
   onRemoveCard: (kind: RoutineCardKind) => void;
   onDragStart: (startScrollY: number) => void;
@@ -1345,6 +1365,7 @@ const AnimatedRoutineCard: React.FC<AnimatedRoutineCardProps> = ({
   pushDownPx,
   scrollY,
   expandProgress,
+  waterOpenSv,
   expandedAnchorSv,
   editProgressSv,
   dragFromIdxSv,
@@ -1354,6 +1375,8 @@ const AnimatedRoutineCard: React.FC<AnimatedRoutineCardProps> = ({
   dragTranslateYSv,
   isEditMode,
   isThisCardExpanded,
+  streakCount,
+  isStreakFulfilled,
   onPress,
   onRemoveCard,
   onDragStart,
@@ -1593,6 +1616,15 @@ const AnimatedRoutineCard: React.FC<AnimatedRoutineCardProps> = ({
             </View>
           </Pressable>
         </GestureDetector>
+
+        <RoutineCardFlameBadge
+          streak={streakCount}
+          fulfilledToday={isStreakFulfilled}
+          editProgressSv={editProgressSv}
+          cardIndex={flatIndex}
+          expandedAnchorSv={expandedAnchorSv}
+          waterOpenSv={waterOpenSv}
+        />
 
         {isEditMode ? (
           <Animated.View
@@ -1856,6 +1888,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     setActiveTab,
     saveMealToDiary,
     toggleActivityCompletion,
+    openWorkoutActivity,
     openRoutineWorkoutSession,
     completeActiveWorkout,
     sendChatMessage,
@@ -1916,6 +1949,12 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
   const [isEditMode, setIsEditMode] = useState<boolean>(false);
   const [isDraggingCard, setIsDraggingCard] = useState<boolean>(false);
   const [showCardLibraryModal, setShowCardLibraryModal] = useState<boolean>(false);
+  const [workoutStudioTab, setWorkoutStudioTab] = useState<WorkoutStudioInitialTab | null>(null);
+  const [cardStreaksMap, setCardStreaksMap] = useState<CardStreaksMap>(() =>
+    createEmptyCardStreaksMap()
+  );
+  const streaksHydratedRef = useRef<boolean>(false);
+  const streakSyncTimerRef = useRef<any>(null);
   const [waterReminderConfig, setWaterReminderConfig] = useState<WaterReminderConfig>(
     DEFAULT_WATER_REMINDER_CONFIG
   );
@@ -2030,6 +2069,28 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
     activeCardKindsRef.current = activeCardKinds;
   }, [activeCardKinds]);
   const layoutMutatedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    streaksHydratedRef.current = false;
+    loadCardStreaksMap(userProfile.id).then((loaded) => {
+      if (cancelled) return;
+      streaksHydratedRef.current = true;
+      setCardStreaksMap(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userProfile.id]);
+
+  useEffect(() => {
+    return () => {
+      if (streakSyncTimerRef.current) {
+        clearTimeout(streakSyncTimerRef.current);
+        streakSyncTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -2577,6 +2638,29 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
             });
           }
         }
+      }
+      if (cs?.layout_config?.card_streaks) {
+        const remoteStreaks = normalizeCardStreaksMap(cs.layout_config.card_streaks);
+        setCardStreaksMap((prev) => {
+          const merged = { ...prev };
+          let changed = false;
+          for (const kind of ALL_ROUTINE_CARD_KINDS) {
+            const loc = prev[kind];
+            const rem = remoteStreaks[kind];
+            if (!rem?.lastCompletedDate) continue;
+            if (!loc?.lastCompletedDate || rem.lastCompletedDate > loc.lastCompletedDate || rem.streak > loc.streak) {
+              merged[kind] = {
+                ...rem,
+                bestStreak: Math.max(loc?.bestStreak || 0, rem.bestStreak || 0),
+              };
+              changed = true;
+            }
+          }
+          if (changed) {
+            void saveCardStreaksMap(userProfile.id, merged);
+          }
+          return changed ? merged : prev;
+        });
       }
     });
     void refreshRoutineSyncState(actualTodayIso);
@@ -3604,6 +3688,171 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
       });
     }
   };
+
+  const dayHistoricalProtein = useMemo(() => {
+    if (isViewingToday) {
+      const syncProtein = Math.round(
+        (routineSyncBundle?.mealsByDate?.[routineDateKey] || []).reduce(
+          (sum: number, m: any) => sum + (m?.totalNutrition?.protein_g || 0),
+          0
+        )
+      );
+      return Math.max(0, Math.round(todaysNutrition.proteinTotal || 0), syncProtein);
+    }
+    return Math.round(
+      loggedMealsForRoutineDate.reduce((sum, m) => sum + (m.totalNutrition?.protein_g || 0), 0)
+    );
+  }, [
+    isViewingToday,
+    loggedMealsForRoutineDate,
+    routineDateKey,
+    routineSyncBundle?.mealsByDate,
+    todaysNutrition.proteinTotal,
+  ]);
+
+  const cardGoalEvaluations = useMemo(() => {
+    const sleepHistoryEntry = sleepHistory.find((item) => item.date === routineDateKey);
+    const liveSleepMin = isViewingToday ? sleepSession.durationMinutes || 0 : 0;
+    const sleepMinutesForDate = Math.max(sleepHistoryEntry?.durationMinutes || 0, liveSleepMin);
+    const hairProtocolStepsDone = hairSteps.filter((s) => Boolean(hairState.doneMap[s.id])).length;
+    const loggedWeightForDate =
+      typeof mergedWeightLogsMap[routineDateKey] === 'number'
+        ? mergedWeightLogsMap[routineDateKey]
+        : null;
+    const spfAppliedToday = Boolean(
+      (spfConfig?.appliedAtIso && String(spfConfig.appliedAtIso).slice(0, 10) === routineDateKey) ||
+        (isViewingToday && spfConfig?.enabled)
+    );
+
+    return evaluateRoutineCardGoals({
+      targetDateIso: routineDateKey,
+      todayIso: actualTodayIso,
+      caloriesTotal,
+      caloriesTarget,
+      proteinTotal: dayHistoricalProtein,
+      proteinTarget: Math.max(50, todaysNutrition.proteinTarget || 90),
+      mealsCount: isViewingToday
+        ? Math.max(recentMeals.length, loggedMealsForRoutineDate.length, caloriesTotal > 0 ? 1 : 0)
+        : Math.max(loggedMealsForRoutineDate.length, caloriesTotal > 0 ? 1 : 0),
+      waterLoggedMl: effectiveWaterLoggedMl,
+      waterTargetMl: effectiveWaterTargetMl,
+      workoutCompletionPct: displayedWorkoutCompletionPct,
+      isWorkoutDone: isWorkoutDoneOnSelectedDate,
+      stepsCount: todaySteps,
+      stepGoal: pedometerState.stepGoal || 8000,
+      burnedKcal: totalBurnedKcal,
+      sleepMinutesForDate,
+      skincareDoneCount,
+      skincareTotalCount: skincareSteps.length,
+      spfAppliedToday,
+      hairDoneCount: hairProtocolStepsDone,
+      hairMassageDone: Boolean(hairState.massageCompletedToday),
+      hairRootDoneCount,
+      pcosGlucoseHits: [
+        pcosState.glucoseFiber,
+        pcosState.glucoseWalk,
+        pcosState.glucoseProtein,
+      ].filter(Boolean).length,
+      pcosEndocrineDone: Boolean(
+        pcosState.inositolDone || pcosState.spearmintCups >= 1 || pcosState.seedsDone
+      ),
+      pcosCortisolDone: Boolean(
+        pcosState.magnesiumDone || pcosState.cortisolBreathSessions >= 1
+      ),
+      pcosSymptomsTracked: Boolean(
+        pcosState.activeSymptoms.length > 0 || pcosCycleMeta?.cycleStartIso === routineDateKey
+      ),
+      gutDecoderDone: Boolean(
+        gutState.bitterGingerPreMeal || gutState.slowChewDone || gutState.elixirTaken
+      ),
+      gutMmcDone: Boolean(gutState.noSnackGapDone || gutState.motility !== null),
+      gutPlantsCount: gutState.plantsLoggedToday?.length || 0,
+      metabolicZone2Done: Boolean(
+        effectiveMetabolicState.zone2MinutesToday >= 20 || effectiveMetabolicState.fastedAmMove
+      ),
+      metabolicCaffeineDone: Boolean(
+        effectiveMetabolicState.delayedAm90m ||
+          (effectiveMetabolicState.caffeineEntries?.length || 0) > 0
+      ),
+      metabolicNeatCount:
+        (effectiveMetabolicState.neatBreakIds?.length || 0) +
+        (effectiveMetabolicState.deskResetsCompleted || 0),
+      metabolicCircadianCount: [
+        effectiveMetabolicState.anchorMorningSun,
+        effectiveMetabolicState.anchorElectrolytes,
+        effectiveMetabolicState.anchorMiddayLight,
+        effectiveMetabolicState.anchorScreenDim,
+      ].filter(Boolean).length,
+      loggedWeightToday: loggedWeightForDate,
+      bankedDeltaKcal: weeklyBankLedger.bankedDeltaKcal,
+      rebalancedDailyTargetKcal: weeklyBankLedger.rebalancedDailyTargetKcal,
+    });
+  }, [
+    actualTodayIso,
+    caloriesTarget,
+    caloriesTotal,
+    dayHistoricalProtein,
+    displayedWorkoutCompletionPct,
+    effectiveMetabolicState,
+    effectiveWaterLoggedMl,
+    effectiveWaterTargetMl,
+    gutState,
+    hairRootDoneCount,
+    hairState,
+    hairSteps,
+    isViewingToday,
+    isWorkoutDoneOnSelectedDate,
+    loggedMealsForRoutineDate,
+    mergedWeightLogsMap,
+    pcosCycleMeta,
+    pcosState,
+    pedometerState,
+    recentMeals,
+    routineDateKey,
+    skincareDoneCount,
+    skincareSteps,
+    sleepHistory,
+    sleepSession,
+    spfConfig,
+    todaySteps,
+    todaysNutrition,
+    totalBurnedKcal,
+    weeklyBankLedger,
+  ]);
+
+  useEffect(() => {
+    if (!streaksHydratedRef.current || !isViewingToday) return;
+    setCardStreaksMap((prev) => {
+      const { nextMap, changed } = reconcileCardStreaksMap(
+        prev,
+        cardGoalEvaluations,
+        routineDateKey,
+        actualTodayIso
+      );
+      if (!changed) return prev;
+      void saveCardStreaksMap(userProfile.id, nextMap);
+      routineSyncClient.applyOptimisticRoutinePatch({
+        cardStatePatch: { cardStreaks: nextMap },
+      });
+      if (streakSyncTimerRef.current) clearTimeout(streakSyncTimerRef.current);
+      streakSyncTimerRef.current = setTimeout(() => {
+        void routineSyncClient.patchCardState({
+          layoutConfig: {
+            ...(routineSyncBundle?.cardState?.layout_config || {}),
+            card_streaks: nextMap,
+          },
+        });
+      }, 1500);
+      return nextMap;
+    });
+  }, [
+    actualTodayIso,
+    cardGoalEvaluations,
+    isViewingToday,
+    routineDateKey,
+    routineSyncBundle?.cardState?.layout_config,
+    userProfile.id,
+  ]);
 
   const handleAdjustBankDayCalories = (dateIso: string, deltaKcal: number) => {
     setCalorieBankAdj((prev) => {
@@ -5648,6 +5897,14 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                 entryScale = 1.02;
               }
 
+              const streakCount = getDisplayedCardStreak(
+                cardStreaksMap[entry.kind],
+                actualTodayIso
+              );
+              const isStreakFulfilled = Boolean(
+                cardGoalEvaluations[entry.kind]?.fulfilled
+              );
+
               return (
                 <AnimatedRoutineCard
                   key={entry.key}
@@ -5664,6 +5921,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                   pushDownPx={activeDeckPushDown}
                   scrollY={scrollY}
                   expandProgress={expandProgress}
+                  waterOpenSv={waterOpenSv}
                   expandedAnchorSv={expandedAnchorSv}
                   editProgressSv={editProgressSv}
                   dragFromIdxSv={dragFromIdxSv}
@@ -5673,6 +5931,8 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                   dragTranslateYSv={dragTranslateYSv}
                   isEditMode={isEditMode}
                   isThisCardExpanded={isAnyExpanded && idx === expandedAnchorIdx}
+                  streakCount={streakCount}
+                  isStreakFulfilled={isStreakFulfilled}
                   onPress={handleCardPress}
                   onRemoveCard={handleRemoveCardFromDeck}
                   onDragStart={handleDragStart}
@@ -5771,19 +6031,49 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                 {(activeTrayKind === 'food' &&
                   (!isPastSelectedDay || recommendedFoods.length > 0)) ||
                 (activeTrayKind === 'workout' &&
-                  isPastSelectedDay &&
-                  displayedWorkoutExercises.length > 0) ? (
+                  (!isPastSelectedDay || displayedWorkoutExercises.length > 0)) ? (
                   <Animated.View
-                    pointerEvents="none"
-                    style={[styles.recSubtitleWrap, foodSubtitleAnimStyle]}
+                    pointerEvents={activeTrayKind === 'workout' && !isPastSelectedDay ? 'box-none' : 'none'}
+                    style={[
+                      styles.recSubtitleWrap,
+                      activeTrayKind === 'workout' && !isPastSelectedDay && styles.recWorkoutBarWrap,
+                      foodSubtitleAnimStyle,
+                    ]}
                   >
                     <Text style={styles.recSubtitleText}>
                       {activeTrayKind === 'workout'
-                        ? 'Completed exercises'
+                        ? isPastSelectedDay
+                          ? 'Completed exercises'
+                          : 'Recommended moves'
                         : isPastSelectedDay
                         ? 'Logged food'
                         : 'Recommended dishes'}
                     </Text>
+
+                    {activeTrayKind === 'workout' && !isPastSelectedDay ? (
+                      <View style={styles.workoutTrayPillsRow}>
+                        <Pressable
+                          onPress={() => setWorkoutStudioTab('find')}
+                          style={({ pressed }) => [
+                            styles.workoutTrayActionPill,
+                            pressed && { opacity: 0.78 },
+                          ]}
+                        >
+                          <Search size={11} color="#FFFFFF" strokeWidth={2.3} />
+                          <Text style={styles.workoutTrayActionText}>Add Move</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => setWorkoutStudioTab('saved')}
+                          style={({ pressed }) => [
+                            styles.workoutTrayActionPillSecondary,
+                            pressed && { opacity: 0.78 },
+                          ]}
+                        >
+                          <Bookmark size={11} color="#111111" strokeWidth={2.3} />
+                          <Text style={styles.workoutTrayActionSecondaryText}>Saved</Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
                   </Animated.View>
                 ) : null}
 
@@ -5854,7 +6144,7 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
                     contentContainerStyle={{
                       paddingTop:
                         activeTrayKind === 'food' ||
-                        (activeTrayKind === 'workout' && isPastSelectedDay)
+                        activeTrayKind === 'workout'
                           ? 6
                           : 14,
                       paddingBottom: 14,
@@ -6014,6 +6304,24 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
         onClose={() => setShowCardLibraryModal(false)}
       />
 
+      <WorkoutStudioModal
+        visible={workoutStudioTab !== null}
+        initialTab={workoutStudioTab || 'find'}
+        targetDateIso={routineDateKey}
+        targetDateLabel={
+          isViewingToday ? 'Today' : `${activeWeekDay.weekdayShort} ${activeWeekDay.dayNumber}`
+        }
+        isPastDate={isPastSelectedDay}
+        currentWorkout={todayWorkout}
+        onWorkoutMutated={({ workoutActivity }) => {
+          if (workoutActivity && isViewingToday) {
+            openWorkoutActivity(workoutActivity, false);
+          }
+          void refreshRoutineSyncState(actualTodayIso);
+        }}
+        onClose={() => setWorkoutStudioTab(null)}
+      />
+
       {/* Bottom Black AI Coach Bar (auto-hidden when typing inline inside Weight card) */}
       {!isInlineInputFocused ? (
         <View
@@ -6043,11 +6351,14 @@ export const TodaysRoutineScreen: React.FC<TodaysRoutineScreenProps> = ({ onClos
             ) : (
               <Pressable
                 onPress={handleVoicePrompt}
-                style={styles.askActionIcon}
+                style={({ pressed }) => [
+                  styles.askActionIcon,
+                  pressed && { opacity: 0.7 },
+                ]}
                 hitSlop={8}
-                accessibilityLabel="Talk to Coach Mack"
+                accessibilityLabel="Call Coach Mack"
               >
-                <Mic size={19} color="#A1A1AA" />
+                <Phone size={19} color="#A1A1AA" />
               </Pressable>
             )}
           </View>
@@ -6429,6 +6740,50 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 2,
     zIndex: 3,
+  },
+  recWorkoutBarWrap: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 4,
+  },
+  workoutTrayPillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  workoutTrayActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#111111',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  workoutTrayActionText: {
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+    fontSize: 11,
+    color: '#FFFFFF',
+  },
+  workoutTrayActionPillSecondary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D4D4D8',
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  workoutTrayActionSecondaryText: {
+    fontFamily: Typography.fontFamilies.sansSemiBold,
+    fontSize: 11,
+    color: '#111111',
   },
   recSubtitleText: {
     fontFamily: Typography.fontFamilies.instrumentSerifItalic,

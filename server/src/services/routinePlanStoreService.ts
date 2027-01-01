@@ -164,7 +164,7 @@ export class RoutinePlanStoreService {
     }
   }
 
-  private static async ensureProfileExists(pool: any, userId: string): Promise<void> {
+  public static async ensureProfileExists(pool: any, userId: string): Promise<void> {
     if (!pool) return;
     await pool.query(
       `INSERT INTO profiles (id, name, height_cm, created_at, updated_at)

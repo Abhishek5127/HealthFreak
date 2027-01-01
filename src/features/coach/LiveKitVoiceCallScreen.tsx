@@ -70,6 +70,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     applyExternallyLoggedMeal,
     applyExternallyLoggedSleep,
     applyExternallyLoggedWater,
+    applyExternallyLoggedWeight,
     applyExternallyLoggedWorkout,
     applyExternallyRemovedMeal,
     refreshRoutineSyncState,
@@ -102,6 +103,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
   const applyMealRef = useRef(applyExternallyLoggedMeal);
   const applySleepRef = useRef(applyExternallyLoggedSleep);
   const applyWaterRef = useRef(applyExternallyLoggedWater);
+  const applyWeightRef = useRef(applyExternallyLoggedWeight);
   const applyWorkoutRef = useRef(applyExternallyLoggedWorkout);
   const applyRemovedMealRef = useRef(applyExternallyRemovedMeal);
   const refreshRoutineRef = useRef(refreshRoutineSyncState);
@@ -113,6 +115,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     applyMealRef.current = applyExternallyLoggedMeal;
     applySleepRef.current = applyExternallyLoggedSleep;
     applyWaterRef.current = applyExternallyLoggedWater;
+    applyWeightRef.current = applyExternallyLoggedWeight;
     applyWorkoutRef.current = applyExternallyLoggedWorkout;
     applyRemovedMealRef.current = applyExternallyRemovedMeal;
     refreshRoutineRef.current = refreshRoutineSyncState;
@@ -124,6 +127,7 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
     applyExternallyLoggedMeal,
     applyExternallyLoggedSleep,
     applyExternallyLoggedWater,
+    applyExternallyLoggedWeight,
     applyExternallyLoggedWorkout,
     applyExternallyRemovedMeal,
     refreshRoutineSyncState,
@@ -206,6 +210,11 @@ export const LiveKitVoiceCallScreen: React.FC<LiveKitVoiceCallScreenProps> = ({
           addedMl: ev.addedMl,
           totalWaterMl: ev.totalWaterMl,
           localDate: ev.localDate,
+        });
+      } else if (ev.type === 'logged_weight' && ev.weight) {
+        applyWeightRef.current({
+          weightKg: Number(ev.weight.weightKg || ev.weight.weight_kg || 0),
+          localDate: ev.weight.localDate,
         });
       } else if (ev.type === 'logged_workout') {
         if (ev.workout) {

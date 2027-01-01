@@ -382,6 +382,62 @@ coachRouter.post('/log-workout', async (req: Request, res: Response): Promise<vo
 });
 
 /**
+ * POST /api/coach/log-weight
+ * Logs body weight from live voice calls or coach tools cleanly across profile & Weight Tracker graph.
+ */
+coachRouter.post('/log-weight', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const coachReq = req as AuthenticatedCoachRequest;
+    const userId = coachReq.coachUserId!;
+    const rawWeight = Number(req.body?.weight_kg ?? req.body?.weightKg);
+    if (!Number.isFinite(rawWeight) || rawWeight < 25 || rawWeight > 300) {
+      res.status(400).json({ success: false, error: 'Valid weight_kg (25-300) is required' });
+      return;
+    }
+
+    const tz = await RoutinePlanStoreService.resolveUserTimezone(userId);
+    const todayIso = BulkSyncService.getTodayInTimezone(tz);
+    const targetIso = req.body?.date
+      ? RoutinePlanStoreService.resolveTargetDateIso(String(req.body.date), todayIso, true)
+      : todayIso;
+
+    const saved = await RoutinePlanStoreService.logWeightForDate(userId, targetIso, rawWeight, 'voice_coach');
+    res.json({ success: true, weight: saved });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to log weight' });
+  }
+});
+
+/**
+ * POST /api/coach/log-caffeine
+ * Logs a caffeine entry from live voice calls into Caffeine Clock.
+ */
+coachRouter.post('/log-caffeine', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const coachReq = req as AuthenticatedCoachRequest;
+    const userId = coachReq.coachUserId!;
+    const label = String(req.body?.label || 'Coffee').trim();
+    const mg = Math.max(15, Math.min(450, Math.round(Number(req.body?.mg || 110))));
+    const calories = Math.max(0, Math.min(400, Math.round(Number(req.body?.calories ?? 15))));
+
+    const tz = await RoutinePlanStoreService.resolveUserTimezone(userId);
+    const todayIso = BulkSyncService.getTodayInTimezone(tz);
+    const entry = await RoutinePlanStoreService.logCaffeineForDate({
+      userId,
+      localDate: todayIso,
+      label,
+      mg,
+      calories,
+      source: 'voice_coach',
+      loggedAtIso: new Date().toISOString(),
+    });
+    res.json({ success: true, entry });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to log caffeine' });
+  }
+});
+
+/**
  * POST /api/coach/resolve-issue
  * Permanently purges a resolved issue only after explicit user confirmation.
  */
@@ -652,6 +708,16 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
           cues: ex.stepsEn?.slice(0, 2) || [],
           avoid_if: ex.cautionAreas || [],
         }));
+        if (workoutActivity && workoutActivity.exercises?.length > 0 && !workoutActivity.safetyFlags?.noSafeExercises) {
+          const tz = await RoutinePlanStoreService.resolveUserTimezone(userId);
+          const todayIso = BulkSyncService.getTodayInTimezone(tz);
+          await WorkoutPlanService.syncGeneratedWorkoutToTodayRoutine(
+            userId,
+            workoutActivity,
+            todayIso,
+            promptRequest
+          ).catch(() => {});
+        }
       } catch (err: any) {
         console.warn('[CoachRoutes/suggest-workout] Library plan error:', err?.message);
       }
@@ -673,6 +739,7 @@ coachRouter.post('/suggest-workout', async (req: Request, res: Response): Promis
       level,
       exercises,
       workoutActivity,
+      routineSyncNeeded: Boolean(workoutActivity && workoutActivity.exercises?.length > 0),
       exercise_clearance_required: false,
       filtered_against_issues: openIssues.map(i => i.title),
     });
