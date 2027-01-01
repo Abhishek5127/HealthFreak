@@ -84,9 +84,36 @@ export interface StravaVectorMapProps {
   nearbyTracks: VectorTrackOverlay[];
   zonePolygon: VectorPoint[];
   zoneBeacons: VectorPoint[];
+  runningCoursesEnabled?: boolean;
+  runningCoursesGeoJson?: any;
+  selectedCourseGeoJson?: any;
+  selectedCourseBBox?: [number, number, number, number] | null;
+  selectedCourseFocusSeq?: number;
+  adminDrawMode?: boolean;
+  adminDrawPoints?: VectorPoint[];
+  cleanSatellite?: boolean;
+  satelliteTileUrl?: string | null;
   onPressMap?: () => Promise<void> | void;
   onPinCenterMove?: (pt: VectorPoint) => Promise<void> | void;
   onTapCoordinate?: (pt: VectorPoint) => Promise<void> | void;
+  onViewportMoved?: (vp: {
+    minLng: number;
+    minLat: number;
+    maxLng: number;
+    maxLat: number;
+    zoom: number;
+    centerLat: number;
+    centerLng: number;
+  }) => Promise<void> | void;
+  onSelectRunningCourse?: (props: {
+    id: string;
+    name: string;
+    tier: string;
+    length_m: number;
+    surface: string;
+    feature_kind: string;
+  }) => Promise<void> | void;
+  onTileErrorFallback?: (reason: string) => Promise<void> | void;
 }
 
 const LIBERTY_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
@@ -130,13 +157,18 @@ function tuneStravaLibertyStyle(base: Record<string, any>): Record<string, any> 
   return style;
 }
 
-function buildHybridSatelliteStyle(liberty: Record<string, any>): Record<string, any> {
+function buildHybridSatelliteStyle(
+  liberty: Record<string, any>,
+  satelliteTileUrl?: string | null,
+  hideRoadLines: boolean = false
+): Record<string, any> {
+  const effectiveTileUrl =
+    satelliteTileUrl ||
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
   const sources: Record<string, any> = {
     'esri-imagery': {
       type: 'raster',
-      tiles: [
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      ],
+      tiles: [effectiveTileUrl],
       tileSize: 256,
       maxzoom: 18,
     },
@@ -145,18 +177,22 @@ function buildHybridSatelliteStyle(liberty: Record<string, any>): Record<string,
     sources.openmaptiles = liberty.sources.openmaptiles;
   }
 
-  const keepLayerIds = new Set([
-    'park_outline',
-    'waterway_river',
-    'waterway_other',
-    'road_path_pedestrian',
-    'bridge_path_pedestrian',
-    'road_service_track',
-    'road_minor',
-    'road_secondary_tertiary',
-    'road_trunk_primary',
-    'road_motorway',
-  ]);
+  const keepLayerIds = new Set(
+    hideRoadLines
+      ? ['park_outline', 'waterway_river', 'waterway_other']
+      : [
+          'park_outline',
+          'waterway_river',
+          'waterway_other',
+          'road_path_pedestrian',
+          'bridge_path_pedestrian',
+          'road_service_track',
+          'road_minor',
+          'road_secondary_tertiary',
+          'road_trunk_primary',
+          'road_motorway',
+        ]
+  );
 
   const hybridLayers: any[] = [
     {
@@ -176,6 +212,11 @@ function buildHybridSatelliteStyle(liberty: Record<string, any>): Record<string,
     const isSymbol = rawLayer.type === 'symbol';
     const isKeptLine = keepLayerIds.has(rawLayer.id);
     if (!isSymbol && !isKeptLine) continue;
+
+    // In clean Satellite mode, suppress road-shield/road-name symbols while keeping place & water labels
+    if (hideRoadLines && isSymbol && /^road_/i.test(String(rawLayer.id || ''))) {
+      continue;
+    }
 
     const layer = JSON.parse(JSON.stringify(rawLayer));
     if (layer.type === 'line' && layer.paint) {
@@ -216,7 +257,11 @@ function buildHybridSatelliteStyle(liberty: Record<string, any>): Record<string,
   };
 }
 
-async function resolveStyleSpec(mode: VectorMapStyleMode): Promise<Record<string, any>> {
+async function resolveStyleSpec(
+  mode: VectorMapStyleMode,
+  satelliteTileUrl?: string | null,
+  hideRoadLines: boolean = false
+): Promise<Record<string, any>> {
   if (mode === 'dark') {
     return fetchCachedStyleJson(DARK_STYLE_URL, 'dark');
   }
@@ -224,17 +269,20 @@ async function resolveStyleSpec(mode: VectorMapStyleMode): Promise<Record<string
   if (mode === 'streets') {
     return tuneStravaLibertyStyle(liberty);
   }
-  return buildHybridSatelliteStyle(liberty);
+  return buildHybridSatelliteStyle(liberty, satelliteTileUrl, hideRoadLines);
 }
 
 const OVERLAY_SOURCE_IDS = [
   'hf-zone-poly-src',
   'hf-zone-beacons-src',
   'hf-nearby-src',
+  'running-courses',
+  'selected-running-course',
   'hf-course-src',
   'hf-km-src',
   'hf-live-src',
   'hf-runner-src',
+  'hf-admin-draw-src',
 ] as const;
 
 function makeCircleMetersPolygon(center: VectorPoint, radiusMeters: number): [number, number][] {
@@ -322,6 +370,125 @@ function ensureOverlaySourcesAndLayers(map: MapLibreMap): void {
         'line-width': 3,
         'line-dasharray': [3, 2.5],
         'line-opacity': 0.65,
+      },
+    });
+  }
+  if (!map.getLayer('running-courses-casing')) {
+    map.addLayer({
+      id: 'running-courses-casing',
+      type: 'line',
+      source: 'running-courses',
+      filter: ['!=', ['get', 'feature_kind'], 'spot'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#091522',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.6, 14, 4.4, 17, 7.6],
+        'line-opacity': 0.72,
+      },
+    });
+  }
+  if (!map.getLayer('running-courses-line')) {
+    map.addLayer({
+      id: 'running-courses-line',
+      type: 'line',
+      source: 'running-courses',
+      filter: ['!=', ['get', 'feature_kind'], 'spot'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': [
+          'case',
+          ['==', ['get', 'tier'], 'popular'],
+          [
+            'interpolate',
+            ['linear'],
+            ['coalesce', ['get', 'distinct_users'], 3],
+            3,
+            '#6CA5EB',
+            5,
+            '#8FC1FF',
+            10,
+            '#D1EAFF',
+          ],
+          '#8FC1FF',
+        ],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 14, 2.5, 17, 5],
+        'line-opacity': [
+          'case',
+          ['==', ['get', 'tier'], 'popular'],
+          [
+            'interpolate',
+            ['linear'],
+            ['coalesce', ['get', 'distinct_users'], 3],
+            3,
+            0.78,
+            5,
+            0.9,
+            10,
+            1.0,
+          ],
+          0.92,
+        ],
+      },
+    });
+  }
+  if (!map.getLayer('running-courses-spot-circle')) {
+    map.addLayer({
+      id: 'running-courses-spot-circle',
+      type: 'circle',
+      source: 'running-courses',
+      filter: ['==', ['get', 'feature_kind'], 'spot'],
+      paint: {
+        'circle-radius': 6,
+        'circle-color': '#8FC1FF',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#091522',
+        'circle-opacity': 0.92,
+      },
+    });
+  }
+  if (!map.getLayer('running-courses-spot-label')) {
+    map.addLayer({
+      id: 'running-courses-spot-label',
+      type: 'symbol',
+      source: 'running-courses',
+      filter: ['==', ['get', 'feature_kind'], 'spot'],
+      minzoom: 12,
+      layout: {
+        'text-field': ['coalesce', ['get', 'name'], 'Running ground'],
+        'text-size': 11,
+        'text-offset': [0, 1.2],
+        'text-anchor': 'top',
+      },
+      paint: {
+        'text-color': '#D8EBFF',
+        'text-halo-color': 'rgba(9, 21, 34, 0.92)',
+        'text-halo-width': 1.4,
+      },
+    });
+  }
+  if (!map.getLayer('selected-running-course-casing')) {
+    map.addLayer({
+      id: 'selected-running-course-casing',
+      type: 'line',
+      source: 'selected-running-course',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#2B0D07',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 5.4, 14, 8, 17, 11.5],
+        'line-opacity': 0.72,
+      },
+    });
+  }
+  if (!map.getLayer('selected-running-course-line')) {
+    map.addLayer({
+      id: 'selected-running-course-line',
+      type: 'line',
+      source: 'selected-running-course',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#FF715F',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 3.2, 14, 5.2, 17, 8],
+        'line-opacity': 0.98,
       },
     });
   }
@@ -456,6 +623,33 @@ function ensureOverlaySourcesAndLayers(map: MapLibreMap): void {
       },
     });
   }
+  if (!map.getLayer('hf-admin-draw-line')) {
+    map.addLayer({
+      id: 'hf-admin-draw-line',
+      type: 'line',
+      source: 'hf-admin-draw-src',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#7AE69E',
+        'line-width': 3.5,
+        'line-dasharray': [2, 1.5],
+      },
+    });
+  }
+  if (!map.getLayer('hf-admin-draw-pts')) {
+    map.addLayer({
+      id: 'hf-admin-draw-pts',
+      type: 'circle',
+      source: 'hf-admin-draw-src',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 5.5,
+        'circle-color': '#FFFFFF',
+        'circle-stroke-width': 2.2,
+        'circle-stroke-color': '#10B981',
+      },
+    });
+  }
 }
 
 export default function StravaVectorMap(props: StravaVectorMapProps) {
@@ -468,6 +662,11 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
     isTracking,
     pinAdjustMode,
     focusRevision,
+    selectedCourseBBox = null,
+    selectedCourseFocusSeq = 0,
+    cleanSatellite = false,
+    satelliteTileUrl = null,
+    runningCoursesEnabled = false,
     zoomSeq,
     zoomDelta,
     recenterSeq,
@@ -484,6 +683,8 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
   const lastFocusRevRef = useRef<number>(-1);
   const lastZoomSeqRef = useRef<number>(0);
   const lastRecenterSeqRef = useRef<number>(0);
+  const lastSelectedFocusSeqRef = useRef<number>(0);
+  const esriErrorCountRef = useRef<number>(0);
   const hadInitialSeedRef = useRef<boolean>(false);
   const latestDataRef = useRef(props);
 
@@ -674,6 +875,61 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
       }
       runnerSrc.setData({ type: 'FeatureCollection', features });
     }
+
+    const runningCoursesSrc = map.getSource('running-courses') as GeoJSONSource | undefined;
+    if (runningCoursesSrc) {
+      if (p.runningCoursesEnabled && p.runningCoursesGeoJson?.features) {
+        runningCoursesSrc.setData(p.runningCoursesGeoJson);
+      } else {
+        runningCoursesSrc.setData(emptyFeatureCollection());
+      }
+    }
+
+    const selectedCourseSrc = map.getSource('selected-running-course') as
+      | GeoJSONSource
+      | undefined;
+    if (selectedCourseSrc) {
+      if (p.runningCoursesEnabled && p.selectedCourseGeoJson) {
+        const g = p.selectedCourseGeoJson;
+        if (g.type === 'FeatureCollection') {
+          selectedCourseSrc.setData(g);
+        } else if (g.type === 'Feature') {
+          selectedCourseSrc.setData({ type: 'FeatureCollection', features: [g] });
+        } else {
+          selectedCourseSrc.setData({
+            type: 'FeatureCollection',
+            features: [{ type: 'Feature', properties: {}, geometry: g }],
+          });
+        }
+      } else {
+        selectedCourseSrc.setData(emptyFeatureCollection());
+      }
+    }
+
+    const adminDrawSrc = map.getSource('hf-admin-draw-src') as GeoJSONSource | undefined;
+    if (adminDrawSrc) {
+      const pts = p.adminDrawPoints || [];
+      if (pts.length > 0) {
+        const drawFeatures: any[] = pts.map((pt) => ({
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'Point', coordinates: [pt.lng, pt.lat] },
+        }));
+        if (pts.length >= 2) {
+          drawFeatures.push({
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'LineString',
+              coordinates: pts.map((pt) => [pt.lng, pt.lat]),
+            },
+          });
+        }
+        adminDrawSrc.setData({ type: 'FeatureCollection', features: drawFeatures });
+      } else {
+        adminDrawSrc.setData(emptyFeatureCollection());
+      }
+    }
   };
 
   // Initialize MapLibre GL map once
@@ -689,8 +945,14 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
 
     const initialCenter: [number, number] = seed ? [seed.lng, seed.lat] : [77.209, 28.6139];
     const initialMode = latestDataRef.current.styleMode;
+    const hideSatRoads = Boolean(
+      latestDataRef.current.runningCoursesEnabled || latestDataRef.current.cleanSatellite
+    );
 
-    void Promise.all([ensureMapLibreWorkerUrl(), resolveStyleSpec(initialMode)])
+    void Promise.all([
+      ensureMapLibreWorkerUrl(),
+      resolveStyleSpec(initialMode, latestDataRef.current.satelliteTileUrl, hideSatRoads),
+    ])
       .then(([, styleSpec]) => {
       if (cancelled || !containerRef.current) return;
 
@@ -707,7 +969,16 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
       map.scrollZoom.setWheelZoomRate(1 / 480);
       map.scrollZoom.setZoomRate(1 / 120);
 
-      map.on('error', (evt) => {
+      map.on('error', (evt: any) => {
+        if (evt?.sourceId === 'esri-imagery' && loadedStyleModeRef.current === 'satellite') {
+          esriErrorCountRef.current += 1;
+          if (esriErrorCountRef.current >= 3) {
+            esriErrorCountRef.current = 0;
+            void latestDataRef.current.onTileErrorFallback?.(
+              evt?.error?.message || 'esri-imagery tile failure'
+            );
+          }
+        }
         if (evt?.error) {
           console.warn('[StravaVectorMap] MapLibre error:', evt.error.message || evt.error);
         }
@@ -716,15 +987,39 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
       loadedStyleModeRef.current = initialMode;
       mapRef.current = map;
 
+      const emitViewport = () => {
+        const p = latestDataRef.current;
+        if (!p.runningCoursesEnabled || !p.interactive || !p.onViewportMoved) return;
+        const b = map.getBounds();
+        const c = map.getCenter();
+        void p.onViewportMoved({
+          minLng: b.getWest(),
+          minLat: b.getSouth(),
+          maxLng: b.getEast(),
+          maxLat: b.getNorth(),
+          zoom: map.getZoom(),
+          centerLat: c.lat,
+          centerLng: c.lng,
+        });
+      };
+
       map.on('load', () => {
         if (cancelled) return;
         styleReadyRef.current = true;
         syncAllOverlaySources(latestDataRef.current);
+        emitViewport();
 
         // If user switched theme while initial style JSON was still fetching, apply it now
         const activeMode = latestDataRef.current.styleMode;
         if (activeMode !== loadedStyleModeRef.current) {
-          void resolveStyleSpec(activeMode).then((nextSpec) => {
+          const hideRoads = Boolean(
+            latestDataRef.current.runningCoursesEnabled || latestDataRef.current.cleanSatellite
+          );
+          void resolveStyleSpec(
+            activeMode,
+            latestDataRef.current.satelliteTileUrl,
+            hideRoads
+          ).then((nextSpec) => {
             if (cancelled || !mapRef.current) return;
             loadedStyleModeRef.current = activeMode;
             styleReadyRef.current = false;
@@ -757,12 +1052,21 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
           lng: c.lng,
           elevationM: latestDataRef.current.currentPosition?.elevationM ?? 200,
         });
+        emitViewport();
       });
 
       map.on('click', (e: MapMouseEvent) => {
         const p = latestDataRef.current;
         if (!p.interactive && p.onPressMap) {
           void p.onPressMap();
+          return;
+        }
+        if (p.adminDrawMode && p.onTapCoordinate) {
+          void p.onTapCoordinate({
+            lat: e.lngLat.lat,
+            lng: e.lngLat.lng,
+            elevationM: p.currentPosition?.elevationM ?? 200,
+          });
           return;
         }
         if (p.pinAdjustMode && p.onTapCoordinate) {
@@ -773,6 +1077,34 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
           };
           map.easeTo({ center: [clicked.lng, clicked.lat], duration: 240 });
           void p.onTapCoordinate(clicked);
+          return;
+        }
+        if (p.runningCoursesEnabled && p.onSelectRunningCourse) {
+          const hitBox: [[number, number], [number, number]] = [
+            [e.point.x - 10, e.point.y - 10],
+            [e.point.x + 10, e.point.y + 10],
+          ];
+          const queryLayers = [
+            'running-courses-line',
+            'running-courses-casing',
+            'running-courses-spot-circle',
+          ].filter((lid) => Boolean(map.getLayer(lid)));
+          if (queryLayers.length > 0) {
+            const hits = map.queryRenderedFeatures(hitBox, { layers: queryLayers });
+            if (hits && hits.length > 0) {
+              const propsHit = hits[0].properties || {};
+              if (propsHit.id) {
+                void p.onSelectRunningCourse({
+                  id: String(propsHit.id),
+                  name: String(propsHit.name || 'Running Course'),
+                  tier: String(propsHit.tier || 'park'),
+                  length_m: Number(propsHit.length_m || 0),
+                  surface: String(propsHit.surface || ''),
+                  feature_kind: String(propsHit.feature_kind || 'course'),
+                });
+              }
+            }
+          }
         }
       });
     });
@@ -819,7 +1151,8 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
     let cancelled = false;
     styleReadyRef.current = false;
     const cleanupStyleTimers: (() => void)[] = [];
-    void resolveStyleSpec(styleMode).then((styleSpec) => {
+    const hideSatRoads = Boolean(runningCoursesEnabled || cleanSatellite);
+    void resolveStyleSpec(styleMode, satelliteTileUrl, hideSatRoads).then((styleSpec) => {
       if (cancelled || !mapRef.current) return;
       loadedStyleModeRef.current = styleMode;
       const reattachOverlays = () => {
@@ -844,7 +1177,27 @@ export default function StravaVectorMap(props: StravaVectorMapProps) {
       cancelled = true;
       for (const fn of cleanupStyleTimers) fn();
     };
-  }, [styleMode]);
+  }, [cleanSatellite, runningCoursesEnabled, satelliteTileUrl, styleMode]);
+
+  // Fit camera bounds smoothly when user selects a nearby running course
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || selectedCourseFocusSeq === lastSelectedFocusSeqRef.current) return;
+    lastSelectedFocusSeqRef.current = selectedCourseFocusSeq;
+    if (selectedCourseBBox && selectedCourseBBox.length === 4) {
+      map.fitBounds(
+        [
+          [selectedCourseBBox[0], selectedCourseBBox[1]],
+          [selectedCourseBBox[2], selectedCourseBBox[3]],
+        ],
+        {
+          padding: { top: 96, bottom: 260, left: 42, right: 42 },
+          duration: 420,
+          maxZoom: 17,
+        }
+      );
+    }
+  }, [selectedCourseBBox, selectedCourseFocusSeq]);
 
   // Keep latest props ref + GeoJSON layers synchronized after every render
   useEffect(() => {

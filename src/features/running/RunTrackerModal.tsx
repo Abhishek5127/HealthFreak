@@ -32,7 +32,27 @@ import {
 } from 'lucide-react-native';
 import { Typography } from '../../theme/typography';
 import { useApp } from '../../state/AppContext';
+import { isRunningCoursesEnabled } from '../../config/featureFlags';
+import { RUNNING_COURSES_CONFIG } from './courseClassifierConfig';
+import { AdminCourseEditorPanel } from './components/AdminCourseEditorPanel';
+import { CourseFinderSheet, type LengthFilterId } from './components/CourseFinderSheet';
 import { RunCourseMapCanvas } from './components/RunCourseMapCanvas';
+import {
+  adminCreateCuratedCourse,
+  adminDeleteCuratedCourse,
+  adminListCuratedCourses,
+  adminUpdateCuratedCourse,
+  fetchNearbyRunningCourses,
+  fetchRunningCoursesViewport,
+  fetchRunningUserSettings,
+  nearbyCourseToRunningCourse,
+  setHelpImproveRoutesOptIn,
+  submitCourseSuggestion,
+  uploadCompletedRunToServer,
+  type CuratedAdminCourseItem,
+  type NearbyCourseItem,
+  type RunningCourseFeatureCollection,
+} from './runningCoursesApi';
 import {
   CompletedRunRecord,
   LatLngPoint,
@@ -115,12 +135,48 @@ export const RunTrackerModal: React.FC<RunTrackerModalProps> = ({
   const [focusRevision, setFocusRevision] = useState<number>(0);
   const [panExploreCenter, setPanExploreCenter] = useState<LatLngPoint | null>(null);
   const [extraPlaceLabels, setExtraPlaceLabels] = useState<MapPlaceLabel[]>([]);
+  const runningCoursesEnabled = isRunningCoursesEnabled();
+
+  const [viewportCoursesGeoJson, setViewportCoursesGeoJson] =
+    useState<RunningCourseFeatureCollection | null>(null);
+  const [nearbyFinderCourses, setNearbyFinderCourses] = useState<NearbyCourseItem[]>([]);
+  const [nearbyLoading, setNearbyLoading] = useState<boolean>(false);
+  const [lengthFilter, setLengthFilter] = useState<LengthFilterId>('all');
+  const [selectedNearbyCourse, setSelectedNearbyCourse] = useState<NearbyCourseItem | null>(null);
+  const [selectedCourseGeoJson, setSelectedCourseGeoJson] = useState<any>(null);
+  const [selectedCourseBBox, setSelectedCourseBBox] =
+    useState<[number, number, number, number] | null>(null);
+  const [selectedCourseFocusSeq, setSelectedCourseFocusSeq] = useState<number>(0);
+  const [showSearchHereBtn, setShowSearchHereBtn] = useState<boolean>(false);
+  const [lastSearchedCenter, setLastSearchedCenter] = useState<LatLngPoint | null>(null);
+  const [latestViewport, setLatestViewport] = useState<{
+    minLng: number;
+    minLat: number;
+    maxLng: number;
+    maxLat: number;
+    zoom: number;
+    centerLat: number;
+    centerLng: number;
+  } | null>(null);
+  const [helpImproveRoutes, setHelpImproveRoutes] = useState<boolean>(false);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [adminEditorOpen, setAdminEditorOpen] = useState<boolean>(false);
+  const [adminDrawMode, setAdminDrawMode] = useState<boolean>(false);
+  const [adminDrawPoints, setAdminDrawPoints] = useState<LatLngPoint[]>([]);
+  const [curatedAdminItems, setCuratedAdminItems] = useState<CuratedAdminCourseItem[]>([]);
+  const [adminBusy, setAdminBusy] = useState<boolean>(false);
+  const [suggestOpen, setSuggestOpen] = useState<boolean>(false);
+  const [suggestName, setSuggestName] = useState<string>('');
+  const [suggestSurface, setSuggestSurface] = useState<string>('Park Loop');
+  const [suggestStatusMsg, setSuggestStatusMsg] = useState<string | null>(null);
+  const viewportDebounceRef = useRef<any>(null);
 
   const currentPosition =
     mode === 'adjust_pin' && draftPin ? draftPin : livePosition || anchorCenter;
 
-  // Dynamically load place labels for wherever the user pans in the full-screen map
+  // Dynamically load place labels for wherever the user pans in the full-screen map (legacy mode only)
   useEffect(() => {
+    if (runningCoursesEnabled) return;
     const target = panExploreCenter || currentPosition;
     if (!visible || !target) return;
     let cancelled = false;
@@ -137,7 +193,71 @@ export const RunTrackerModal: React.FC<RunTrackerModalProps> = ({
       cancelled = true;
       clearTimeout(tid);
     };
-  }, [currentPosition, panExploreCenter, visible]);
+  }, [currentPosition, panExploreCenter, runningCoursesEnabled, visible]);
+
+  const loadNearbyForCenter = useCallback(
+    async (center: LatLngPoint, filter: LengthFilterId, vpOverride?: typeof latestViewport) => {
+      if (!runningCoursesEnabled) return;
+      setNearbyLoading(true);
+      const minLenM = filter === 'medium' ? 2000 : filter === 'long' ? 5000 : 0;
+      const maxLenM = filter === 'short' ? 2000 : filter === 'medium' ? 5000 : null;
+      try {
+        const items = await fetchNearbyRunningCourses({
+          lat: center.lat,
+          lng: center.lng,
+          radiusM: RUNNING_COURSES_CONFIG.mapViewport.defaultSearchRadiusMeters,
+          minLenM,
+          maxLenM,
+        });
+        setNearbyFinderCourses(items);
+        setLastSearchedCenter(center);
+        setShowSearchHereBtn(false);
+        const vp = vpOverride || latestViewport;
+        if (vp) {
+          const fc = await fetchRunningCoursesViewport(vp, true);
+          setViewportCoursesGeoJson(fc);
+        }
+      } finally {
+        setNearbyLoading(false);
+      }
+    },
+    [latestViewport, runningCoursesEnabled]
+  );
+
+  useEffect(() => {
+    if (!visible || !runningCoursesEnabled) return;
+    let cancelled = false;
+    fetchRunningUserSettings()
+      .then((s) => {
+        if (!cancelled) {
+          setHelpImproveRoutes(s.helpImproveRoutes);
+          setIsAdmin(s.isAdmin);
+        }
+      })
+      .catch(() => {});
+    const initTid =
+      anchorCenter && nearbyFinderCourses.length === 0
+        ? setTimeout(() => {
+            if (!cancelled) {
+              void loadNearbyForCenter(anchorCenter, lengthFilter);
+            }
+          }, 0)
+        : null;
+    return () => {
+      cancelled = true;
+      if (initTid) clearTimeout(initTid);
+      if (viewportDebounceRef.current) {
+        clearTimeout(viewportDebounceRef.current);
+      }
+    };
+  }, [
+    anchorCenter,
+    lengthFilter,
+    loadNearbyForCenter,
+    nearbyFinderCourses.length,
+    runningCoursesEnabled,
+    visible,
+  ]);
 
   const activePlaceLabels = useMemo(() => {
     if (extraPlaceLabels.length === 0) return initialPlaceLabels;
@@ -238,13 +358,13 @@ export const RunTrackerModal: React.FC<RunTrackerModalProps> = ({
     };
   }, [anchorCenter, draftPin, mode, searchQuery]);
 
-  const activeCourse = useMemo(
-    () =>
-      selectedCourseId === 'free_run'
-        ? null
-        : courses.find((c) => c.id === selectedCourseId) || null,
-    [courses, selectedCourseId]
-  );
+  const activeCourse = useMemo(() => {
+    if (selectedCourseId === 'free_run') return null;
+    if (runningCoursesEnabled && selectedNearbyCourse && selectedNearbyCourse.id === selectedCourseId) {
+      return nearbyCourseToRunningCourse(selectedNearbyCourse);
+    }
+    return courses.find((c) => c.id === selectedCourseId) || null;
+  }, [courses, runningCoursesEnabled, selectedCourseId, selectedNearbyCourse]);
 
   const recognizedLocalTracks = useMemo(
     () =>
@@ -516,6 +636,24 @@ export const RunTrackerModal: React.FC<RunTrackerModalProps> = ({
     const nextList = await saveCompletedRun(userProfile.id, record);
     onRunsUpdated(nextList);
 
+    if (runningCoursesEnabled) {
+      setSuggestOpen(false);
+      setSuggestName(record.courseName);
+      setSuggestStatusMsg(null);
+      void uploadCompletedRunToServer({
+        id: record.id,
+        courseId: record.courseId,
+        courseName: record.courseName,
+        startedAtIso: record.startedAtIso,
+        durationSec: finalDur,
+        distanceKm: finalDist,
+        avgPaceSecPerKm: record.avgPaceSecPerKm,
+        caloriesBurned: finalCalories,
+        elevationGainM: record.elevationGainM,
+        points: finalCoords,
+      });
+    }
+
     applyExternallyLoggedWorkout({
       exerciseName: record.courseName,
       durationMinutes: Math.max(1, Math.round(finalDur / 60)),
@@ -617,28 +755,125 @@ export const RunTrackerModal: React.FC<RunTrackerModalProps> = ({
           }
           liveTrace={mode === 'summary' && finishedRun ? finishedRun.coordinates : liveTrace}
           currentPosition={currentPosition}
-          nearbyTracks={mode === 'explore' ? recognizedLocalTracks : []}
+          nearbyTracks={runningCoursesEnabled ? [] : mode === 'explore' ? recognizedLocalTracks : []}
           placeLabels={mode === 'history' ? [] : activePlaceLabels}
           maxLabels={16}
           gpsModeLabel={liveBadgeText}
           isTracking={mode === 'running'}
           interactiveControls={mode !== 'history'}
           showKmMarkers={Boolean(activeCourse)}
-          showZoneHighlight={!activeCourse && mode !== 'adjust_pin'}
+          showZoneHighlight={!runningCoursesEnabled && !activeCourse && mode !== 'adjust_pin'}
           pinAdjustMode={mode === 'adjust_pin'}
           focusRevision={focusRevision}
           controlsTopInset={Math.max(insets.top + 60, 68)}
+          attributionBottomInset={mode === 'history' ? 12 : runningCoursesEnabled && mode === 'explore' ? 320 : 140}
           mapProvider={mapProvider}
           initialStyle="satellite"
           borderRadius={0}
+          runningCoursesEnabled={runningCoursesEnabled}
+          runningCoursesGeoJson={viewportCoursesGeoJson}
+          selectedCourseGeoJson={selectedCourseGeoJson}
+          selectedCourseBBox={selectedCourseBBox}
+          selectedCourseFocusSeq={selectedCourseFocusSeq}
+          adminDrawMode={adminEditorOpen && adminDrawMode}
+          adminDrawPoints={adminDrawPoints}
           onPinCenterMove={(pt) => {
             setPanExploreCenter(pt);
             if (mode === 'adjust_pin') {
               setDraftPin(pt);
             }
           }}
+          onViewportMoved={(vp) => {
+            if (!runningCoursesEnabled || mode !== 'explore') return;
+            setLatestViewport(vp);
+            if (lastSearchedCenter) {
+              const movedKm = haversineDistanceKm(lastSearchedCenter, {
+                lat: vp.centerLat,
+                lng: vp.centerLng,
+              });
+              if (movedKm > 0.25) {
+                setShowSearchHereBtn(true);
+              }
+            }
+            if (viewportDebounceRef.current) {
+              clearTimeout(viewportDebounceRef.current);
+            }
+            viewportDebounceRef.current = setTimeout(() => {
+              fetchRunningCoursesViewport(vp)
+                .then((fc) => setViewportCoursesGeoJson(fc))
+                .catch(() => {});
+            }, RUNNING_COURSES_CONFIG.mapViewport.debounceMs);
+          }}
+          onSelectRunningCourse={(propsHit) => {
+            if (!runningCoursesEnabled || mode !== 'explore') return;
+            const nearbyHit = nearbyFinderCourses.find((c) => c.id === propsHit.id);
+            if (nearbyHit) {
+              setSelectedNearbyCourse(nearbyHit);
+              setPickedCourseId(nearbyHit.id);
+              setSelectedCourseGeoJson(nearbyHit.geojson);
+              setSelectedCourseBBox([
+                nearbyHit.min_lng,
+                nearbyHit.min_lat,
+                nearbyHit.max_lng,
+                nearbyHit.max_lat,
+              ]);
+              setSelectedCourseFocusSeq((s) => s + 1);
+              return;
+            }
+            const feat = viewportCoursesGeoJson?.features?.find(
+              (f: any) => String(f?.properties?.id || f?.id) === propsHit.id
+            );
+            if (feat?.geometry && feat.geometry.type !== 'Point') {
+              const flat: [number, number][] =
+                feat.geometry.type === 'LineString'
+                  ? feat.geometry.coordinates
+                  : (feat.geometry.coordinates || []).flat();
+              if (flat.length >= 2) {
+                let minLng = Infinity;
+                let minLat = Infinity;
+                let maxLng = -Infinity;
+                let maxLat = -Infinity;
+                for (const [lng, lat] of flat) {
+                  if (lng < minLng) minLng = lng;
+                  if (lat < minLat) minLat = lat;
+                  if (lng > maxLng) maxLng = lng;
+                  if (lat > maxLat) maxLat = lat;
+                }
+                const synth: NearbyCourseItem = {
+                  id: propsHit.id,
+                  name: propsHit.name,
+                  tier: (propsHit.tier as any) || 'park',
+                  surface: propsHit.surface || '',
+                  length_m: propsHit.length_m || 0,
+                  distance_m: currentPosition
+                    ? Math.round(
+                        haversineDistanceKm(currentPosition, {
+                          lat: (minLat + maxLat) / 2,
+                          lng: (minLng + maxLng) / 2,
+                        }) * 1000
+                      )
+                    : 0,
+                  min_lng: minLng,
+                  min_lat: minLat,
+                  max_lng: maxLng,
+                  max_lat: maxLat,
+                  distinct_users: 0,
+                  geojson: feat.geometry,
+                };
+                setSelectedNearbyCourse(synth);
+                setPickedCourseId(synth.id);
+                setSelectedCourseGeoJson(feat.geometry);
+                setSelectedCourseBBox([minLng, minLat, maxLng, maxLat]);
+                setSelectedCourseFocusSeq((s) => s + 1);
+              }
+            }
+          }}
           onTapCoordinate={
-            mode === 'adjust_pin'
+            adminEditorOpen && adminDrawMode
+              ? (pt) => {
+                  setAdminDrawPoints((prev) => [...prev, pt]);
+                }
+              : mode === 'adjust_pin'
               ? (pt) => {
                   setPanExploreCenter(pt);
                   setDraftPin(pt);
@@ -716,6 +951,31 @@ export const RunTrackerModal: React.FC<RunTrackerModalProps> = ({
             ) : null}
           </View>
         </View>
+
+        {/* "Search Here" Floating Pill after panning when Course Finder is enabled */}
+        {runningCoursesEnabled && mode === 'explore' && showSearchHereBtn && latestViewport ? (
+          <View
+            style={[
+              styles.searchHereWrap,
+              { top: Math.max(insets.top + 56, 62) },
+            ]}
+            pointerEvents="box-none"
+          >
+            <Pressable
+              onPress={() =>
+                void loadNearbyForCenter(
+                  { lat: latestViewport.centerLat, lng: latestViewport.centerLng },
+                  lengthFilter,
+                  latestViewport
+                )
+              }
+              style={styles.searchHerePill}
+            >
+              <Search size={13} color="#0D1611" />
+              <Text style={styles.searchHereText}>Search Here</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {/* Location Correction Search Box */}
         {mode === 'adjust_pin' ? (
@@ -864,7 +1124,154 @@ export const RunTrackerModal: React.FC<RunTrackerModalProps> = ({
             ) : null}
 
             {mode === 'explore' ? (
-              <View style={styles.exploreCard}>
+              runningCoursesEnabled ? (
+                adminEditorOpen && isAdmin ? (
+                  <AdminCourseEditorPanel
+                    drawMode={adminDrawMode}
+                    drawPoints={adminDrawPoints}
+                    curatedItems={curatedAdminItems}
+                    completedRuns={completedRuns}
+                    busy={adminBusy}
+                    onToggleDrawMode={setAdminDrawMode}
+                    onUndoDrawPoint={() =>
+                      setAdminDrawPoints((prev) => prev.slice(0, -1))
+                    }
+                    onClearDrawPoints={() => setAdminDrawPoints([])}
+                    onSaveDrawnCourse={async (payload) => {
+                      setAdminBusy(true);
+                      try {
+                        await adminCreateCuratedCourse({
+                          ...payload,
+                          sourceKind: 'admin_draw',
+                          points: adminDrawPoints,
+                        });
+                        setAdminDrawPoints([]);
+                        const nextList = await adminListCuratedCourses();
+                        setCuratedAdminItems(nextList);
+                        if (latestViewport) {
+                          void loadNearbyForCenter(
+                            { lat: latestViewport.centerLat, lng: latestViewport.centerLng },
+                            lengthFilter,
+                            latestViewport
+                          );
+                        }
+                      } finally {
+                        setAdminBusy(false);
+                      }
+                    }}
+                    onSaveRunAsCourse={async (run, payload) => {
+                      setAdminBusy(true);
+                      try {
+                        await adminCreateCuratedCourse({
+                          ...payload,
+                          sourceKind: 'admin_run',
+                          points: run.coordinates,
+                        });
+                        const nextList = await adminListCuratedCourses();
+                        setCuratedAdminItems(nextList);
+                        if (currentPosition) {
+                          void loadNearbyForCenter(currentPosition, lengthFilter);
+                        }
+                      } finally {
+                        setAdminBusy(false);
+                      }
+                    }}
+                    onApproveCourse={async (item) => {
+                      setAdminBusy(true);
+                      try {
+                        await adminUpdateCuratedCourse(item.id, { status: 'approved' });
+                        const nextList = await adminListCuratedCourses();
+                        setCuratedAdminItems(nextList);
+                        if (currentPosition) {
+                          void loadNearbyForCenter(currentPosition, lengthFilter);
+                        }
+                      } finally {
+                        setAdminBusy(false);
+                      }
+                    }}
+                    onDeleteCourse={async (item) => {
+                      setAdminBusy(true);
+                      try {
+                        await adminDeleteCuratedCourse(item.id);
+                        const nextList = await adminListCuratedCourses();
+                        setCuratedAdminItems(nextList);
+                        if (currentPosition) {
+                          void loadNearbyForCenter(currentPosition, lengthFilter);
+                        }
+                      } finally {
+                        setAdminBusy(false);
+                      }
+                    }}
+                    onClose={() => {
+                      setAdminEditorOpen(false);
+                      setAdminDrawMode(false);
+                    }}
+                  />
+                ) : (
+                  <View style={styles.exploreCard}>
+                    {!currentPosition ? (
+                      <Pressable
+                        onPress={() => void onRequestLocation()}
+                        style={styles.primaryStartBtn}
+                      >
+                        <LocateFixed size={16} color="#111311" />
+                        <Text style={styles.primaryStartText}>Allow Location</Text>
+                      </Pressable>
+                    ) : (
+                      <CourseFinderSheet
+                        courses={nearbyFinderCourses}
+                        selectedCourseId={selectedNearbyCourse?.id ?? null}
+                        loading={nearbyLoading}
+                        lengthFilter={lengthFilter}
+                        onChangeLengthFilter={(f) => {
+                          setLengthFilter(f);
+                          const c = latestViewport
+                            ? { lat: latestViewport.centerLat, lng: latestViewport.centerLng }
+                            : currentPosition;
+                          if (c) void loadNearbyForCenter(c, f);
+                        }}
+                        onSelectCourse={(courseItem) => {
+                          setSelectedNearbyCourse(courseItem);
+                          setPickedCourseId(courseItem.id);
+                          setSelectedCourseGeoJson(courseItem.geojson);
+                          setSelectedCourseBBox([
+                            courseItem.min_lng,
+                            courseItem.min_lat,
+                            courseItem.max_lng,
+                            courseItem.max_lat,
+                          ]);
+                          setSelectedCourseFocusSeq((s) => s + 1);
+                        }}
+                        onRunSelected={(courseItem) => {
+                          if (courseItem) {
+                            setSelectedNearbyCourse(courseItem);
+                            setPickedCourseId(courseItem.id);
+                          } else {
+                            setPickedCourseId('free_run');
+                          }
+                          void handleStartRun();
+                        }}
+                        helpImproveRoutes={helpImproveRoutes}
+                        onToggleHelpImproveRoutes={(nextVal) => {
+                          setHelpImproveRoutes(nextVal);
+                          void setHelpImproveRoutesOptIn(nextVal).catch(() => {
+                            setHelpImproveRoutes(!nextVal);
+                          });
+                        }}
+                        isAdmin={isAdmin}
+                        onOpenAdminEditor={() => {
+                          setAdminEditorOpen(true);
+                          setAdminDrawMode(true);
+                          void adminListCuratedCourses()
+                            .then(setCuratedAdminItems)
+                            .catch(() => {});
+                        }}
+                      />
+                    )}
+                  </View>
+                )
+              ) : (
+                <View style={styles.exploreCard}>
                 {showRoutesDrawer && courses.length > 0 ? (
                   <ScrollView
                     horizontal
@@ -942,6 +1349,7 @@ export const RunTrackerModal: React.FC<RunTrackerModalProps> = ({
                   </View>
                 )}
               </View>
+              )
             ) : null}
 
             {mode === 'running' || mode === 'paused' ? (
@@ -1037,6 +1445,71 @@ export const RunTrackerModal: React.FC<RunTrackerModalProps> = ({
                   </View>
                 </View>
 
+                {runningCoursesEnabled ? (
+                  <View style={{ gap: 8 }}>
+                    {suggestStatusMsg ? (
+                      <Text style={styles.suggestStatusText}>{suggestStatusMsg}</Text>
+                    ) : suggestOpen ? (
+                      <View style={styles.suggestBox}>
+                        <TextInput
+                          value={suggestName}
+                          onChangeText={setSuggestName}
+                          placeholder="Course name for review queue"
+                          placeholderTextColor="#7C8D84"
+                          style={styles.suggestInput}
+                        />
+                        <View style={styles.exploreActionsRow}>
+                          <Pressable
+                            onPress={() =>
+                              setSuggestSurface((prev) =>
+                                prev === 'Park Loop'
+                                  ? 'Track Oval'
+                                  : prev === 'Track Oval'
+                                  ? 'Road'
+                                  : 'Park Loop'
+                              )
+                            }
+                            style={styles.routeToggleBtn}
+                          >
+                            <Text style={styles.routeToggleText}>{suggestSurface}</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={async () => {
+                              try {
+                                await submitCourseSuggestion({
+                                  name: suggestName.trim() || finishedRun.courseName,
+                                  surface: suggestSurface,
+                                  notes: '',
+                                  points: finishedRun.coordinates,
+                                });
+                                setSuggestOpen(false);
+                                setSuggestStatusMsg(
+                                  'Submitted for admin review (start/end 200m trimmed).'
+                                );
+                              } catch (err: any) {
+                                setSuggestStatusMsg(err?.message || 'Could not submit suggestion.');
+                              }
+                            }}
+                            style={[styles.primaryStartBtn, { flex: 1 }]}
+                          >
+                            <Text style={styles.primaryStartText}>Submit Pending</Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    ) : (
+                      <Pressable
+                        onPress={() => setSuggestOpen(true)}
+                        style={[styles.routeToggleBtn, { justifyContent: 'center' }]}
+                      >
+                        <Route size={14} color="#8FC1FF" />
+                        <Text style={[styles.routeToggleText, { color: '#8FC1FF' }]}>
+                          Suggest as a course
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                ) : null}
+
                 <View style={styles.exploreActionsRow}>
                   <Pressable
                     onPress={handleDiscardAndExplore}
@@ -1109,6 +1582,54 @@ const styles = StyleSheet.create({
     left: 14,
     right: 60,
     gap: 6,
+  },
+  searchHereWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  searchHerePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#8FC1FF',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+  },
+  searchHereText: {
+    fontFamily: Typography.fontFamilies.sansBold,
+    fontSize: 12.5,
+    color: '#0D1611',
+  },
+  suggestBox: {
+    gap: 8,
+    backgroundColor: '#18211C',
+    borderRadius: 14,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(143, 193, 255, 0.25)',
+  },
+  suggestInput: {
+    backgroundColor: '#111815',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontFamily: Typography.fontFamilies.sansRegular,
+    fontSize: 12.5,
+    color: '#FFFFFF',
+  },
+  suggestStatusText: {
+    fontFamily: Typography.fontFamilies.sansMedium,
+    fontSize: 12,
+    color: '#A5CEFF',
+    textAlign: 'center',
   },
   searchBarBox: {
     flexDirection: 'row',

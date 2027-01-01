@@ -47,9 +47,12 @@ yarn-error.*
 
 # Python virtual environments & bytecode
 .venv/
+**/.venv/
 venv/
 __pycache__/
 *.pyc
+tools/osm-import/data/
+!tools/osm-import/audit.md
 
 # Executables & binary artifacts
 *.exe

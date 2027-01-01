@@ -1,0 +1,80 @@
+{
+  "alwaysHiddenHighways": [
+    "motorway",
+    "trunk",
+    "motorway_link",
+    "trunk_link",
+    "construction",
+    "proposed"
+  ],
+  "alwaysHiddenAccess": ["private", "no"],
+  "footOverrideAllowed": ["yes", "designated", "permissive"],
+  "alwaysHiddenFoot": ["no"],
+  "trackLeisureValue": "track",
+  "trackExcludedSports": [
+    "horse_racing",
+    "motor",
+    "motocross",
+    "karting",
+    "cycling",
+    "bmx",
+    "dog_racing"
+  ],
+  "trackAllowedSports": ["running", "athletics"],
+  "routeRelationTypes": ["running", "foot", "hiking", "fitness_trail"],
+  "parkPathHighways": [
+    "footway",
+    "path",
+    "pedestrian",
+    "track",
+    "cycleway"
+  ],
+  "parkExcludedFootwaySubtypes": ["sidewalk", "crossing"],
+  "parkLeisureValues": [
+    "park",
+    "garden",
+    "recreation_ground",
+    "stadium",
+    "sports_centre",
+    "nature_reserve"
+  ],
+  "parkLanduseValues": ["recreation_ground"],
+  "minParkConnectedGroupMeters": 200,
+  "popularCandidateHighways": [
+    "footway",
+    "path",
+    "pedestrian",
+    "track",
+    "cycleway",
+    "living_street",
+    "residential",
+    "unclassified",
+    "service",
+    "tertiary",
+    "secondary",
+    "primary"
+  ],
+  "popularMajorRoadHighways": ["primary", "secondary"],
+  "popularMinDistinctUsersDefault": 3,
+  "popularMinDistinctUsersMajorRoads": 5,
+  "popularLookbackDays": 365,
+  "candidateSegmentMaxMeters": 150,
+  "candidateAreaRadiusKm": 10,
+  "projectedDbAbortMb": 350,
+  "supabaseFreeLimitMb": 500,
+  "popularityProcessing": {
+    "maxAccuracyMeters": 25,
+    "maxSpeedMps": 6.5,
+    "minRunDistanceMeters": 500,
+    "trimStartEndMeters": 200,
+    "matchRadiusMeters": 20,
+    "minSegmentCoverageRatio": 0.5
+  },
+  "mapViewport": {
+    "minZoom": 11,
+    "maxFeatures": 1500,
+    "debounceMs": 400,
+    "cacheTtlHours": 24,
+    "defaultSearchRadiusMeters": 10000
+  }
+}

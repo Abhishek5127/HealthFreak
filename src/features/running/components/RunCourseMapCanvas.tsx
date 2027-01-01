@@ -10,6 +10,7 @@ import {
   buildZoneContourAndBeacons,
 } from '../runCourses';
 import { Typography } from '../../../theme/typography';
+import { getSatelliteConfig } from '../runningCoursesApi';
 import StravaVectorMap from './StravaVectorMap.dom';
 
 export type MapVisualStyle = 'dark' | 'streets' | 'satellite';
@@ -33,13 +34,38 @@ interface RunCourseMapCanvasProps {
   avoidCenterKeepout?: boolean;
   focusRevision?: number;
   controlsTopInset?: number;
+  attributionBottomInset?: number;
   mapProvider?: MapProviderId;
   initialStyle?: MapVisualStyle;
   borderRadius?: number;
+  runningCoursesEnabled?: boolean;
+  runningCoursesGeoJson?: any;
+  selectedCourseGeoJson?: any;
+  selectedCourseBBox?: [number, number, number, number] | null;
+  selectedCourseFocusSeq?: number;
+  adminDrawMode?: boolean;
+  adminDrawPoints?: LatLngPoint[];
   onPressMap?: () => void;
   onPressRecenter?: () => void;
   onPinCenterMove?: (pt: LatLngPoint) => void;
   onTapCoordinate?: (pt: LatLngPoint) => void;
+  onViewportMoved?: (vp: {
+    minLng: number;
+    minLat: number;
+    maxLng: number;
+    maxLat: number;
+    zoom: number;
+    centerLat: number;
+    centerLng: number;
+  }) => void;
+  onSelectRunningCourse?: (props: {
+    id: string;
+    name: string;
+    tier: string;
+    length_m: number;
+    surface: string;
+    feature_kind: string;
+  }) => void;
 }
 
 const STYLE_CYCLE: MapVisualStyle[] = ['satellite', 'streets', 'dark'];
@@ -55,18 +81,37 @@ export const RunCourseMapCanvas: React.FC<RunCourseMapCanvasProps> = ({
   interactiveControls = true,
   showKmMarkers = true,
   showZoneHighlight = false,
+  cleanSatellite = false,
   pinAdjustMode = false,
   nearbyTracks = [],
   focusRevision = 0,
   controlsTopInset = 10,
+  attributionBottomInset = 8,
   initialStyle = 'satellite',
   borderRadius = 18,
+  runningCoursesEnabled = false,
+  runningCoursesGeoJson = null,
+  selectedCourseGeoJson = null,
+  selectedCourseBBox = null,
+  selectedCourseFocusSeq = 0,
+  adminDrawMode = false,
+  adminDrawPoints = [],
   onPressMap,
   onPressRecenter,
   onPinCenterMove,
   onTapCoordinate,
+  onViewportMoved,
+  onSelectRunningCourse,
 }) => {
-  const [mapStyle, setMapStyle] = useState<MapVisualStyle>(initialStyle);
+  const satelliteCfg = useMemo(() => getSatelliteConfig(), []);
+  const [satelliteTileFailed, setSatelliteTileFailed] = useState<boolean>(false);
+  const allowSatellite = satelliteCfg.available && !satelliteTileFailed;
+  const effectiveInitialStyle: MapVisualStyle =
+    initialStyle === 'satellite' && !allowSatellite ? 'streets' : initialStyle;
+
+  const [mapStyle, setMapStyle] = useState<MapVisualStyle>(effectiveInitialStyle);
+  const activeStyle: MapVisualStyle =
+    mapStyle === 'satellite' && !allowSatellite ? 'streets' : mapStyle;
   const [zoomCmd, setZoomCmd] = useState<{ seq: number; delta: number }>({
     seq: 0,
     delta: 0,
@@ -116,9 +161,14 @@ export const RunCourseMapCanvas: React.FC<RunCourseMapCanvasProps> = ({
     [currentPosition]
   );
 
+  const activeStyleCycle = useMemo<MapVisualStyle[]>(
+    () => (allowSatellite ? STYLE_CYCLE : ['streets', 'dark']),
+    [allowSatellite]
+  );
+
   const handleCycleStyle = () => {
-    const idx = STYLE_CYCLE.indexOf(mapStyle);
-    const next = STYLE_CYCLE[(idx + 1) % STYLE_CYCLE.length];
+    const idx = activeStyleCycle.indexOf(activeStyle);
+    const next = activeStyleCycle[(idx + 1) % activeStyleCycle.length];
     setMapStyle(next);
   };
 
@@ -143,12 +193,21 @@ export const RunCourseMapCanvas: React.FC<RunCourseMapCanvasProps> = ({
             width={width}
             height={height}
             borderRadius={borderRadius}
-            styleMode={mapStyle}
+            styleMode={activeStyle}
             interactive={interactiveControls}
             isTracking={isTracking}
             showKmMarkers={showKmMarkers}
             showZoneHighlight={showZoneHighlight}
             pinAdjustMode={pinAdjustMode}
+            cleanSatellite={cleanSatellite}
+            satelliteTileUrl={satelliteCfg.tileUrl}
+            runningCoursesEnabled={runningCoursesEnabled}
+            runningCoursesGeoJson={runningCoursesGeoJson}
+            selectedCourseGeoJson={selectedCourseGeoJson}
+            selectedCourseBBox={selectedCourseBBox}
+            selectedCourseFocusSeq={selectedCourseFocusSeq}
+            adminDrawMode={adminDrawMode}
+            adminDrawPoints={adminDrawPoints}
             focusRevision={focusRevision}
             zoomSeq={zoomCmd.seq}
             zoomDelta={zoomCmd.delta}
@@ -163,6 +222,12 @@ export const RunCourseMapCanvas: React.FC<RunCourseMapCanvasProps> = ({
             onPressMap={onPressMap}
             onPinCenterMove={onPinCenterMove}
             onTapCoordinate={onTapCoordinate}
+            onViewportMoved={onViewportMoved}
+            onSelectRunningCourse={onSelectRunningCourse}
+            onTileErrorFallback={() => {
+              setSatelliteTileFailed(true);
+              setMapStyle('streets');
+            }}
           />
         ) : null}
       </View>
@@ -250,13 +315,18 @@ export const RunCourseMapCanvas: React.FC<RunCourseMapCanvasProps> = ({
           {interactiveControls && !pinAdjustMode ? (
             <View style={styles.themePillBar}>
               {(
-                [
-                  { id: 'satellite', label: 'Satellite' },
-                  { id: 'streets', label: 'Streets' },
-                  { id: 'dark', label: 'Dark' },
-                ] as const
+                allowSatellite
+                  ? ([
+                      { id: 'satellite', label: 'Satellite' },
+                      { id: 'streets', label: 'Streets' },
+                      { id: 'dark', label: 'Dark' },
+                    ] as const)
+                  : ([
+                      { id: 'streets', label: 'Streets' },
+                      { id: 'dark', label: 'Dark' },
+                    ] as const)
               ).map((t) => {
-                const active = mapStyle === t.id;
+                const active = activeStyle === t.id;
                 return (
                   <Pressable
                     key={t.id}
@@ -331,11 +401,11 @@ export const RunCourseMapCanvas: React.FC<RunCourseMapCanvasProps> = ({
               style={({ pressed }) => [styles.mapStyleBtn, pressed && { opacity: 0.78 }]}
               hitSlop={8}
             >
-              <Layers size={14} color={mapStyle === 'dark' ? '#E4E4E7' : '#FF7A38'} />
+              <Layers size={14} color={activeStyle === 'dark' ? '#E4E4E7' : '#FF7A38'} />
               <Text style={styles.mapStyleBtnLabel}>
-                {mapStyle === 'satellite'
+                {activeStyle === 'satellite'
                   ? 'Sat'
-                  : mapStyle === 'streets'
+                  : activeStyle === 'streets'
                   ? 'Map'
                   : 'Dark'}
               </Text>
@@ -343,6 +413,20 @@ export const RunCourseMapCanvas: React.FC<RunCourseMapCanvasProps> = ({
           </View>
         ) : null}
       </View>
+
+      {runningCoursesEnabled ? (
+        <View
+          style={[styles.attributionPill, { bottom: attributionBottomInset }]}
+          pointerEvents="none"
+        >
+          <Text style={styles.attributionText} numberOfLines={2}>
+            © OpenStreetMap contributors, OpenFreeMap, OpenMapTiles
+            {activeStyle === 'satellite' && satelliteCfg.esriCredits
+              ? ` · ${satelliteCfg.esriCredits}`
+              : ''}
+          </Text>
+        </View>
+      ) : null}
     </Container>
   );
 };
@@ -449,5 +533,22 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamilies.sansSemiBold,
     fontSize: 9.5,
     color: '#E4E4E7',
+  },
+  attributionPill: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    alignSelf: 'flex-start',
+    maxWidth: '92%',
+    backgroundColor: 'rgba(11, 17, 14, 0.72)',
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  attributionText: {
+    fontFamily: Typography.fontFamilies.sansRegular,
+    fontSize: 9.5,
+    lineHeight: 12,
+    color: '#D4D4D8',
   },
 });

@@ -28,6 +28,7 @@ const voiceAgentProcess_js_1 = require("./services/voiceAgentProcess.js");
 const coachRoutes_js_1 = require("./routes/coachRoutes.js");
 const billingRoutes_js_1 = require("./routes/billingRoutes.js");
 const mapsRoutes_js_1 = require("./routes/mapsRoutes.js");
+const runningCoursesRoutes_js_1 = require("./routes/runningCoursesRoutes.js");
 const callService_js_1 = require("./services/callService.js");
 const version_js_1 = require("./config/version.js");
 const supabaseClient_js_1 = require("./db/supabaseClient.js");
@@ -324,6 +325,8 @@ app.use('/api/coach', coachRoutes_js_1.coachRouter);
 app.use('/api/billing', billingRoutes_js_1.billingRouter);
 // High-Accuracy Maps, Tiles & Geocoding Routes
 app.use('/api/maps', mapsRoutes_js_1.mapsRouter);
+// Running Course & Track Finder Routes
+app.use('/api/running', runningCoursesRoutes_js_1.runningCoursesRouter);
 // OAuth Callback Bridge for Supabase Redirects
 app.get('/auth/callback', (req, res) => {
     res.send(`

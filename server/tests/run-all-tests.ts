@@ -38,6 +38,7 @@ import { runModalBackHandlerTests } from './modal-back-handler.test.js';
 import { runPedometerBackgroundCatchUpTests } from './pedometer-background-catchup.test.js';
 import { runOnboardingAcceptanceTests } from '../src/onboarding/__tests__/onboarding.test.js';
 import { runSubscriptionBillingTests } from './subscription-billing.test.js';
+import { runRunningCoursesTestSuite } from './running-courses.test.js';
 
 interface TestResult {
   name: string;
@@ -967,6 +968,23 @@ async function runTestSuite() {
       'Subscriptions, Google Play Billing & Quotas Suite',
       false,
       err?.message || 'Subscription billing test suite failed'
+    );
+  }
+
+  // TEST 39: Running Courses Classifier, Privacy & PostGIS RLS Suite
+  try {
+    const passed = await runRunningCoursesTestSuite();
+    recordTest(
+      'Running Courses, Privacy & PostGIS RLS Suite',
+      passed,
+      'Phase 1 classifier rules, 25m accuracy, 6.5 m/s speed drop, 200m trim, zero motorway/trunk, 3/5 popularity thresholds & RLS isolation',
+      'Running Courses Suite: 100% VERIFIED'
+    );
+  } catch (err: any) {
+    recordTest(
+      'Running Courses, Privacy & PostGIS RLS Suite',
+      false,
+      err?.message || 'Running courses test suite failed'
     );
   }
 

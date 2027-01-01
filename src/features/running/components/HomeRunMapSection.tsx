@@ -12,7 +12,14 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowUpRight, Crosshair, Maximize2 } from 'lucide-react-native';
 import { useApp } from '../../../state/AppContext';
+import { isRunningCoursesEnabled } from '../../../config/featureFlags';
 import { Colors } from '../../../theme/colors';
+import {
+  fetchNearbyRunningCourses,
+  fetchRunningCoursesViewport,
+  nearbyCourseToRunningCourse,
+  type RunningCourseFeatureCollection,
+} from '../runningCoursesApi';
 import { Typography } from '../../../theme/typography';
 import { Spacing } from '../../../theme/spacing';
 import { SectionHeader } from '../../../components/common/SectionHeader';
@@ -218,31 +225,61 @@ export const HomeRunMapSection: React.FC = () => {
   }, [mapProvider, realPosition]);
 
   // Track Recognition: discover real Overpass running tracks/parks + OSRM street routes around realPosition
+  const runningCoursesEnabled = isRunningCoursesEnabled();
   const baseCourses = useMemo(
-    () => (realPosition ? buildAnchoredCourses(realPosition) : []),
-    [realPosition]
+    () => (realPosition && !runningCoursesEnabled ? buildAnchoredCourses(realPosition) : []),
+    [realPosition, runningCoursesEnabled]
   );
   const [discoveredTracks, setDiscoveredTracks] = useState<RunningCourse[]>([]);
+  const [finderGeoJson, setFinderGeoJson] = useState<RunningCourseFeatureCollection | null>(null);
+  const [finderNearbyCourses, setFinderNearbyCourses] = useState<RunningCourse[]>([]);
   const [placeLabels, setPlaceLabels] = useState<MapPlaceLabel[]>([]);
   const [snappedCoursesMap, setSnappedCoursesMap] = useState<Record<string, RunningCourse>>({});
 
   useEffect(() => {
     if (!realPosition) return;
     let cancelled = false;
-    discoverNearbyTracks(realPosition)
-      .then((tracks) => {
-        if (!cancelled) setDiscoveredTracks(tracks);
+    if (runningCoursesEnabled) {
+      const dLat = 0.014;
+      const dLng = 0.014 / Math.max(0.25, Math.cos((realPosition.lat * Math.PI) / 180));
+      fetchRunningCoursesViewport({
+        minLng: realPosition.lng - dLng,
+        minLat: realPosition.lat - dLat,
+        maxLng: realPosition.lng + dLng,
+        maxLat: realPosition.lat + dLat,
+        zoom: 14,
       })
-      .catch(() => {});
-    discoverNearbyPlaceLabels(realPosition)
-      .then((labels) => {
-        if (!cancelled) setPlaceLabels(labels);
+        .then((fc) => {
+          if (!cancelled) setFinderGeoJson(fc);
+        })
+        .catch(() => {});
+      fetchNearbyRunningCourses({
+        lat: realPosition.lat,
+        lng: realPosition.lng,
+        radiusM: 10000,
       })
-      .catch(() => {});
+        .then((rows) => {
+          if (!cancelled) {
+            setFinderNearbyCourses(rows.map(nearbyCourseToRunningCourse));
+          }
+        })
+        .catch(() => {});
+    } else {
+      discoverNearbyTracks(realPosition)
+        .then((tracks) => {
+          if (!cancelled) setDiscoveredTracks(tracks);
+        })
+        .catch(() => {});
+      discoverNearbyPlaceLabels(realPosition)
+        .then((labels) => {
+          if (!cancelled) setPlaceLabels(labels);
+        })
+        .catch(() => {});
+    }
     return () => {
       cancelled = true;
     };
-  }, [mapProvider, realPosition]);
+  }, [mapProvider, realPosition, runningCoursesEnabled]);
 
   useEffect(() => {
     if (baseCourses.length === 0) return;
@@ -261,9 +298,12 @@ export const HomeRunMapSection: React.FC = () => {
   }, [baseCourses]);
 
   const courses = useMemo(() => {
+    if (runningCoursesEnabled) {
+      return finderNearbyCourses;
+    }
     const roadCourses = baseCourses.map((c) => snappedCoursesMap[c.id] || c);
     return [...discoveredTracks, ...roadCourses];
-  }, [baseCourses, discoveredTracks, snappedCoursesMap]);
+  }, [baseCourses, discoveredTracks, finderNearbyCourses, runningCoursesEnabled, snappedCoursesMap]);
 
   const weeklyKm = useMemo(() => {
     const cutoff = mountNowMs - 7 * 86400 * 1000;
@@ -345,8 +385,10 @@ export const HomeRunMapSection: React.FC = () => {
               mapProvider={mapProvider}
               interactiveControls={false}
               showKmMarkers={false}
-              showZoneHighlight
+              showZoneHighlight={!runningCoursesEnabled}
               cleanSatellite
+              runningCoursesEnabled={runningCoursesEnabled}
+              runningCoursesGeoJson={finderGeoJson}
               initialStyle="satellite"
               borderRadius={0}
               onPressMap={handlePrimaryPress}
